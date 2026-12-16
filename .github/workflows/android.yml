@@ -25,6 +25,8 @@ jobs:
           java-version: '21'
       - name: Install Android SDK packages
         run: $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "platforms;android-37.0" "build-tools;36.0.0"
+      - name: Resolve build plugins and report repository diagnostics
+        run: ./gradlew --no-daemon --info help
       - name: Test, lint and build
         run: ./gradlew --no-daemon :app:testDebugUnitTest :app:lintRelease :app:assembleRelease
       - name: Inspect compiled release manifest and backup rules
