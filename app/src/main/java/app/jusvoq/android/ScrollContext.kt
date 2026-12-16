@@ -32,16 +32,19 @@ internal class ScrollContext(private val now: () -> Long, private val window: ()
     }
 
     @Synchronized
-    fun begin(text: String, guide: Boolean, busy: Boolean): Attempt? {
+    fun begin(text: String, guide: Boolean, busy: Boolean) = begin(SpeechDraft.Prepared(text), guide, busy)
+
+    @Synchronized
+    fun begin(request: SpeechDraft.Prepared, guide: Boolean, busy: Boolean): Attempt? {
         val previous = last
         clear()
         if (guide || busy) return null
-        if (QuickRequest.followUp(text)) {
+        if (request.repeat) {
             if (previous == null || !matches(previous)) return null
             pending = previous
             return previous
         }
-        val line = QuickRequest.command(text, false) ?: return null
+        val line = request.command ?: return null
         val target = if (line == "scroll up" || line == "scroll down") window() else null
         return Attempt(line, target).also { pending = it }
     }

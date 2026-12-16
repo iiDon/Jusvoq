@@ -307,6 +307,7 @@ class CallService : Service() {
 
     /** Your input wins: a touch on the screen while the agent acts stops it. */
     private fun takeover() {
+        speech?.interrupt()
         if (jobs.isEmpty() && !agent.planning && chat?.busy != true) return
         if (BuildConfig.DEBUG) android.util.Log.i("Jusvoq", "takeover by a touch")
         stopActions()
@@ -413,6 +414,7 @@ class CallService : Service() {
         /** Typed prompt in the current session. */
         fun ask(text: String) {
             if (!Call.active || text.isBlank()) return
+            running?.speech?.interrupt()
             val c = running?.chat
             if (c != null) c.ask(text) else if (running?.socket?.send(LiveProtocol.text(text)) == true) {
                 Call.endLine()
