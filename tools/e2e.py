@@ -257,7 +257,7 @@ async def check_marks(start, wait_for_screen):
         assert reference.get("ok")
         await asyncio.sleep(.8)
         partial, baseline = counts()
-        assert 100 < partial < baseline, "stroke must still be drawing"
+        assert 100 < partial < baseline, f"stroke must still be drawing ({partial}, {baseline})"
         try:
             adb("shell", "settings", "put", "global", key, "0")
             await asyncio.sleep(1)
@@ -269,6 +269,9 @@ async def check_marks(start, wait_for_screen):
                    f"partial={partial} complete={complete} after={after}")
         finally:
             if original == b"null":
+                # Deleting a zero override alone can leave WindowManager at zero until reboot.
+                adb("shell", "settings", "put", "global", key, "1.0")
+                await asyncio.sleep(.5)
                 adb("shell", "settings", "delete", "global", key)
             else:
                 adb("shell", "settings", "put", "global", key, original.decode())
