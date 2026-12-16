@@ -205,7 +205,7 @@ class Island(context: Context, private val wm: WindowManager, private val onOuts
         postInvalidateOnAnimation()
     }
 
-    private fun mute() = Call.update { it.copy(muted = !it.muted) }
+    private fun mute() = CallService.mute()
 
     override fun onTouchEvent(e: MotionEvent): Boolean {
         when (e.action) {

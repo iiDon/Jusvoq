@@ -20,13 +20,12 @@ import kotlin.concurrent.thread
 import kotlin.math.sqrt
 
 /** Microphone in (16 kHz) and speaker out (24 kHz), in phone-call mode so the agent does not hear itself. */
-class CallAudio(context: Context, private val silent: Boolean, private val onMic: (ByteArray) -> Unit, private val onError: () -> Unit, private val onSpeaking: (Boolean) -> Unit) {
+class CallAudio(context: Context, private val silent: Boolean, private val onMic: (ByteArray, CallState) -> Unit, private val onError: () -> Unit, private val onSpeaking: (Boolean) -> Unit) {
     private val am = context.getSystemService(AudioManager::class.java)
     private val routing = AudioCleanup()
     private val queue = LinkedBlockingDeque<ByteArray>(320)
     @Volatile private var running = false
     @Volatile private var speaking = false
-    @Volatile var muted = false
     var speaker = true
         set(v) { if (field != v) { field = v; if (running && !silent) route() } }
 
@@ -90,10 +89,14 @@ class CallAudio(context: Context, private val silent: Boolean, private val onMic
                     rec.startRecording()
                     check(rec.recordingState == AudioRecord.RECORDSTATE_RECORDING)
                     while (running) {
+                        val start = Call.state.value
                         val n = rec.read(buf, 0, buf.size)
                         check(n >= 0)
                         if (n == 0) { Thread.sleep(20); continue }
-                        if (running) onMic(if (muted) ByteArray(n) else buf.copyOf(n))
+                        if (running) {
+                            val end = Call.state.value
+                            onMic(if (end.acceptsAudioFrom(start)) buf.copyOf(n) else ByteArray(n), end)
+                        }
                     }
                 } catch (_: RuntimeException) {
                     if (running) onError()

@@ -19,6 +19,7 @@ internal data class SessionAccess(
 data class CallState(
     val phase: Phase = Phase.Idle,
     val muted: Boolean = false,
+    val micGeneration: Long = 0,
     /** Loudspeaker, or the earpiece / headset. */
     val speaker: Boolean = true,
     /** The agent answers in writing, so there is no voice to hear. */
@@ -29,7 +30,13 @@ data class CallState(
     val lines: List<Line> = emptyList(),
     val caption: String = "",
     val error: String = "",
-)
+) {
+    internal fun withMute(value: Boolean) =
+        if (muted == value) this else copy(muted = value, micGeneration = micGeneration + 1)
+
+    internal fun acceptsAudioFrom(start: CallState) =
+        !muted && !start.muted && start.micGeneration == micGeneration && start.startedAt == startedAt
+}
 
 /** The one call this app can have, shared by the screen, the service and the overlay. */
 object Call {
