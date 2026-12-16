@@ -107,6 +107,21 @@ class ProviderParityTest {
         assertEquals(listOf("/primary"), paths)
     }
 
+    @Test fun geminiCannotUseUserContentAsAToolOrPlannerContinuation() {
+        val body = """{"candidates":[{"finishReason":"STOP","content":{"role":"model","parts":[{"functionCall":{"name":"end_call","args":{}}}]}}]}"""
+        assertNotNull(geminiContent(body))
+        for (role in listOf("\"user\"", "\"system\"", "null", "42")) {
+            assertThrows(ActionFailed::class.java) { geminiContent(body.replace("\"model\"", role)) }
+        }
+        val commands = PlannerLines { fragments += it }
+        val wrong = second.replace("\"parts\":", "\"role\":\"user\",\"parts\":")
+        assertThrows(ActionFailed::class.java) {
+            runBlocking { stream(200 to first + wrong + stop, emit = commands::append) }
+        }
+        assertTrue(fragments.isEmpty())
+        assertEquals(listOf("/primary"), paths)
+    }
+
     @Test fun ratingMetadataDoesNotInterruptValidText() = runBlocking {
         val ratings = """data: {"promptFeedback":{"safetyRatings":[]}}""" + "\n\n"
         stream(200 to first + ratings + second + stop)

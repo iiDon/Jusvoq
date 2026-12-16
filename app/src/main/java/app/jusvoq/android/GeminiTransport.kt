@@ -54,6 +54,11 @@ private fun JSONObject.singleCandidate(): JSONObject? {
     if (candidate.has("index") && candidate.opt("index") != 0) {
         throw ActionFailed("Unexpected model candidate index")
     }
+    // A stream may omit the role on later fragments. Never append a different speaker.
+    val content = candidate.optJSONObject("content")
+    if (content != null && content.has("role") && content.opt("role") != "model") {
+        throw ActionFailed("Unexpected model response role")
+    }
     return candidate
 }
 

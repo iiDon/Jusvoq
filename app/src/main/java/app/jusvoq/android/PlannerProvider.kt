@@ -180,6 +180,10 @@ internal class PlannerProvider(
     private fun JSONObject.stringField(key: String) =
         opt(key) as? String ?: throw ActionFailed("Invalid model response")
 
+    private fun JSONObject.requireAssistantRoleIfPresent() {
+        if (has("role") && opt("role") != "assistant") throw ActionFailed("Unexpected model response role")
+    }
+
     internal fun decode(response: JSONObject, allowTools: Boolean = true): JSONObject {
         if (!response.isNull("error")) throw ActionFailed("Invalid model response")
         val parts = JSONArray()
@@ -191,6 +195,7 @@ internal class PlannerProvider(
             parts.put(JSONObject().put("functionCall", fn))
         }
         if (claude) {
+            response.requireAssistantRoleIfPresent()
             if (response.optString("stop_reason") !in setOf("end_turn", "tool_use", "stop_sequence")) {
                 throw ActionFailed("Incomplete model response")
             }
@@ -211,6 +216,7 @@ internal class PlannerProvider(
             if (choice.has("index") && choice.opt("index") != 0) throw ActionFailed("Unexpected model choice")
             if (choice.optString("finish_reason") !in setOf("stop", "tool_calls")) throw ActionFailed("Incomplete model response")
             val msg = choice.getJSONObject("message")
+            msg.requireAssistantRoleIfPresent()
             if (!msg.isNull("refusal") && msg.stringField("refusal").isNotEmpty()) {
                 throw ActionFailed("Model declined the request")
             }

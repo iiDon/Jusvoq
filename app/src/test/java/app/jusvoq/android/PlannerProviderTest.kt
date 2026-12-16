@@ -117,6 +117,18 @@ class PlannerProviderTest {
         assertRejected(openAI(), """{"choices":[$openText]}""".replace("stop", "tool_calls"))
     }
 
+    @Test fun onlyAssistantMessagesCanSupplyActionsWhenRoleIsPresent() {
+        fun open(role: Any) = JSONObject("""{"choices":[{"finish_reason":"tool_calls","message":{"tool_calls":[$openTool]}}]}""")
+            .apply { getJSONArray("choices").getJSONObject(0).getJSONObject("message").put("role", role) }
+        fun anthropic(role: Any) = JSONObject("""{"stop_reason":"tool_use","content":[$claudeTool]}""").put("role", role)
+        for (role in listOf("user", "tool", "system", "", JSONObject.NULL, true)) {
+            assertRejected(openAI(), open(role).toString())
+            assertRejected(claude, anthropic(role).toString())
+        }
+        assertEquals(1, openAI().decode(open("assistant")).getJSONArray("parts").length())
+        assertEquals(1, claude.decode(anthropic("assistant")).getJSONArray("parts").length())
+    }
+
     @Test fun refusalOrUnexpectedChoiceCannotReleaseActions() {
         fun reply(index: String, refusal: String) =
             """{"choices":[{"index":$index,"finish_reason":"tool_calls","message":{"refusal":$refusal,"tool_calls":[$openTool]}}]}"""
