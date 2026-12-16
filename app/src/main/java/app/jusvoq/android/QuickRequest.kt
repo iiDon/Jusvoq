@@ -29,8 +29,10 @@ internal object QuickRequest {
 
     // A comma alone can separate words in a transcript. Never accept joined words.
     private const val separator = "(?:[,،] ?| )"
+    // A recognizer can split "No. I meant…" across sentences. Only relax the pause detector.
+    private const val pauseSeparator = "(?:[.…]+ ?|$separator)"
     private val correction = Regex(
-        """(?:^|[ .…,،—-])(?:(?:(?:actually|no)$separator)?i meant?|(?:لا$separator)?(?:قصدي|اقصد))$"""
+        """(?:^|[ .…,،—-])(?:(?:(?:actually|no)$pauseSeparator)?i meant?|(?:لا$pauseSeparator)?(?:قصدي|اقصد))$"""
     )
     // A completed replacement needs an explicit correction. "لا أقصد" can also negate a page.
     private val replacement = Regex("""(?:[.,،] ?| )(?:(?:no|actually)${separator}i meant|لا${separator}قصدي) """)

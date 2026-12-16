@@ -83,6 +83,7 @@ def exercise(server):
         "Open Battery settings no I meant", "افتح إعدادات البطارية لا قصدي",
         "Open Battery settings no I meant,", "افتح إعدادات البطارية لا قصدي،",
         "Open Battery settings… no, I meant…", "افتح إعدادات البطارية…لا،قصدي…",
+        "Open Battery settings. No. I meant…", "افتح إعدادات البطارية. لا. قصدي…",
     )
     for correction in corrections:
         begin_batch()
