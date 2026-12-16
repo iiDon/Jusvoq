@@ -4,9 +4,9 @@
 <p align="center">Ask out loud. See where to tap. Stay in the app you’re using.</p>
 <p align="center"><a href="README.ar.md">العربية</a> · <a href="https://github.com/iiDon/Jusvoq/releases">Download for Android</a> · <a href="#development">Development</a></p>
 
-![Jusvoq opens Android Settings, taps Display and draws a blue outline around Screen timeout.](docs/images/demo-en.gif)
+![Jusvoq sends a demo message, opens YouTube, highlights Screen timeout and asks before uninstalling an app.](docs/images/demo-en.gif)
 
-*Edited Android emulator demo with a scripted request and condensed timing. [Static overview](docs/images/how-en.png).*
+*Edited Android emulator footage with scripted actions and condensed timing. The chat runs locally. The uninstall demo stops at confirmation. [Static overview](docs/images/how-en.png).*
 
 ![Voice and screen context go to the chosen provider. Jusvoq guides you or operates the phone. Stop a task without ending the call.](docs/images/how-en.png)
 
