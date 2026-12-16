@@ -5,6 +5,14 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ModelChoicesTest {
+    @Test fun deletionLabelUsesTheSavedNameAndItsOwnTextDirection() {
+        val saved = Profile("synthetic", "مساعد\u2069\u202e QA 2")
+        val draft = saved.copy(name = "New name")
+        assertEquals("\u2068مساعد QA 2\u2069", saved.deletionLabel())
+        assertEquals("\u2068New name\u2069", draft.deletionLabel())
+        assertEquals("مساعد\u2069\u202e QA 2", saved.name)
+    }
+
     @Test fun pastedDirectionalControlsCannotCloseOrOverrideTheDisplayIsolate() {
         val id = "\u200f123/نسخة\u200cخاصة\u2069-\u202e2.0\u202c:alpha\u061c"
         val profile = ModelRole.Planner.select(Profile("test"), id)
