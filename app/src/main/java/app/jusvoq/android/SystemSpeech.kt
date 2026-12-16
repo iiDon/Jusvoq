@@ -21,28 +21,30 @@ internal class SystemSpeech(
 ) {
     private val main = Handler(Looper.getMainLooper())
     private val language = Locale.forLanguageTag(if (english) "en-US" else "ar-SA")
-    private var input: SpeechRecognizer? = null
+    private var listenEnabled = false
+    private val cycles = RecognitionCycles<SpeechRecognizer>(
+        create = {
+            if (Build.VERSION.SDK_INT >= 31 && SpeechRecognizer.isOnDeviceRecognitionAvailable(context))
+                SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
+            else if (SpeechRecognizer.isRecognitionAvailable(context))
+                SpeechRecognizer.createSpeechRecognizer(context)
+            else null
+        },
+        destroy = SpeechRecognizer::destroy,
+        now = android.os.SystemClock::elapsedRealtime,
+    )
     private var voice: TextToSpeech? = null
     private var closed = false
     private var muted = false
     private var ready = false
     private var failures = 0
     private var generation = 0
-    private var draft: SpeechDraft? = null
     @Volatile var speaking = false
         private set
 
     fun start(listen: Boolean, read: Boolean) {
-        if (listen) {
-            input = runCatching {
-                if (Build.VERSION.SDK_INT >= 31 && SpeechRecognizer.isOnDeviceRecognitionAvailable(context))
-                    SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
-                else if (SpeechRecognizer.isRecognitionAvailable(context))
-                    SpeechRecognizer.createSpeechRecognizer(context)
-                else null
-            }.getOrNull()
-            if (input == null) unavailable() else restart(0)
-        }
+        listenEnabled = listen
+        if (listen) restart(0)
         if (read) voice = runCatching {
             TextToSpeech(context) { result ->
                 main.post {
@@ -61,32 +63,28 @@ internal class SystemSpeech(
     }
 
     private val listenAgain = Runnable {
-        if (!closed && !muted && !speaking) runCatching {
-            val cycle = SpeechDraft(android.os.SystemClock::elapsedRealtime)
-            draft = cycle
-            input?.setRecognitionListener(Listener(cycle))
-            input?.startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE, language.toLanguageTag())
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-                putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
-            })
-        }.onFailure { discard(); unavailable() }
+        if (listenEnabled && canHear()) runCatching {
+            cycles.start { input, cycle ->
+                input.setRecognitionListener(Listener(cycle))
+                input.startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, language.toLanguageTag())
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                    putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                    putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+                })
+            }
+        }.onFailure { cycles.interrupt(); unavailable() }
     }
 
     private fun restart(delay: Long = 350) {
         main.removeCallbacks(listenAgain)
-        if (input != null && !closed && !muted && !speaking) main.postDelayed(listenAgain, delay)
+        if (listenEnabled && !closed && !muted && !speaking) main.postDelayed(listenAgain, delay)
     }
 
     fun mute(value: Boolean) {
         if (muted == value || closed) return
         muted = value
-        if (value) {
-            discard()
-            input?.cancel()
-            Call.level.value = 0f
-        } else restart()
+        if (value) pauseInput() else restart()
     }
 
     fun speak(text: String) {
@@ -97,8 +95,7 @@ internal class SystemSpeech(
                 return@post
             }
             speaking = true
-            discard()
-            input?.cancel()
+            pauseInput()
             val id = (++generation).toString()
             val result = voice?.speak(text.take(TextToSpeech.getMaxSpeechInputLength()), TextToSpeech.QUEUE_FLUSH, null, id)
             if (result != TextToSpeech.SUCCESS) complete(id)
@@ -108,7 +105,7 @@ internal class SystemSpeech(
 
     private fun complete(id: String) {
         main.post {
-            if (!closed && id == generation.toString()) {
+            if (!closed && speaking && id == generation.toString()) {
                 speaking = false
                 restart()
             }
@@ -116,12 +113,10 @@ internal class SystemSpeech(
     }
 
     fun close() {
-        discard()
         closed = true
         main.removeCallbacksAndMessages(null)
-        input?.destroy()
+        cycles.interrupt()
         voice?.shutdown()
-        input = null
         voice = null
     }
 
@@ -134,20 +129,19 @@ internal class SystemSpeech(
 
     private fun canHear() = !closed && !muted && !speaking && Call.active && !Call.state.value.muted
 
-    private fun discard() {
-        draft?.cancel()
-        draft = null
+    private fun pauseInput() {
+        main.removeCallbacks(listenAgain)
+        if (cycles.draft != null) cycles.interrupt()
+        Call.level.value = 0f
     }
 
     fun interrupt() {
-        if (draft == null) return
-        discard()
-        input?.cancel()
+        if (cycles.draft == null) return
+        pauseInput()
         restart()
     }
 
     private fun handleError(error: Int) {
-        discard()
         if (closed || muted || speaking) return
         if (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) failures = 0
         else failures++
@@ -156,25 +150,26 @@ internal class SystemSpeech(
 
     private inner class Listener(private val cycle: SpeechDraft) : RecognitionListener {
         override fun onPartialResults(partialResults: Bundle?) {
-            if (cycle === draft && canHear()) cycle.partial(first(partialResults))
+            if (cycle === cycles.draft && canHear()) cycle.partial(first(partialResults))
         }
 
         override fun onResults(results: Bundle?) {
-            if (cycle !== draft) return
-            draft = null
+            if (!cycles.complete(cycle)) return
             failures = 0
             if (canHear()) cycle.finish(first(results))?.let(onText) else cycle.cancel()
             restart()
         }
 
         override fun onError(error: Int) {
-            if (cycle === draft) handleError(error)
+            if (!cycles.complete(cycle)) return
+            cycle.cancel()
+            handleError(error)
         }
         override fun onReadyForSpeech(params: Bundle?) = Unit
         override fun onBeginningOfSpeech() = Unit
-        override fun onRmsChanged(rmsdB: Float) { if (cycle === draft && canHear()) Call.level.value = (rmsdB / 12).coerceIn(0f, 1f) }
+        override fun onRmsChanged(rmsdB: Float) { if (cycle === cycles.draft && canHear()) Call.level.value = (rmsdB / 12).coerceIn(0f, 1f) }
         override fun onBufferReceived(buffer: ByteArray?) = Unit
-        override fun onEndOfSpeech() { if (cycle === draft) Call.level.value = 0f }
+        override fun onEndOfSpeech() { if (cycle === cycles.draft) Call.level.value = 0f }
         override fun onEvent(eventType: Int, params: Bundle?) = Unit
     }
 }
