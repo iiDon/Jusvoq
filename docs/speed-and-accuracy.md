@@ -31,6 +31,12 @@ Keep both runs on the same emulator boot with the same installed APKs. Save the 
 - **Dispatch to frame submission** uses two Android elapsed-realtime timestamps. The debug app records intent dispatch only for the fixture on an emulator. The fixture registers a frame commit callback on resume. A submitted buffer can still wait for composition and display.
 - **Tool round trip** runs on the host clock from the synthetic tool request to its response. It includes screen settling, notification observation and the final screen read. Neither measurement includes speech recognition or cloud inference.
 
+## Check Settings round trips
+
+On the disposable English API 37 emulator with the debug build and local fixture, run `python tools/e2e.py --bench-chain`. Each of 30 trials starts at the Settings root. The Internet page must expose both Network preferences and Add network together before the fixture sends two Back presses in one batch.
+
+The return check requires two completed actions and Connected devices in the immediate response. If it fails, the fixture samples the screen again after roughly 250 ms and one second. It records elapsed times, fixed marker flags and allowlisted foreground categories only. A later root marker helps distinguish a late frame from a persistent miss. It never changes the outcome or triggers another Back press.
+
 ## Replay speech corrections without a provider
 
 Select the disposable English `Jusvoq_QA` API 37 emulator with `ANDROID_SERIAL`. Install matching debug and SideTest builds, leave SideTest notifications denied, enable Jusvoq accessibility and select control mode with guidance off. Leave provider credentials empty. Run `python tools/speech_replay.py --smoke` for a quick check or omit the flag for 100 trials. The harness force-stops the debug app on exit. Android may require re-enabling accessibility before another run.

@@ -62,17 +62,34 @@ class ChainBenchmarkTest(unittest.IsolatedAsyncioTestCase):
         async def wait(predicate, timeout):
             return any(predicate(view) for view in next(responses))
 
-        start = AsyncMock(return_value={"ok": True, "done": ["PRIVATE", "PRIVATE"], "error": "PRIVATE"})
+        start = AsyncMock(return_value={"ok": True, "done": ["PRIVATE", "PRIVATE"], "error": "PRIVATE",
+                                        "screen": root})
         verify = AsyncMock(side_effect=wait)
         with patch.object(e2e, "report") as report, patch.object(e2e, "chain_foreground", return_value="other"):
             await e2e.benchmark_chain(start, verify, runs=3)
         home = call("settings", target="home")
         chain = call("act", lines=['click @"Network & internet"', 'click @"Internet"'])
-        self.assertEqual([home, chain, home, chain, home], start.await_args_list)
+        back = call("act", lines=["press back", "press back"])
+        self.assertEqual([home, chain, home, chain, back, home], start.await_args_list)
         self.assertEqual([8, 12, 8, 12, 8], [c.args[1] for c in verify.await_args_list])
-        self.assertEqual([False, True, False], [c.args[0] for c in report.call_args_list])
+        self.assertEqual([False, True, True, False], [c.args[0] for c in report.call_args_list])
         self.assertIn("preferences=False add=True", report.call_args_list[0].args[2])
         self.assertNotIn("PRIVATE", str(report.call_args_list))
+
+    async def test_back_never_retries_or_accepts_a_late_frame(self):
+        for late in ("Connected devices", "Network preferences Add network"):
+            result = {"ok": True, "done": ["PRIVATE", "PRIVATE"], "screen": "PRIVATE"}
+            start = AsyncMock(side_effect=[result, {"screen": "PRIVATE"}, {"screen": late + " PRIVATE"}])
+            with patch.object(e2e, "report") as report, patch.object(e2e, "chain_foreground", return_value="other"), \
+                    patch.object(asyncio, "sleep", new_callable=AsyncMock):
+                await e2e.check_back_twice(start, "fixture")
+            self.assertEqual(start.await_args_list, [
+                call("act", lines=["press back", "press back"]), call("screen"), call("screen")])
+            self.assertFalse(report.call_args.args[0])
+            details = report.call_args.args[2]
+            self.assertIn("initial[focus=other root=False", details)
+            self.assertEqual("root=True" in details, late == "Connected devices")
+            self.assertNotIn("PRIVATE", details)
 
     async def test_bad_receipts_fail_even_if_screen_matches(self):
         for accepted, done in [(False, ["x", "y"]), (True, ["x"]), (True, "xy")]:

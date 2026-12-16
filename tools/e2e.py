@@ -9,7 +9,7 @@ Use --bench-find with vision enabled to compare 30 matched pairs of missing-labe
 searches on SideTest. Times include the local WebSocket and fake HTTP server.
 Use --bench-launch on API 33+ with the notification shortcut off and again on.
 Use --bench-planner on API 37 to compare 30 pairs of direct and delegated requests.
-Use --bench-chain to repeat the two-click Internet navigation check 30 times.
+Use --bench-chain to repeat 30 Settings to Internet and back round trips.
 Use --check-marks with Pillow and the portrait Jusvoq_QA fixture at 100% font
 scale and vision enabled. Check outline pixels and visual lookup across a
 fixture restart. With motion enabled, temporarily disable animator duration
@@ -43,7 +43,7 @@ def options(argv):
                       help="Check the 150 ms added p95 budget using two completed launch logs")
     mode.add_argument("--bench-find", action="store_true", help="Compare exact and default find on SideTest")
     mode.add_argument("--bench-planner", action="store_true", help="Compare direct and delegated Settings navigation")
-    mode.add_argument("--bench-chain", action="store_true", help="Check 30 Settings to Internet action batches")
+    mode.add_argument("--bench-chain", action="store_true", help="Check 30 Settings to Internet round trips")
     mode.add_argument("--check-marks", action="store_true", help="Check marks after a fixture label changes")
     mode.add_argument("--confirm-only", action="store_true", help="Only test SideTest confirmations and takeover")
     parser.add_argument("--rtl", action="store_true", help="Use Arabic Jusvoq confirmation layout")
@@ -529,9 +529,37 @@ async def check_internet_chain(start, wait_for_screen, label):
     observed(chain.get("screen") or "")
     if accepted and complete and await wait_for_screen(observed, 12):
         report(True, label)
-        return
+        return True
     flags = " ".join(f"{key}={value}" for key, value in last.items())
     report(False, label, f"foreground={chain_foreground()} accepted={accepted} complete={complete} {flags}")
+    return False
+
+
+async def check_back_twice(start, label):
+    began = time.monotonic()
+    result = await start("act", lines=["press back", "press back"])
+    received = time.monotonic()
+    elapsed = round((received - began) * 1000)
+    accepted = result.get("ok") is True
+    done = result.get("done")
+    complete = isinstance(done, list) and len(done) == 2
+    screen = result.get("screen") or ""
+    if accepted and complete and "Connected devices" in screen:
+        report(True, label, f"elapsed_ms={elapsed}")
+        return
+
+    # Observe late frames without issuing another Back or upgrading a stale response to a pass.
+    def state(text):
+        return (f"focus={chain_foreground()} root={'Connected devices' in text} "
+                f"network={'Network & internet' in text} internet={internet_controls(text)}")
+
+    samples = [f"initial[{state(screen)}]"]
+    for offset in (.25, 1):
+        await asyncio.sleep(max(0, received + offset - time.monotonic()))
+        current = await start("screen")
+        age = round((time.monotonic() - received) * 1000)
+        samples.append(f"+{age}ms[{state(current.get('screen') or '')}]")
+    report(False, label, f"elapsed_ms={elapsed} accepted={accepted} complete={complete} " + " ".join(samples))
 
 
 async def benchmark_chain(start, wait_for_screen, runs=30):
@@ -542,7 +570,8 @@ async def benchmark_chain(start, wait_for_screen, runs=30):
                 lambda screen: "Network & internet" in screen and "Connected devices" in screen, 8):
             report(False, label, f"foreground={chain_foreground()} ready=False")
             continue
-        await check_internet_chain(start, wait_for_screen, label)
+        if await check_internet_chain(start, wait_for_screen, label):
+            await check_back_twice(start, f"Back twice {index}/{runs}")
 
 
 async def benchmark_planner(start, notes, wait_for_screen, pairs=30):
@@ -764,8 +793,10 @@ async def session(ws):
     # act
     await step("open app", ok, "act", lines=['open "Settings"'])
     report(await wait_for_screen("Network & internet"), "Settings content ready")
-    await check_internet_chain(start, wait_for_screen, "chained text targets open the second page")
-    await step("back twice", lambda r: ok(r) and "Connected devices" in r["screen"], "act", lines=["press back", "press back"])
+    if await check_internet_chain(start, wait_for_screen, "chained text targets open the second page"):
+        await check_back_twice(start, "back twice")
+    else:
+        await start("settings", target="home")
     await step("missing target fails and stops the batch", lambda r: not ok(r) and not r["done"], "act",
                lines=['click @"no such thing"', "press home"])
     await step("bad line is explained", lambda r: "unknown command" in r["error"], "act", lines=["dance now"])
