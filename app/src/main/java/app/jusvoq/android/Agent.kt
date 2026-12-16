@@ -267,13 +267,14 @@ class Agent(
                 // A name in a long list is resolved locally. Avoid a network round trip per page.
                 !visual && candidates.any { it.label.isNotBlank() } && !guide && (row != null || page > 0) -> null
                 else -> {
-                    val shot = withTimeoutOrNull(2500) { c.screenshot() }
-                    if (shot == null) null else {
+                    val frame = c.withScreenshot(access, 2500) { shot ->
                         val sheet = if (visual) Icons.sheet(shot, candidates, c.resources.displayMetrics.density) else null
+                        try { jpeg(sheet ?: shot) to (sheet != null) } finally { sheet?.recycle() }
+                    }
+                    if (frame == null) null else {
                         val id = withTimeoutOrNull(8000) {
-                            val image = jpeg(sheet ?: shot)
                             currentCoroutineContext()[ChatInputGuard]?.requireCurrent()
-                            modelWait { brain.locate(target, image, shown.describe(), sheet != null) }
+                            modelWait { brain.locate(target, frame.first, shown.describe(), frame.second) }
                         }
                         candidates.find { it.id == id }?.let { original ->
                             // The model saw an older frame. Never point at a replacement window or row.
@@ -346,7 +347,7 @@ class Agent(
 
     private val visionEnabled get() = !readOnly && prefs.vision
 
-    suspend fun picture(): String? = if (!visionEnabled) null else withTimeoutOrNull(2500) { PhoneControl.instance?.screenshot() }?.let(::jpeg)
+    suspend fun picture(): String? = if (!visionEnabled) null else PhoneControl.instance?.withScreenshot(access, 2500, ::jpeg)
 
     /** The gate's question to the fast model, in screen pixels. */
     suspend fun risky(x: Int, y: Int): Boolean {
@@ -420,7 +421,12 @@ class Agent(
         fun jpeg(shot: Bitmap): String {
             val w = minOf(720, shot.width)
             val out = ByteArrayOutputStream()
-            shot.scale(w, shot.height * w / shot.width).compress(Bitmap.CompressFormat.JPEG, 70, out)
+            val scaled = shot.scale(w, shot.height * w / shot.width)
+            try {
+                scaled.compress(Bitmap.CompressFormat.JPEG, 70, out)
+            } finally {
+                if (scaled !== shot) scaled.recycle()
+            }
             return Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
         }
 

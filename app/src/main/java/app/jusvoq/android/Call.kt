@@ -13,6 +13,8 @@ internal data class SessionAccess(
     val preview: Boolean = false,
     val restrictedPackage: String? = null,
 ) {
+    fun canCaptureFor(current: SessionAccess, active: Boolean) = active && this === current && !readOnly
+
     val readOnly get() = preview || restrictedPackage != null
 }
 
