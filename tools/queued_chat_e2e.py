@@ -71,11 +71,13 @@ def exercise(server):
         assert server.requests.empty() and server.results.empty()
         assert adb("shell", "pidof", APP).decode().strip() == pid
 
-    for correction in (
+    corrections = (
+        "Open Battery settings,no,I meant…", "افتح إعدادات البطارية،لا،قصدي…",
         "Open Battery settings, no, I meant…", "افتح إعدادات البطارية، لا، قصدي…",
         "Open Battery settings no I meant", "افتح إعدادات البطارية لا قصدي",
         "Open Battery settings no I meant,", "افتح إعدادات البطارية لا قصدي،",
-    ):
+    )
+    for correction in corrections:
         begin_batch()
         ask(correction)
         wait(idle)
@@ -89,6 +91,7 @@ def exercise(server):
         assert DISPLAY in window, "an unfinished correction did not leave Display in front"
         assert server.requests.empty() and server.results.empty(), "unexpected provider follow-up"
         assert adb("shell", "pidof", APP).decode().strip() == pid
+    return 2 + len(corrections)
 
 
 def main():
@@ -101,13 +104,13 @@ def main():
         try:
             adb("reverse", "tcp:8766", "tcp:28766")
             assert b"tcp:8766 tcp:28766" in adb("reverse", "--list")
-            exercise(server)
+            count = exercise(server)
         finally:
             adb("shell", "am", "force-stop", APP)
             adb("reverse", "--remove", "tcp:8766")
             server.shutdown()
     assert before == memory_state(), "unexpected persistent write"
-    print("8/8 chat batch checks passed")
+    print(f"{count}/{count} chat batch checks passed")
 
 
 if __name__ == "__main__":

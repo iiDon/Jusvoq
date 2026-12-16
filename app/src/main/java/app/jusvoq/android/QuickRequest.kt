@@ -27,8 +27,10 @@ internal object QuickRequest {
         "توقف", "وقف", "وقف التنفيذ", "الغ التنفيذ", "stop", "stop now", "cancel task"
     )
 
+    // A comma alone can separate words in a transcript. Never accept joined words.
+    private const val separator = "(?:[,،] ?| )"
     private val correction = Regex(
-        """(?:^|[ .,،—-])(?:(?:(?:actually|no)[,،]? )?i meant?|(?:لا[,،]? )?(?:قصدي|اقصد))$"""
+        """(?:^|[ .,،—-])(?:(?:(?:actually|no)$separator)?i meant?|(?:لا$separator)?(?:قصدي|اقصد))$"""
     )
 
     private fun unfinishedCorrection(text: String): Boolean {
