@@ -744,11 +744,15 @@ async def session(ws):
     # Revisit the task root after another Settings page has covered it.
     for page, label in [("about", "Android version"), ("apps", "All apps"),
                         ("language", "App languages"),
-                        ("storage", "Free up space"), ("date_time", "Automatic time zone"),
+                        ("storage", "Free up space"),
                         ("battery", "Battery usage"), ("notifications", "Notification history"),
                         ("battery", "Battery usage")]:
         result = await start("settings", target=page)
         report(ok(result) and await wait_for_screen(label, 10), f"{page} overview shows {label}")
+    result = await start("settings", target="date_time")
+    report(ok(result) and await wait_for_screen(
+        lambda screen: "Date & time" in screen and "Use location for time zone" in screen, 10
+    ), "date and time overview shows its time zone control")
     baseline = await start("settings", request_id="before-drop", target="battery")
     report(ok(baseline), "original request runs before reconnect")
     await ws.send(json.dumps({"toolCallCancellation": {"ids": ["cancelled-before-drop"]}}))
