@@ -38,15 +38,18 @@ internal suspend fun PhoneControl.handleLaunchPrompt(label: String, target: Stri
             continue
         }
         if (!isController(owner)) return
-        val button = verifiedButton(root, owner, label) ?: return
+        if (verifiedButton(root, owner, label) == null) return
         val behind = windows.filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
             .sortedByDescending { it.layer }.mapNotNull { it.root?.packageName?.toString() }
             .firstOrNull { it != owner }
         if (behind != target || !notificationPending(target)) return
+        // The controller can reuse one window and button for successive permissions.
+        val fresh = rootInActiveWindow ?: return
+        if (fresh.windowId != root.windowId || fresh.packageName != owner || !fresh.refresh()) return
+        val button = verifiedButton(fresh, owner, label) ?: return
         currentCoroutineContext().ensureActive()
-        if (!button.refresh() || !button.isVisibleToUser || !button.isEnabled ||
-            rootInActiveWindow?.windowId != root.windowId || !Call.active || prefs.guide ||
-            !prefs.autoAllowNotifications || isLocked()) return
+        if (!Call.active || prefs.guide || !prefs.autoAllowNotifications || isLocked() ||
+            SystemClock.uptimeMillis() >= deadline || !notificationPending(target)) return
         if (button.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
             repeat(20) {
                 delay(60)
@@ -83,7 +86,8 @@ internal fun notificationText(template: String, label: String): String {
     return if (plain.contains("%1\$s")) plain.replace("%1\$s", label) else ""
 }
 
-internal fun matchesNotification(actual: String, expected: String): Boolean {
-    fun clean(value: String) = value.filterNot { it == '\u200e' || it == '\u200f' || it in '\u2066'..'\u2069' }
-    return expected.isNotBlank() && clean(actual) == clean(expected)
-}
+internal fun String.withoutBidiMarks() =
+    filterNot { it == '\u200e' || it == '\u200f' || it in '\u2066'..'\u2069' }
+
+internal fun matchesNotification(actual: String, expected: String) =
+    expected.isNotBlank() && actual.withoutBidiMarks() == expected.withoutBidiMarks()

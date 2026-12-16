@@ -332,7 +332,8 @@ class PhoneControl : AccessibilityService() {
             ?: throw ActionFailed("${apps[i].first} cannot be opened")
         val (label, target) = apps[i]
         val watch = prefs.autoAllowNotifications && target != packageName &&
-            apps.none { it.first == label && it.second != target } && notificationPending(target)
+            apps.none { it.first.withoutBidiMarks() == label.withoutBidiMarks() && it.second != target } &&
+            notificationPending(target)
         startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         // A splash window can already report the destination package while its content is still empty.
         val end = SystemClock.uptimeMillis() + 12_000
