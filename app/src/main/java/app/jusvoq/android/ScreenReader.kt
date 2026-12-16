@@ -118,12 +118,23 @@ class ScreenReader(private val service: PhoneControl) {
     private fun selectedRoot(target: String): AccessibilityNodeInfo? {
         val (w, h) = service.screenSize()
         val windows = service.windows
+        // Android may expose a separate microphone indicator inside the status bar.
+        // Only accept a corner window confined to the same verified System UI strip.
+        val bar = windows.firstNotNullOfOrNull { window ->
+            if (window.type != AccessibilityWindowInfo.TYPE_SYSTEM) return@firstNotNullOfOrNull null
+            Rect().also(window::getBoundsInScreen).takeIf {
+                it.top == 0 && it.left == 0 && it.right == w && it.height() in 1 until h / 8 &&
+                    window.root?.packageName == "com.android.systemui"
+            }
+        }
         val scopes = windows.map { window ->
             if (android.os.Build.VERSION.SDK_INT >= 33 && window.displayId != android.view.Display.DEFAULT_DISPLAY) return null
             val root = window.root ?: return null
             if (root.windowId != window.id) return null
             val box = Rect().also(window::getBoundsInScreen)
-            val edge = (box.width() == w && box.height() < h / 8 && (box.top == 0 || box.bottom == h)) ||
+            val indicator = bar != null && bar.contains(box) && box.height() == bar.height() &&
+                box.width() <= bar.height() * 2 && (box.left == 0 || box.right == w)
+            val edge = indicator || (box.width() == w && box.height() < h / 8 && (box.top == 0 || box.bottom == h)) ||
                 (box.height() == h && box.width() < w / 8 && (box.left == 0 || box.right == w))
             val kind = when (window.type) {
                 AccessibilityWindowInfo.TYPE_APPLICATION -> WindowScope.Kind.Application

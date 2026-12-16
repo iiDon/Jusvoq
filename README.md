@@ -32,6 +32,15 @@ Jusvoq is a Kotlin voice assistant for Android 11 and newer. Start a call, leave
 
 **Optional on Android 13 and later** · In Advanced settings, “Automatically allow notifications” applies to all profiles and is off by default. It lets Jusvoq approve a verified notification prompt when opening another app. Android may still require your tap if the dialog is hidden. This is separate from Jusvoq’s own call notifications. Turning the option off leaves existing grants in place. Manage them in Android Settings.
 
+### Read-only sessions
+
+Open **Settings → Advanced settings → Session mode** and save your choice. The mode applies to every profile until you change it.
+
+- **Preview only** explains the proposed steps, uncertainties and sensitive decisions. The model can read accessible screen text across apps.
+- **One app only** gives text-based guidance in a selected app. Start the call, then open that app yourself. Reading pauses if the assistant cannot verify the active window, including when a keyboard, notification shade or second app is visible. Some devices may block reading more often.
+
+Both modes disable phone actions, drawing, screenshot sharing, contact lookup and Jusvoq memory. Your requests, which can include audio, and accessible text still go to your provider. A provider may retain that data. Silent profiles show captions. To act, end the call, select **Use profile settings**, start a new call and ask again.
+
 ### Make it yours
 
 - Choose spoken replies, captions or silent operation. Silent mode still listens during the call.
@@ -76,6 +85,8 @@ python -m pip install websockets
 # Set ANDROID_SERIAL if more than one device is attached. Put adb on PATH.
 python tools/e2e.py
 ~~~
+
+With the same fixture installed, select **Preview only** and run `python tools/read_only_e2e.py preview`. Then select **One app only → Settings** and run `python tools/read_only_e2e.py private`. These tests send deliberately disallowed calls through a local WebSocket and verify the responses. Restore the regular profile mode before running the control suite.
 
 See [Android sources](app/src/main/java/app/jusvoq/android). MainActivity and PreferencesScreen manage Compose UI. CallService owns the foreground session. AssistantInstructions shares behavioral rules across Live, chat and planning. Agent and PhoneControl execute tools against fresh screen state. Tests cover prompt combinations, protocol adapters, profiles and command handling. Mock tests do not measure live model accuracy.
 

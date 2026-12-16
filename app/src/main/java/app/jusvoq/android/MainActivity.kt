@@ -279,7 +279,7 @@ private fun Home(state: CallState, server: String?, resumes: Int, p: Prefs, lang
                 }
             }
             if (restrictedPackage != null) {
-                Text(displayIdentifier(restrictedPackage), style = MaterialTheme.typography.bodySmall,
+                Text(selectedAppLabel(restrictedPackage), style = MaterialTheme.typography.bodySmall,
                     color = colors.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp))
             }
             if (ready) {

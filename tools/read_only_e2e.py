@@ -19,13 +19,14 @@ async def exercise(ws, private):
     tools = setup["tools"][0]["functionDeclarations"]
     assert {tool["name"] for tool in tools} == {"screen", "end_call"}
     assert "priorConversation" not in str(setup)
+    assert "app.jusvoq.fixture" not in str(setup)
     await ws.send('{"setupComplete":{}}')
     sequence = 0
 
-    async def ask(name, **args):
+    async def ask(tool_name, **args):
         nonlocal sequence
         sequence += 1
-        call = dict(id=str(sequence), name=name, args=args)
+        call = dict(id=str(sequence), name=tool_name, args=args)
         await ws.send(json.dumps({"toolCall": {"functionCalls": [call]}}))
         async for raw in ws:
             message = json.loads(raw)
@@ -36,11 +37,18 @@ async def exercise(ws, private):
                 return reply["response"]
         raise RuntimeError("Lost the test call")
 
+    async def open_settings():
+        adb("shell", "am", "start", "-W", "-a", "android.settings.SETTINGS")
+        for _ in range(10):
+            await asyncio.sleep(.45)
+            snapshot = (await ask("screen")).get("screen", "")
+            if "Network & internet" in snapshot:
+                return
+            assert "Stores" not in snapshot, "stale fixture content"
+        raise AssertionError("Settings text unavailable")
+
     await asyncio.sleep(1)
-    adb("shell", "am", "start", "-W", "-a", "android.settings.SETTINGS")
-    await asyncio.sleep(1)
-    first = await ask("screen")
-    assert "Network & internet" in first.get("screen", ""), "Settings text unavailable"
+    await open_settings()
     for name, args in [
         ("act", {"lines": ["press home"]}),
         ("settings", {"target": "battery"}),
@@ -57,10 +65,19 @@ async def exercise(ws, private):
     component = "app.jusvoq.fixture/app.jusvoq.fixture.SideTest"
     adb("shell", "am", "start", "-W", "-n", component)
     await asyncio.sleep(1)
-    assert b"app.jusvoq.fixture" in adb("shell", "dumpsys", "activity", "top")
+    focus = adb("shell", "dumpsys", "window").split(b"mCurrentFocus=")[-1][:180]
+    assert b"app.jusvoq.fixture" in focus
     foreign = await ask("screen")
     if private:
         assert foreign.get("screen") == "Screen unavailable", "foreign content exposed"
+        await open_settings()
+        adb("shell", "cmd", "statusbar", "expand-notifications")
+        try:
+            await asyncio.sleep(1)
+            hidden = await ask("screen")
+            assert hidden.get("screen") == "Screen unavailable", "notification shade exposed"
+        finally:
+            adb("shell", "cmd", "statusbar", "collapse")
     else:
         assert "Stores" in foreign.get("screen", ""), "preview did not refresh"
     await ws.send('{"toolCall":{"functionCalls":[{"id":"end","name":"end_call","args":{}}]}}')

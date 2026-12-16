@@ -385,6 +385,19 @@ internal fun PreferencesScreen(p: Prefs, close: () -> Unit) {
 }
 
 @Composable
+internal fun selectedAppLabel(pkg: String): String {
+    val pm = LocalContext.current.packageManager
+    return remember(pkg, pm) {
+        try {
+            pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
+                .lineSequence().first().trim().take(60).ifBlank { displayIdentifier(pkg) }
+        } catch (_: android.content.pm.PackageManager.NameNotFoundException) {
+            displayIdentifier(pkg)
+        }
+    }
+}
+
+@Composable
 internal fun modeTitle(preview: Boolean, restrictedPackage: String?) = when {
     restrictedPackage != null -> tr("One app only", "تطبيق واحد فقط")
     preview -> tr("Preview only", "معاينة فقط")
@@ -405,6 +418,7 @@ private fun SessionModePicker(preview: Boolean, restrictedPackage: String?, choo
         Text(modeTitle(preview, restrictedPackage))
     }
     if (restrictedPackage != null) {
+        Note(selectedAppLabel(restrictedPackage))
         Note(displayIdentifier(restrictedPackage))
         TextButton({ apps = true }) { Text(tr("Change app", "تغيير التطبيق")) }
     }
