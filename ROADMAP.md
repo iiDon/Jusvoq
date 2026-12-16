@@ -14,9 +14,11 @@ Jusvoq aims to help someone finish a phone task with a short spoken request. Kee
 | Conversation | [#2 Repeat a scroll safely](https://github.com/iiDon/Jusvoq/issues/2) | English and Arabic follow-ups, app switch, expiry, cancellation and ambiguous requests |
 | Call UI | [#3 Remove the duplicate timer](https://github.com/iiDon/Jusvoq/issues/3) | Foreground, app switch and return in both directions, mute and stop remain reachable |
 | Collaboration | [#4 Publish the workflow](https://github.com/iiDon/Jusvoq/issues/4) | Linked issues, templates and documented review process |
+| Launcher | [#18 Increase icon padding](https://github.com/iiDon/Jusvoq/issues/18) | Standard and themed icons under circle and squircle masks, unchanged splash and in-call artwork |
+| Model setup | [#19 Choose models by provider and role](https://github.com/iiDon/Jusvoq/issues/19) | English and Arabic choices, provider switching, saved profiles and custom IDs |
 | Distribution | [#5 Verify a signed update](https://github.com/iiDon/Jusvoq/issues/5) | Integrated tests, retained profile, matching signing identity and download checksum |
 
-Work on the first four tracks can proceed independently. Package the release only after review and integration. Reopen a defect if the signed app behaves differently from the test build.
+Package the release only after review and integration. Reopen a defect if the signed app behaves differently from the test build.
 
 ## 2 · Model behavior and latency
 
