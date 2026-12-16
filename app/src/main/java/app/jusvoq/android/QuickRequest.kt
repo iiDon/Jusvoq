@@ -82,6 +82,8 @@ internal object QuickRequest {
             "storage settings", "phone storage settings", "اعدادات التخزين", "اعدادات مساحة التخزين" -> "settings storage"
             "date and time settings", "date & time settings", "اعدادات التاريخ والوقت", "اعدادات الوقت والتاريخ" ->
                 "settings date_time"
+            "location settings", "اعدادات الموقع", "اعدادات الموقع الجغرافي" -> "settings location"
+            "default apps settings", "default app settings", "اعدادات التطبيقات الافتراضية" -> "settings default_apps"
             else -> null
         }
     }

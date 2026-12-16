@@ -4,8 +4,10 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class QuickRequestTest {
-    @Test fun storageAndClockShortcutsOnlyOpenExplicitSystemPages() {
+    @Test fun systemShortcutsOnlyOpenExplicitPages() {
         for ((page, labels) in mapOf(
+            "location" to listOf("Location settings", "إعدادات الموقع", "إعدادات الموقع الجغرافي"),
+            "default_apps" to listOf("Default apps settings", "Default app settings", "إعدادات التطبيقات الافتراضية"),
             "storage" to listOf("Storage settings", "Phone storage settings", "إعدادات التخزين", "إعدادات مساحة التخزين"),
             "date_time" to listOf("Date and time settings", "Date & time settings", "إعدادات التاريخ والوقت", "إعدادات الوقت والتاريخ"),
         )) {
@@ -21,6 +23,8 @@ class QuickRequestTest {
             "Open storage", "افتح الساعة", "Open storage settings for Maps", "افتح إعدادات التخزين واحذف الملفات",
             "Open date and time settings and change the time zone", "افتح إعدادات التاريخ والوقت؟",
             "افتح إعدادات التخزين لا قصدي البطارية", "Open Date & time settings?",
+            "Open location", "افتح الموقع", "Open location settings for Maps", "افتح إعدادات الموقع وشغله",
+            "Open default apps settings and change my browser", "افتح إعدادات التطبيقات الافتراضية؟",
         )) assertNull(text, QuickRequest.command(text, false))
 
         val draft = SpeechDraft { 0L }

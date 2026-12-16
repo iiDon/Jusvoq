@@ -320,6 +320,8 @@ class PhoneControl : AccessibilityService() {
             "accessibility" -> android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS
             "storage" -> android.provider.Settings.ACTION_INTERNAL_STORAGE_SETTINGS
             "date_time" -> android.provider.Settings.ACTION_DATE_SETTINGS
+            "location" -> android.provider.Settings.ACTION_LOCATION_SOURCE_SETTINGS
+            "default_apps" -> android.provider.Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS
             else -> throw ActionFailed("Unknown settings page")
         }
         return SettingsNavigation.request(page) { destination ->
