@@ -105,8 +105,8 @@ class Agent(
                 memory.remember(a.optString("text"))
                 JSONObject().put("ok", true)
             }
-            "forget" -> JSONObject().put("ok", true).put("forgotten", memory.forget(a.optString("text")))
-            "task" -> task(a.optString("op"), a.optString("text"))
+            "forget" -> if (!prefs.remember) failed("Memory disabled") else JSONObject().put("ok", true).put("forgotten", memory.forget(a.optString("text")))
+            "task" -> if (guide) failed("Tasks disabled in guide mode") else task(a.optString("op"), a.optString("text"))
             "find_contact" -> if (guide) failed("Contacts disabled in guide mode") else hands.withLock { contacts(a.optString("name")) }
             else -> failed("unknown tool ${call.name}")
         }
@@ -153,7 +153,7 @@ class Agent(
     /** The one way anything happens on the phone, whoever asked for it. */
     private suspend fun execute(c: Command): String = hands.withLock {
         currentCoroutineContext().ensureActive()
-        policy.refusal(c)?.let { throw ActionFailed(it) }
+        policy.refusal(c, visionEnabled)?.let { throw ActionFailed(it) }
         when (c.verb) {
             "say" -> { showCaption(c.text); "said it" }
             "done", "note" -> "ok"
@@ -190,6 +190,7 @@ class Agent(
     }
 
     private suspend fun find(target: String, mark: String, label: String, list: String): JSONObject {
+        if (guide && list.isNotBlank()) return failed("Guide mode searches visible items only")
         if (target.isBlank()) return failed("find needs a target")
         if (list.isNotBlank() && list.trim().removePrefix("#").toIntOrNull() == null) return failed("list must be #N")
         val c = control()
@@ -265,12 +266,13 @@ class Agent(
                 throw e
             }
         }
+        val latest = c.reader.read(keep = true)
         val out = JSONObject().put("ok", true).put("found", false)
             .put("hint", if (guide) "Guide the next visible step." else "Check app context, settings or search. Clarify if ambiguous.")
-            .put("screen", c.reader.read(keep = true).describe())
+            .put("screen", latest.describe())
         if (row != null && !guide) return out.put("searched", if (sides.isEmpty()) "both ends of the sideways list" else "up to 20 horizontal scrolls")
             .put("items_in_it", JSONArray(names.take(60))).put("hint", "if one of these is what the user means, call find again with that exact name and the same list")
-        val rows = c.reader.read(keep = true).elements.filter { it.node.isScrollable && ScreenReader.sideways(it.node) }
+        val rows = latest.elements.filter { it.node.isScrollable && ScreenReader.sideways(it.node) }
         if (rows.isNotEmpty() && !guide) out.put("not_searched", "these lists move sideways; call find again with list: " + rows.take(4).joinToString("; ") { it.line })
         return out.put("searched", if (guide) "this screen only" else "current page, up to 6 downward scrolls")
     }

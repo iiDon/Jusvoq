@@ -28,6 +28,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -327,6 +330,12 @@ private fun Session(s: CallState, p: Prefs) {
     val silent = remember { p.silent }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var draft by remember { mutableStateOf("") }
+    val canSend = draft.isNotBlank() && s.phase != Phase.Connecting
+    fun send() {
+        if (!canSend) return
+        CallService.ask(draft.trim())
+        draft = ""
+    }
     LaunchedEffect(Unit) { while (true) { now = System.currentTimeMillis(); delay(500) } }
     val sec = ((now - s.startedAt) / 1000).coerceAtLeast(0)
     val status = when (s.phase) {
@@ -348,7 +357,15 @@ private fun Session(s: CallState, p: Prefs) {
                 Text(if (centered) "Jusvoq" else status, Modifier.weight(1f).padding(horizontal = 8.dp),
                     fontSize = 21.sp, fontWeight = FontWeight.Bold,
                     fontFamily = if (centered) wordmark else LocalTextStyle.current.fontFamily)
-                Surface(color = colors.secondaryContainer, shape = CircleShape) {
+                if (s.phase == Phase.Acting) {
+                    FilledTonalButton(onClick = { CallService.userTouched() },
+                        modifier = Modifier.heightIn(min = 48.dp),
+                        contentPadding = PaddingValues(horizontal = 14.dp)) {
+                        Box(Modifier.size(10.dp).background(colors.onSecondaryContainer, RoundedCornerShape(2.dp)))
+                        Spacer(Modifier.width(8.dp))
+                        Text(tr("Stop task", "أوقف المهمة"))
+                    }
+                } else Surface(color = colors.secondaryContainer, shape = CircleShape) {
                     Text("${sec / 60}:${(sec % 60).toString().padStart(2, '0')}",
                         Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
                         color = colors.onSecondaryContainer, fontFamily = wordmark)
@@ -359,7 +376,12 @@ private fun Session(s: CallState, p: Prefs) {
                 Beacon(orb, active = true)
                 Text(status, fontSize = 26.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(8.dp))
-                Note(tr("Say something or type below.", "تكلّم أو اكتب طلبك بالأسفل."))
+                  Note(when {
+                      s.phase == Phase.Connecting -> tr("Preparing your session…", "نجهّز المكالمة…")
+                      s.muted -> tr("Type below or unmute to speak.", "اكتب طلبك أو شغّل الميكروفون.")
+                      p.guide -> tr("Ask where to tap. You stay in control.", "اسأل وين تضغط، والتحكّم بيدك.")
+                      else -> tr("Say something or type below.", "تكلّم أو اكتب طلبك بالأسفل.")
+                  })
             } else {
                 LaunchedEffect(lines.lastOrNull()) {
                     if (lines.isNotEmpty()) list.scrollToItem(lines.lastIndex)
@@ -377,16 +399,15 @@ private fun Session(s: CallState, p: Prefs) {
             }
             if (s.error.isNotBlank()) ErrorPanel(s.error)
             TextField(draft, { draft = it }, Modifier.fillMaxWidth(), maxLines = if (compact) 1 else 3,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                keyboardActions = KeyboardActions(onSend = { send() }),
                 shape = RoundedCornerShape(26.dp),
                 colors = TextFieldDefaults.colors(focusedContainerColor = colors.surface,
                     unfocusedContainerColor = colors.surface, focusedIndicatorColor = Color.Transparent,
                     unfocusedIndicatorColor = Color.Transparent),
                 placeholder = { Text(tr("Type a request", "اكتب طلبك")) },
                 trailingIcon = {
-                    IconButton({
-                        CallService.ask(draft.trim())
-                        draft = ""
-                    }, enabled = draft.isNotBlank() && s.phase != Phase.Connecting) {
+                    IconButton(onClick = { send() }, enabled = canSend) {
                         Box(Modifier.size(36.dp).background(colors.secondaryContainer, CircleShape), contentAlignment = Alignment.Center) {
                             SessionGlyph(Glyph.Up, 20.dp, colors.primary, tr("Send", "إرسال"))
                         }

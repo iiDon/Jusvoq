@@ -25,6 +25,12 @@ Jusvoq is a Kotlin voice assistant for Android 11 and newer. Start a call, leave
 - Save a built-in profile as a new one. Update your copy or save another variant. Credentials stay separate from profiles.
 - Choose Gemini, OpenAI, Claude, Kimi, Qwen or a compatible HTTPS endpoint. Check the model ID, region and tool-calling support. Image input requires a vision-capable model. Chat models rely on Android speech services for voice interaction.
 
+### Quick commands
+
+During an active chat session, try **Scroll down**, **Go home**, or **Open Bluetooth settings**. When idle in control mode, Jusvoq handles exact navigation commands locally after receiving typed text or an Android speech transcript. The same permission and control checks apply. Questions and combined requests still go to the model. Gemini Live processes streaming microphone input directly.
+
+While the assistant is working, select **Stop task** to interrupt the current operation and keep the call open. Stopping cannot reverse a completed action.
+
 ### Privacy and limits
 
 Accessibility is powerful. During a session, requests can include microphone audio or transcripts, visible text and controls, installed app labels, tool results and screenshots. **Disabling screenshots still allows accessibility text to reach the provider.** Optional contact lookups can expose matching details. Android speech services may process speech remotely. Check your providers’ retention policies.

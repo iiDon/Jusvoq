@@ -51,6 +51,28 @@ class AssistancePolicyTest {
         assertFalse("say" in names(mode.declarations(tools(), false)))
     }
 
+    @Test fun noVisionRejectsCoordinateFallbacksAcrossCommands() {
+        for (line in listOf("click 240 800", "drag #5 20 90", "arrow 50 50 60 60", "press screenshot")) {
+            val command = Lines.parse(line)
+            assertNotNull(line, enabled.refusal(command, vision = false))
+            assertNull(line, enabled.refusal(command, vision = true))
+        }
+        for (line in listOf("click #3", "circle #9", "scroll down")) {
+            assertNull(line, enabled.refusal(Lines.parse(line), vision = false))
+        }
+    }
+
+    @Test fun switchingToControlRestoresSearchCapabilities() {
+        val catalog = Agent.toolCatalog()
+        val original = catalog.toString()
+        enabled.copy(guide = true, drawing = false).declarations(catalog, text = true, vision = false)
+        assertEquals(original, catalog.toString())
+        val full = enabled.declarations(catalog, text = false)
+        val find = full.getJSONObject(names(full).indexOf("find"))
+        val props = find.getJSONObject("parameters").getJSONObject("properties")
+        for (key in listOf("mark", "label", "list")) assertTrue(key, props.has(key))
+    }
+
     @Test fun settingsAllowListAndStrictDirection() {
         assertEquals("home", Lines.parse("settings").text)
         for (page in Lines.SETTINGS) {

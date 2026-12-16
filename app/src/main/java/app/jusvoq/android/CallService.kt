@@ -320,25 +320,31 @@ class CallService : Service() {
     private suspend fun pictures() {
         var last: IntArray? = null
         var sentOn: WebSocket? = null
-        var sentAt = 0L
+        var sampledAt = 0L
         while (scope.isActive) {
-            delay(1050)
-            val ws = socket ?: continue
-            // Freefall's pacing: one picture a second while someone talks or acts, one every 3 s otherwise.
+            // Recheck shortly after a busy tool. Waiting another full second can miss a new page.
+            val ws = socket
+            if (ws == null || ws.queueSize() > 300_000 || jobs.isNotEmpty() || agent.planning) {
+                delay(120)
+                continue
+            }
             val now = SystemClock.elapsedRealtime()
-            if (now - busyAt > 4000 && jobs.isEmpty() && !agent.planning && now - sentAt < 2900) continue
-            if (ws.queueSize() > 300_000 || jobs.isNotEmpty() || agent.planning) continue
+            val idle = ws === sentOn && now - busyAt > 4000
+            val remaining = sampledAt + (if (idle) 3000 else 1000) - now
+            if (sampledAt != 0L && remaining > 0) {
+                delay(if (idle) minOf(remaining, 400L) else remaining)
+                continue
+            }
+            sampledAt = now
             val shot = withTimeoutOrNull(3000) { PhoneControl.instance?.screenshot() } ?: continue
             try {
                 val px = IntArray(24 * 48)
                 shot.scale(24, 48).getPixels(px, 0, 24, 0, 0, 24, 48)
                 val old = last
                 val changed = old == null || ws !== sentOn || px.indices.count { abs(luma(px[it]) - luma(old[it])) > 10 } > 6
-                if (changed) {
+                if (changed && socket === ws && ws.send(LiveProtocol.image(Agent.jpeg(shot)))) {
                     last = px
                     sentOn = ws
-                    sentAt = now
-                    ws.send(LiveProtocol.image(Agent.jpeg(shot)))
                 }
             } finally {
                 shot.recycle()
