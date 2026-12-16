@@ -349,28 +349,34 @@ class PhoneControl : AccessibilityService() {
         val intent = packageManager.getLaunchIntentForPackage(apps[i].second)
             ?: throw ActionFailed("${apps[i].first} cannot be opened")
         val (label, target) = apps[i]
-        val watch = prefs.autoAllowNotifications && target != packageName &&
-            apps.none { it.first.withoutBidiMarks() == label.withoutBidiMarks() && it.second != target } &&
-            notificationPending(target)
-        if (BuildConfig.DEBUG && Build.HARDWARE == "ranchu" && target == "app.jusvoq.fixture") {
+        val watch = prefs.autoAllowNotifications && target != packageName && notificationPending(target) && run {
+            val expected = label.withoutBidiMarks()
+            apps.none { it.second != target && it.first.withoutBidiMarks() == expected }
+        }
+        val benchmark = BuildConfig.DEBUG && Build.HARDWARE == "ranchu" && target == "app.jusvoq.fixture"
+        if (benchmark) {
             android.util.Log.d("JusvoqLaunch", "dispatch ${SystemClock.elapsedRealtimeNanos()}")
         }
         startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         // A splash window can already report the destination package while its content is still empty.
         val end = SystemClock.uptimeMillis() + 12_000
-        var contentReady = false
+        var firstContent: Long? = null
         while (SystemClock.uptimeMillis() < end) {
             val root = rootInActiveWindow
             if (isController(root?.packageName)) break
-            if (root?.packageName == apps[i].second && root.childCount > 0 && reader.read().app == apps[i].second) {
-                contentReady = true
-                break
+            if (root?.packageName == target && root.childCount > 0) {
+                val observed = SystemClock.uptimeMillis()
+                if (reader.read().app == target) {
+                    firstContent = observed
+                    break
+                }
             }
             delay(100)
         }
         // If a controller appears before app content, preserve its full verification window.
-        val window = if (watch && contentReady) LaunchWindow(SystemClock.uptimeMillis(), contentReady = true) else null
-        settle(contentReady = contentReady)
+        val window = if (watch && firstContent != null) LaunchWindow(SystemClock.uptimeMillis(), firstContent) else null
+        settle(contentReady = firstContent != null)
+        if (benchmark) android.util.Log.d("JusvoqLaunch", "settled ${SystemClock.elapsedRealtimeNanos()}")
         if (watch) {
             handleLaunchPrompt(label, target, window ?: LaunchWindow(SystemClock.uptimeMillis()))
             // Some Android versions hide permission windows entirely. Let the person
@@ -381,6 +387,10 @@ class PhoneControl : AccessibilityService() {
                 if (owner != null && !isController(owner)) break
                 delay(150)
             }
+        }
+        if (benchmark) {
+            val mode = if (watch) "checked" else "skipped"
+            android.util.Log.d("JusvoqLaunch", "$mode ${SystemClock.elapsedRealtimeNanos()}")
         }
         if (isController(rootInActiveWindow?.packageName))
             throw ActionFailed("Permission request pending. Ask the user to respond, then inspect the screen.")

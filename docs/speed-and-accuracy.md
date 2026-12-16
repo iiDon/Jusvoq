@@ -29,7 +29,8 @@ The harness excludes one warm-up and measures 30 returns from the launcher. It c
 Keep both runs on the same emulator boot with the same installed APKs. Save the complete UTF-8 console output of each run outside the repository, first with the shortcut off and then on. Run `python tools/e2e.py --compare-launch off.log on.log` to check the added host round-trip p95 against the 150 ms budget. The comparison uses unrounded nanoseconds and rejects incomplete runs or a change in the boot or APK fingerprints. The separately reported dispatch-to-frame times measure buffer submission and do not enter this budget.
 
 - **Dispatch to frame submission** uses two Android elapsed-realtime timestamps. The debug app records intent dispatch only for the fixture on an emulator. The fixture registers a frame commit callback on resume. A submitted buffer can still wait for composition and display.
-- **Tool round trip** runs on the host clock from the synthetic tool request to its response. It includes screen settling, notification observation and the final screen read. Neither measurement includes speech recognition or cloud inference.
+- **Observation** measures device time from the end of settling until the notification check returns or is skipped, before the final screen read. The benchmark rejects a branch that disagrees with the selected mode. The polling window includes time spent verifying a populated target screen. A failed verification discards that candidate.
+- **Tool round trip** runs on the host clock from the synthetic tool request to its response. It includes screen settling, notification observation and the final screen read. These measurements exclude speech recognition and cloud inference. The difference in host p95 values includes run-to-run variation and cannot isolate the cost of observation.
 
 ## Check Settings round trips
 
