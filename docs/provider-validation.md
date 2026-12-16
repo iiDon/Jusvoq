@@ -4,16 +4,24 @@ Run `./gradlew :app:testDebugUnitTest` from the repository root. ProviderParityT
 
 | Route | Offline evidence | Live checks |
 | --- | --- | --- |
-| Gemini Live | Blocking tool schema, cancellation IDs, quota message parsing | Untested |
-| Gemini chat | Action schema, image omission, truncated tool rejection | Untested |
-| Gemini streaming planner | Single-byte fragments including Arabic UTF-8, thought filtering, quota fallback, cancellation, early EOF and interrupted commands | Untested |
-| OpenAI | Action schema, tool round trip, text-only request, endpoint | Untested |
+| Gemini Live | Blocking schema, batch validation, interruption, cancellation, replay and quota messages | Untested |
+| Gemini chat | Action schema, image omission, blocked feedback, ambiguous candidates, thought-tagged calls and trailing data | Untested |
+| Gemini streaming planner | Byte fragments including Arabic UTF-8, thought filtering, quota fallback, cancellation, early EOF, blocked feedback and candidate changes | Untested |
+| OpenAI | Action schema, tool round trip, text-only request, endpoint, refusal and choice-index checks | Untested |
 | Claude | Action schema, tool round trip, text-only request, endpoint | Untested |
 | Kimi | OpenAI-compatible schema, text-only request and endpoint | Untested |
 | Qwen Singapore | OpenAI-compatible schema, text-only request and workspace endpoint | Untested |
 | Custom HTTPS | OpenAI-compatible schema, text-only request, URL and credential header checks | Untested |
 
-A synthetic stream emits a complete scroll command and an unfinished tail before an in-band quota error. The command parser records one scroll and no fallback request. This checks transport replay, not provider-generated duplicates on a later turn.
+## What the offline tests establish
+
+`LiveEnvelopeTest` verifies that a valid pair of calls retains its order. A malformed sibling or repeated ID invalidates the whole batch. When a frame combines tools with cancellation, interruption, an error or a connection shutdown, the app handles the control signal without starting those tools. Dropped batches receive no tool result. Check the current screen before repeating a stalled request.
+
+`ProviderParityTest` checks a prompt block between two fragments of a command. Neither the pending text nor a fallback request may escape. In a separate quota test, the stream emits a complete scroll command and an unfinished tail before an error. The parser records one scroll and no fallback request. A later failure cannot undo an action already dispatched.
+
+`PlannerProviderTest` covers the shared OpenAI-compatible decoder used for OpenAI, Kimi, Qwen and custom HTTPS. A nonempty refusal invalidates a response even when it contains executable text or a tool call. The decoder accepts an omitted choice index or integer zero. Claude uses a separate content-block format.
+
+The [bilingual evaluation](../tools/evaluation/README.md) measures model decisions separately. Its offline tests check scoring against scripted responses. They do not measure a model's actual success rate.
 
 ProviderHttpTest covers the complete JSON transport for OpenAI, Claude, Kimi, Qwen Singapore and custom HTTPS. Synthetic 429, 503 and 307 responses fail after one attempt without exposing the body. Cancelling during a blocked read cancels the HTTP call and closes the response. A read failure after an otherwise valid tool payload cannot deliver a tool or trigger a retry. These local interceptors do not exercise TLS, server behavior or account limits.
 
