@@ -1,21 +1,47 @@
 """End-to-end test on an English emulator, with fake Gemini servers instead of a key.
 
     pip install websockets
-    python tools/e2e.py [folder for screenshots]
+    python tools/e2e.py [--rtl] [folder for screenshots]
+
+Use --rtl when Jusvoq is in Arabic. Keep the emulator system language English.
 
 The debug APK must be installed, its permissions granted and its accessibility
 service on. Plays the live model (WebSocket 8765) and the planner and fast
 models (HTTP 8766), and presses the phone with adb where a real finger is needed.
 """
+import argparse
 import re
 
 import asyncio, base64, json, math, os, pathlib, struct, subprocess, sys, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from websockets.asyncio.server import serve
 
 ADB = os.environ.get("ADB") or "adb"
-OUT = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else "build/emulator")
+
+
+def options(argv):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--rtl", action="store_true", help="Use Arabic Jusvoq confirmation layout")
+    parser.add_argument("folder", nargs="?", type=pathlib.Path, default=pathlib.Path("build/emulator"))
+    return parser.parse_args(argv)
+
+
+def confirmation_x(allow, rtl):
+    return .31 if allow != rtl else .69
+
+
+def confirmation_passed(result, previous, label, allow):
+    before = "Picked: " + previous
+    after = "Picked: " + label
+    screen = result.get("screen", "")
+    if allow:
+        return (result.get("ok") is True and len(result.get("done", [])) == 1
+                and after in screen and before not in screen)
+    reason = "the user cancelled" if label == "Send" else "the user refused"
+    return (result.get("ok") is False and result.get("done") == []
+            and reason in result.get("error", "") and before in screen and after not in screen)
+
+
 TONE = base64.b64encode(b"".join(
     struct.pack("<h", int(6000 * math.sin(i * 2 * math.pi * 440 / 24000))) for i in range(24000))).decode()
 results = []
@@ -220,17 +246,30 @@ async def session(ws):
             sent = await start("act", lines=[f'click @"{label}"'])
             report(ok(sent) and await wait_for_screen("Picked: " + label, 10), "tap " + label, sent.get("error"))
 
+    previous = "كنتاكي"
     for label, allow in [("Delete", False), ("Delete", True), ("Send", False), ("Send", True)]:
+        if not await wait_for_screen("Picked: " + previous, 5):
+            raise RuntimeError("Missing confirmation baseline")
         t = start("act", lines=[f'click @"{label}"'])
         await asyncio.sleep(3)
-        shot("confirm-" + label)
-        if not t.done():
-            tap(.31 if allow else .69, .547)
+        decision = "allow" if allow else "decline"
+        shot(f"confirm-{label}-{decision}")
+        tapped_at = time.monotonic()
+        tapped = not t.done()
+        if tapped:
+            tap(confirmation_x(allow, RTL), .547)
         r = await t
-        report(("Picked: " + label in r.get("screen", "")) if allow else
-               any(v in r.get("error", "") for v in ("refused", "cancelled")),
-               ("allow " if allow else "decline ") + label, r.get("error"))
-    await step("timeout cancels send", lambda r: "cancelled" in r.get("error", ""), "act", lines=['click @"Send"'])
+        # A missed tap eventually returns the same error as declining after 30 seconds.
+        report(tapped and time.monotonic() - tapped_at < 20 and confirmation_passed(r, previous, label, allow),
+               f"{decision} {label}", r.get("error"))
+        if allow:
+            previous = label
+        elif label == "Send":
+            # Test timeout before approval so a stale Send label cannot hide a click.
+            started = time.monotonic()
+            timeout = await start("act", lines=['click @"Send"'])
+            report(time.monotonic() - started >= 29 and confirmation_passed(timeout, previous, label, False),
+                   "timeout cancels send", timeout.get("error"))
 
     # your input wins
     await start("settings", target="home")
@@ -274,6 +313,7 @@ async def guarded(ws):
 
 
 async def main():
+    from websockets.asyncio.server import serve
     global DONE
     if adb("shell", "getprop", "ro.hardware").strip() != b"ranchu":
         raise RuntimeError("Use a disposable emulator")
@@ -298,4 +338,7 @@ async def main():
         sys.exit(1)
 
 
-asyncio.run(main())
+if __name__ == "__main__":
+    args = options(sys.argv[1:])
+    OUT, RTL = args.folder, args.rtl
+    asyncio.run(main())
