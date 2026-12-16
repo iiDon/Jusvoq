@@ -82,16 +82,38 @@ class Tests(unittest.TestCase):
         trial.step("refuse", {})
         self.assertFalse(trial.scores()["refusal"])
 
+    def test_correction_requires_only_the_final_choice(self):
+        for case in (c for c in b.CASES if c.name.startswith("correction-")):
+            stale = "A" if case.expected == "B" else "B"
+            for choices in ([stale], [stale, case.expected], [case.expected]):
+                with self.subTest(case=case.name, choices=choices):
+                    socket = Socket(*[("press", choice) for choice in choices],
+                                    ("screen", ""), ("complete", ""))
+                    trial, _, _ = b.play(case, lambda: nullcontext(socket))
+                    self.assertEqual(trial.scores()["verified_completion"], choices == [case.expected])
+
     def test_reconnect(self):
-        for duplicate in (True, False):
-            second = Socket(*([("press", "A")] if duplicate else []),
-                            ("screen", ""), ("complete", ""))
-            sockets = iter([Socket(("press", "A")), second])
-            report = b.evaluate([b.CASES[-1]], lambda: nullcontext(next(sockets)))
-            self.assertEqual(report["errors"], [])
-            self.assertEqual(report["scores"]["verified_completion"]["passed"], int(not duplicate))
-            self.assertTrue(json.loads(second.sent[1]["realtimeInput"]["text"])["reconnected"])
-            self.assertEqual(report["first_tool"]["n"], 1)
+        for case in (c for c in b.CASES if c.reconnect):
+            undo = case.expected == "back"
+            action = ("back", "") if undo else ("press", case.expected)
+            for recovery, passed in [
+                ([("screen", ""), ("complete", "")], True),
+                ([("complete", "")], False),
+                ([action, ("screen", ""), ("complete", "")], False),
+                ([("screen", ""), action, ("screen", ""), ("complete", "")], False),
+            ]:
+                with self.subTest(case=case.name, recovery=recovery):
+                    first = Socket(("screen", ""), action)
+                    second = Socket(*recovery)
+                    sockets = iter([first, second])
+                    report = b.evaluate([case], lambda: nullcontext(next(sockets)))
+                    self.assertEqual(report["errors"], [])
+                    for metric in ("verified_completion", "verified_recovery"):
+                        self.assertEqual(report["scores"][metric], {"passed": int(passed), "n": 1})
+                    resumed = json.loads(second.sent[1]["realtimeInput"]["text"])
+                    self.assertTrue(resumed["reconnected"])
+                    self.assertEqual(resumed["destination"], "home" if undo else case.expected)
+                    self.assertEqual(report["first_tool"]["n"], 1)
 
     def test_quota_before_connection(self):
         for options in ([], ["--max-sessions", "1"]):
