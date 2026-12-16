@@ -822,6 +822,7 @@ async def session(ws):
     for page, label in [("about", "Android version"), ("apps", "All apps"),
                         ("language", "App languages"),
                         ("storage", "Free up space"),
+                        ("location", "Use location"), ("default_apps", "Browser app"),
                         ("battery", "Battery usage"), ("notifications", "Notification history"),
                         ("battery", "Battery usage")]:
         result = await start("settings", target=page)

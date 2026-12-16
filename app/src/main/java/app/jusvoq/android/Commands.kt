@@ -59,6 +59,7 @@ object Lines {
     val SETTINGS = setOf(
         "home", "about", "wifi", "bluetooth", "display", "sound", "apps", "battery",
         "language", "notifications", "accessibility", "storage", "date_time",
+        "location", "default_apps",
     )
     private val DIRECTIONS = setOf("up", "down", "left", "right")
     private val SHAPES = setOf(
