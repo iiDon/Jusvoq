@@ -26,23 +26,27 @@ def memory_state():
     return sorted(rows)
 
 
-async def exercise(ws, private):
+async def exercise(ws, private, resumed=False):
     setup = json.loads(await ws.recv())["setup"]
     tools = setup["tools"][0]["functionDeclarations"]
     assert {tool["name"] for tool in tools} == {"screen", "end_call"}
     assert "priorConversation" not in str(setup)
     assert "app.jusvoq.fixture" not in str(setup)
+    assert "Stores" not in str(setup) and "Network & internet" not in str(setup)
+    if resumed:
+        assert setup["sessionResumption"].get("handle") == "private-resume"
     await ws.send('{"setupComplete":{}}')
     sequence = 0
 
     async def ask(tool_name, **args):
         nonlocal sequence
         sequence += 1
-        call = dict(id=str(sequence), name=tool_name, args=args)
+        call = dict(id=("resumed-" if resumed else "") + str(sequence), name=tool_name, args=args)
         await ws.send(json.dumps({"toolCall": {"functionCalls": [call]}}))
         async for raw in ws:
             message = json.loads(raw)
             assert "video" not in message.get("realtimeInput", {}), "unexpected screen image"
+            assert "[result of screen]" not in message.get("realtimeInput", {}).get("text", "")
             if "toolResponse" in message:
                 reply = message["toolResponse"]["functionResponses"][0]
                 assert reply["id"] == call["id"]
@@ -60,6 +64,16 @@ async def exercise(ws, private):
                 return
             assert "Stores" not in snapshot, "stale fixture content"
         raise AssertionError("Settings text unavailable")
+
+    if resumed:
+        # A reconnect must not turn the foreign activity into an allowed screen.
+        assert b"app.jusvoq.fixture" in adb("shell", "dumpsys", "window").split(b"mCurrentFocus=")[-1][:180]
+        assert (await ask("screen")).get("screen") == "Screen unavailable"
+        assert (await ask("act", lines=["press home"])).get("ok") is False
+        await open_settings()
+        await ws.send('{"toolCall":{"functionCalls":[{"id":"end","name":"end_call","args":{}}]}}')
+        await ws.wait_closed()
+        return
 
     await asyncio.sleep(1)
     await open_settings()
@@ -92,6 +106,13 @@ async def exercise(ws, private):
             assert hidden.get("screen") == "Screen unavailable", "notification shade exposed"
         finally:
             adb("shell", "cmd", "statusbar", "collapse")
+        await open_settings()
+        adb("shell", "am", "start", "-W", "-n", component)
+        await asyncio.sleep(1)
+        await ws.send(json.dumps({"sessionResumptionUpdate": {"newHandle": "private-resume", "resumable": True}}))
+        await ws.send(json.dumps({"goAway": {"timeLeft": "1s"}}))
+        await ws.wait_closed()
+        return
     else:
         assert "Stores" in foreign.get("screen", ""), "preview did not refresh"
     await ws.send('{"toolCall":{"functionCalls":[{"id":"end","name":"end_call","args":{}}]}}')
@@ -99,20 +120,30 @@ async def exercise(ws, private):
 
 
 async def main(mode):
+    if not __debug__:
+        raise RuntimeError("Assertions must be enabled")
     if adb("shell", "getprop", "ro.hardware").strip() != b"ranchu":
         raise RuntimeError("Use a disposable emulator")
     if not adb("shell", "pm", "path", "app.jusvoq.fixture").strip():
         raise RuntimeError("Install SideTest first")
     before = memory_state()
     finished = asyncio.get_running_loop().create_future()
+    connections = 0
 
     async def run(ws):
+        nonlocal connections
+        connections += 1
+        resumed = connections == 2
         try:
-            await exercise(ws, mode == "private")
+            if connections > (2 if mode == "private" else 1):
+                raise RuntimeError("Unexpected reconnect")
+            await exercise(ws, mode == "private", resumed)
         except Exception as exc:
-            finished.set_exception(exc)
+            if not finished.done():
+                finished.set_exception(exc)
         else:
-            finished.set_result(None)
+            if not finished.done() and (mode == "preview" or resumed):
+                finished.set_result(None)
 
     async with serve(run, "127.0.0.1", 28765, max_size=None):
         try:

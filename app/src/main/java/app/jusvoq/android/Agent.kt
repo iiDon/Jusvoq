@@ -44,7 +44,7 @@ class Agent(
     private val access = Call.access
     internal val readOnly = access.readOnly
 
-    internal fun chatGuard(): ReadOnlyTurn? {
+    internal fun readOnlyGuard(): ReadOnlyTurn? {
         if (!readOnly) return null
         return ReadOnlyTurn(access, { Call.access.takeIf { Call.active } }) {
             try {

@@ -135,7 +135,7 @@ internal class Chat(
         do {
             val heard = ArrayList<Said>()
             val done = ArrayList<String>()
-            val guard = agent.chatGuard()
+            val guard = agent.readOnlyGuard()
             var reply = ""
             try {
                 phase(Phase.Listening, Phase.Acting)
