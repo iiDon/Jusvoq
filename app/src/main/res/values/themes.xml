@@ -1,0 +1,15 @@
+<resources>
+    <color name="icon_bg">#101520</color>
+    <color name="launch_canvas">#F3F6FC</color>
+    <color name="launch_top">#435472</color>
+    <color name="launch_mid">#141E33</color>
+    <color name="launch_end">#081020</color>
+    <style name="Theme.Dive" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@drawable/jusvoq_launch</item>
+        <item name="android:statusBarColor">@color/launch_canvas</item>
+        <item name="android:navigationBarColor">@color/launch_canvas</item>
+        <item name="android:windowLightStatusBar">@bool/launch_light</item>
+        <item name="android:windowLightNavigationBar">@bool/launch_light</item>
+    </style>
+    <bool name="launch_light">true</bool>
+</resources>

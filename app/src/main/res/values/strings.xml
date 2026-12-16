@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">Jusvoq</string>
+    <string name="control_description">Only during a session, Jusvoq reads and operates the screen. Screenshots and screen text go to your model provider. Audio may go to Gemini or your speech service. Press volume down three times to stop.</string>
+</resources>

@@ -1,0 +1,48 @@
+<animated-vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt">
+    <aapt:attr name="android:drawable">
+        <vector android:width="288dp" android:height="288dp"
+            android:viewportWidth="448" android:viewportHeight="448">
+            <group android:translateX="106" android:translateY="106">
+                <group android:name="tip">
+                    <path android:pathData="M27 42 Q20 20 42 27 L176 73 C200 81 189 116 164 109 L107 92 Q86 86 92 107 L109 164 C116 189 81 200 73 176 Z">
+                        <aapt:attr name="android:fillColor">
+                            <gradient android:startX="25" android:startY="25" android:endX="120" android:endY="183"
+                                android:startColor="@color/launch_top" android:centerColor="@color/launch_mid" android:endColor="@color/launch_end" />
+                        </aapt:attr>
+                    </path>
+                </group>
+                <group android:name="pulse" android:pivotX="169" android:pivotY="169">
+                    <path android:pathData="M127,169 a42,42 0,1 0,84 0 a42,42 0,1 0,-84 0">
+                        <aapt:attr name="android:fillColor">
+                            <gradient android:type="radial" android:centerX="150" android:centerY="139" android:gradientRadius="80"
+                                android:startColor="#85E0FF" android:centerColor="#308BFF" android:endColor="#1842DE" />
+                        </aapt:attr>
+                    </path>
+                </group>
+            </group>
+        </vector>
+    </aapt:attr>
+    <target android:name="tip">
+        <aapt:attr name="android:animation">
+            <objectAnimator android:duration="270" android:interpolator="@android:interpolator/fast_out_slow_in">
+                <propertyValuesHolder android:propertyName="translateX" android:valueType="floatType" android:valueFrom="16" android:valueTo="0" />
+                <propertyValuesHolder android:propertyName="translateY" android:valueType="floatType" android:valueFrom="16" android:valueTo="0" />
+            </objectAnimator>
+        </aapt:attr>
+    </target>
+    <target android:name="pulse">
+        <aapt:attr name="android:animation">
+            <set android:ordering="sequentially">
+                <objectAnimator android:duration="250" android:interpolator="@android:interpolator/fast_out_slow_in">
+                    <propertyValuesHolder android:propertyName="scaleX" android:valueType="floatType" android:valueFrom="0.54" android:valueTo="1.10" />
+                    <propertyValuesHolder android:propertyName="scaleY" android:valueType="floatType" android:valueFrom="0.54" android:valueTo="1.10" />
+                </objectAnimator>
+                <objectAnimator android:duration="150" android:interpolator="@android:interpolator/linear_out_slow_in">
+                    <propertyValuesHolder android:propertyName="scaleX" android:valueType="floatType" android:valueFrom="1.10" android:valueTo="1" />
+                    <propertyValuesHolder android:propertyName="scaleY" android:valueType="floatType" android:valueFrom="1.10" android:valueTo="1" />
+                </objectAnimator>
+            </set>
+        </aapt:attr>
+    </target>
+</animated-vector>

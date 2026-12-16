@@ -1,0 +1,32 @@
+package app.jusvoq.fixture
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.*
+class SideTest : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) { super.onCreate(savedInstanceState); setContent {
+        var picked by remember { mutableStateOf("-") }
+        Column(Modifier.fillMaxSize().background(Color.White).padding(top = 120.dp)) {
+            Text("Picked: $picked", fontSize = 20.sp)
+            Row {
+                for (label in listOf("Send", "Delete")) {
+                    Text(label, Modifier.clickable { picked = label }.padding(20.dp), fontSize = 22.sp)
+                }
+            }
+            @Composable fun row(title: String, names: List<String>) { Text(title, fontSize = 22.sp, modifier = Modifier.padding(16.dp).fillMaxWidth())
+                LazyRow { items(names) { n -> Box(Modifier.padding(8.dp).size(130.dp, 110.dp).background(Color(0xFFDDE6FF)).clickable { picked = n }) { Text(n, Modifier.padding(12.dp), fontSize = 18.sp) } } } }
+            row("Stores", listOf("Zara","Nike","Adidas","Puma","Gap","Mango","Guess","Levis","Aldo","Fossil","Swatch","Lego"))
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                row("المطاعم", listOf("البيك","هرفي","كودو","ماكدونالدز","شاورمر","مايسترو","دومينوز","برجر كنج","صب واي","الطازج","جان برجر","كنتاكي")) }
+        } } }
+}

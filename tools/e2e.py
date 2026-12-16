@@ -1,0 +1,291 @@
+"""End-to-end test on an English emulator, with fake Gemini servers instead of a key.
+
+    pip install websockets
+    python tools/e2e.py [folder for screenshots]
+
+The debug APK must be installed, its permissions granted and its accessibility
+service on. Plays the live model (WebSocket 8765) and the planner and fast
+models (HTTP 8766), and presses the phone with adb where a real finger is needed.
+"""
+import re
+
+import asyncio, base64, json, math, os, pathlib, struct, subprocess, sys, threading, time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+from websockets.asyncio.server import serve
+
+ADB = os.environ.get("ADB") or "adb"
+OUT = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else "build/emulator")
+TONE = base64.b64encode(b"".join(
+    struct.pack("<h", int(6000 * math.sin(i * 2 * math.pi * 440 / 24000))) for i in range(24000))).decode()
+results = []
+planner_seen = []
+
+
+def adb(*a):
+    return subprocess.run([ADB, *a], capture_output=True).stdout
+
+
+def start_call():
+    focus = adb("shell", "dumpsys", "window")
+    if not re.search(rb"mCurrentFocus=.*app.jusvoq.android.debug", focus):
+        raise RuntimeError("Jusvoq must be in front")
+    # uiautomator dump temporarily disables the accessibility service on API 37.
+    tap(.5, .875)
+
+def tap(x, y):
+    w, h = map(int, re.findall(rb"(\d+)x(\d+)", adb("shell", "wm", "size"))[-1])
+    adb("shell", "input", "tap", str(round(x * w)), str(round(y * h)))
+
+
+def shot(name):
+    (OUT / f"{name}.png").write_bytes(adb("exec-out", "screencap", "-p"))
+
+
+def report(ok, label, extra=""):
+    results.append(bool(ok))
+    print("PASS" if ok else "FAIL", label, extra, flush=True)
+
+
+class Rest(BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def do_POST(self):
+        req = json.loads(self.rfile.read(int(self.headers["content-length"])))
+        text = req["contents"][0]["parts"][-1]["text"]
+        self.send_response(200)
+        self.send_header("content-type", "text/event-stream")
+        self.end_headers()
+
+        def send(t):
+            chunk = {"candidates": [{"content": {"parts": [{"text": t}]}}]}
+            self.wfile.write(f"data: {json.dumps(chunk)}\r\n\r\n".encode())
+            self.wfile.flush()
+
+        try:
+            if "flash-lite" in self.path:
+                send('{"yes": true, "why": "fake"}')
+                return
+            planner_seen.append(text)
+            if "endless" in text:
+                for _ in range(20):
+                    send("wait 800\n")
+                    time.sleep(0.8)
+            elif len([t for t in planner_seen if "battery" in t]) == 1:
+                send('open "Sett')
+                time.sleep(0.4)
+                send('ings"\nnote "first line ran while I was writing"\n')
+                time.sleep(2.5)  # the first line must run during this pause
+                send('click @"no such button"\npress home\n')
+            else:
+                send('done "battery page checked"')
+        except OSError:
+            pass
+
+
+async def session(ws):
+    first = not hasattr(session, "seen")
+    session.seen = True
+    setup = json.loads(await ws.recv())["setup"]
+    await ws.send(json.dumps({"setupComplete": {}}).encode())  # the real server also uses binary frames
+    waiting, notes, count = {}, asyncio.Queue(), {"audio": 0, "video": 0}
+
+    async def reader():
+        async for raw in ws:
+            m = json.loads(raw)
+            rt = m.get("realtimeInput", {})
+            for k in count:
+                count[k] += k in rt
+            if "text" in rt:
+                notes.put_nowait(rt["text"])
+            for r in m.get("toolResponse", {}).get("functionResponses", []):
+                waiting.pop(r["id"]).set_result(r["response"])
+
+    task = asyncio.create_task(reader())
+    task.add_done_callback(lambda result: None if result.cancelled() else result.exception())
+    n = 0
+
+    def start(name, **args):
+        nonlocal n
+        n += 1
+        key = f"{first}-{n}"
+        fut = waiting[key] = asyncio.get_running_loop().create_future()
+        msg = {"toolCall": {"functionCalls": [{"id": key, "name": name, "args": args}]}}
+        return asyncio.create_task(wait(ws.send(json.dumps(msg)), fut))
+
+    async def wait(send, fut):
+        await send
+        return await asyncio.wait_for(fut, 105)
+
+    async def step(label, test, name, **args):
+        t = time.time()
+        r = await start(name, **args)
+        report(test(r), label, f"({int((time.time() - t) * 1000)} ms) done={r.get('done')} error={r.get('error')}")
+        return r
+
+    async def content(**kw):
+        await ws.send(json.dumps({"serverContent": kw}))
+
+    ok = lambda r: r.get("ok") is True
+    if not first:
+        report(setup["sessionResumption"].get("handle") == "h1", "same conversation after goAway")
+        await step("screen after reconnect", ok, "screen")
+        await ws.send(json.dumps({"toolCall": {"functionCalls": [{"id": "end", "name": "end_call", "args": {}}]}}))
+        await asyncio.wait([task], timeout=12)
+        report(task.done(), "end_call hangs up")
+        DONE.set()
+        return
+
+    await content(inputTranscription={"text": "افتح الإعدادات"})
+    await content(outputTranscription={"text": "أبشر، أفتحها الآن"})
+    await content(modelTurn={"parts": [{"inlineData": {"mimeType": "audio/pcm;rate=24000", "data": TONE}}]})
+
+    async def wait_for_screen(label, timeout=35):
+        end = time.monotonic() + timeout
+        while time.monotonic() < end:
+            if label in (await start("screen")).get("screen", ""):
+                return True
+            await asyncio.sleep(0.45)
+        return False
+
+    await step("reject unknown settings target", lambda r: not ok(r), "settings", target="about\npress home")
+    # act
+    await step("open app", ok, "act", lines=['open "Settings"'])
+    report(await wait_for_screen("Network & internet"), "Settings content ready")
+    chain = await start("act", lines=['click @"Network & internet"', 'click @"Internet"'])
+    report(ok(chain) and len(chain.get("done", [])) == 2 and await wait_for_screen("AndroidWifi", 12),
+           "chained text targets open the second page", chain.get("error"))
+    await step("back twice", lambda r: ok(r) and "Connected devices" in r["screen"], "act", lines=["press back", "press back"])
+    await step("missing target fails and stops the batch", lambda r: not ok(r) and not r["done"], "act",
+               lines=['click @"no such thing"', "press home"])
+    await step("bad line is explained", lambda r: "unknown command" in r["error"], "act", lines=["dance now"])
+    await step("intent: link is blocked", lambda r: "not allowed" in r["error"], "act", lines=['link "intent://x"'])
+    await start("settings", target="home")
+    await wait_for_screen("Search Settings")
+    r = await step("type Arabic in a search field", lambda r: ok(r) and "واي فاي" in r["screen"], "act",
+                   lines=['click @"Search Settings"', 'type "واي فاي"'])
+    await start("settings", target="home")
+
+    await wait_for_screen("Connected devices")
+    # find, check, draw
+    await step("find", lambda r: r.get("found"), "find", target="Connected devices")
+    await step("check through the fast model", lambda r: r.get("answer") == "yes", "check", question="Is this Settings?")
+    await step("draw marks", ok, "draw", lines=[
+        'step 1 @"Network & internet" "افتح الشبكة" keep', 'step 2 @"Apps" "ثم التطبيقات" color=blue keep',
+        'box @"Notifications" "الإشعارات" color=green keep', 'arrow @"Display & touch" "هنا الشاشة" color=red keep',
+        'answer "## تغيير الشبكة\\n1. افتح **الشبكة**\\n2. اختر `Internet`\\n- ثم رجوع"'])
+    await asyncio.sleep(2)
+    shot("draw-marks")
+    await step("scroll with drawings", ok, "act", lines=["scroll down"])
+    await asyncio.sleep(0.8)
+    shot("draw-follow")
+    await step("draw freehand", ok, "draw", lines=[
+        "clear", 'text 500 180 "اكتب هنا" color=purple keep', "circle 250 350 90 keep", "ellipse 600 290 250 110 color=green keep",
+        "marker 150 560 350 0 350 0 color=yellow keep", "pen 200 700 60 -60 60 60 60 -60 60 60 60 -60 60 60 60 -60 speed=fast keep",
+        'card 500 780 "ملاحظة صغيرة\\nسطر ثاني" keep', "stroke 100 900 300 860 500 900 700 860 900 900 color=pink keep", "line 100 480 900 480 keep"])
+    await asyncio.sleep(3)
+    shot("draw-free")
+    await step("drawing that asks for a password is refused", lambda r: not ok(r), "draw", lines=['label 500 500 "Enter your password"'])
+    await start("draw", lines=["clear"])
+
+    # planner
+    report("just connected" in notes.get_nowait(), "asks for a greeting when the call connects")
+    while not notes.empty():
+        report(False, "unexpected note", notes.get_nowait())
+    await start("task", op="delegate", text="check the battery page")
+    note = await asyncio.wait_for(notes.get(), 60)
+    report("battery page checked" in note and "done" in note, "planner finishes and reports back", note)
+    report(len(planner_seen) == 2 and "opened Settings" in planner_seen[1] and "no such button" in planner_seen[1]
+           and "pressed home" not in planner_seen[1], "planner ran lines as written, failed line ended the turn")
+
+    # All sends and deletes here target inert local buttons, never a phone number.
+    adb("shell", "am", "force-stop", "app.jusvoq.fixture")
+    adb("shell", "am", "start", "-W", "-n", "app.jusvoq.fixture/app.jusvoq.fixture.SideTest")
+    if not await wait_for_screen("Stores"):
+        raise RuntimeError("Fixture unavailable")
+    for index, label in enumerate(["Lego", "كنتاكي"]):
+        view = (await start("screen")).get("screen", "")
+        rows = re.findall(r"(#\d+) sideways-list", view)
+        if len(rows) != 2:
+            report(False, "two horizontal lists", view[:450])
+            break
+        found = await start("find", target=label, list=rows[index])
+        report(found.get("found"), "find " + label, found.get("error"))
+        if found.get("found"):
+            sent = await start("act", lines=[f'click @"{label}"'])
+            report(ok(sent) and await wait_for_screen("Picked: " + label, 10), "tap " + label, sent.get("error"))
+
+    for label, allow in [("Delete", False), ("Delete", True), ("Send", False), ("Send", True)]:
+        t = start("act", lines=[f'click @"{label}"'])
+        await asyncio.sleep(3)
+        shot("confirm-" + label)
+        if not t.done():
+            tap(.31 if allow else .69, .547)
+        r = await t
+        report(("Picked: " + label in r.get("screen", "")) if allow else
+               any(v in r.get("error", "") for v in ("refused", "cancelled")),
+               ("allow " if allow else "decline ") + label, r.get("error"))
+    await step("timeout cancels send", lambda r: "cancelled" in r.get("error", ""), "act", lines=['click @"Send"'])
+
+    # your input wins
+    await start("settings", target="home")
+    while not notes.empty():
+        notes.get_nowait()
+    t = start("act", lines=["wait 6000", "press home"])
+    await asyncio.sleep(1)
+    tap(.5, .525)
+    r = await t
+    report("stopped" in (r.get("error") or ""), "a touch stops the agent", r.get("error"))
+    await start("task", op="delegate", text="endless job")
+    await asyncio.sleep(1.5)
+    r = await start("task", op="stop")
+    for _ in range(10):
+        await asyncio.sleep(0.5)
+        r = await start("task", op="status")
+        if "stopped: endless" in json.dumps(r):
+            break
+    report("stopped: endless" in json.dumps(r), "task stop stops the planner", r.get("tasks"))
+
+    report(count["audio"] > 100 and count["video"] > 5, "sound and pictures arrive", count)
+    await content(interrupted=True)
+    await ws.send(json.dumps({"sessionResumptionUpdate": {"newHandle": "h1", "resumable": True}}))
+    await asyncio.sleep(0.3)
+    await ws.send(json.dumps({"goAway": {"timeLeft": "1s"}}))
+    await asyncio.wait([task], timeout=10)
+
+
+async def guarded(ws):
+    try:
+        await session(ws)
+    except Exception as e:
+        report(False, f"stopped by {type(e).__name__}: {e}")
+        DONE.set()
+
+
+async def main():
+    global DONE
+    if adb("shell", "getprop", "ro.hardware").strip() != b"ranchu":
+        raise RuntimeError("Use a disposable emulator")
+    OUT.mkdir(parents=True, exist_ok=True)
+    DONE = asyncio.Event()
+    threading.Thread(target=ThreadingHTTPServer(("127.0.0.1", 28766), Rest).serve_forever, daemon=True).start()
+    async with serve(guarded, "127.0.0.1", 28765, max_size=None, ping_timeout=90):
+        try:
+            for p in ("8765", "8766"):
+                adb("reverse", f"tcp:{p}", f"tcp:2{p}")
+            adb("shell", "am", "force-stop", "com.android.settings")
+            adb("shell", "am", "start", "-W", "-a", "android.settings.SETTINGS")
+            adb("shell", "am", "start", "-W", "-n", "app.jusvoq.android.debug/app.jusvoq.android.MainActivity", "--es", "ws", "ws://127.0.0.1:8765")
+            await asyncio.sleep(4)
+            start_call()
+            await asyncio.wait_for(DONE.wait(), 650)
+        finally:
+            for p in ("8765", "8766"):
+                adb("reverse", "--remove", f"tcp:{p}")
+    print(f"{sum(results)}/{len(results)} passed")
+    if not results or not all(results):
+        sys.exit(1)
+
+
+asyncio.run(main())
