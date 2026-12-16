@@ -100,7 +100,14 @@ def probe(server, text, visible, marker=SETTINGS_MARKER):
     payload, release, _ = server.calls.get(timeout=12)
     try:
         inspect(payload, visible, marker)
-        if not visible:
+        if visible:
+            # Returning to the app must start a new turn, never resume an old tool request.
+            turns = payload["contents"]
+            assert len(turns) == 1 and turns[0]["role"] == "user", "unexpected private history"
+            parts = turns[0]["parts"]
+            assert len(parts) == 2 and parts[0] == {"text": text}, "unexpected previous request"
+            assert set(parts[1]) == {"text"} and parts[1]["text"].startswith("[the screen now]\n")
+        else:
             # An exact match excludes arbitrary unrelated text, even if a
             # request also contains the expected unavailable marker.
             expected = [{"role": "user", "parts": [
@@ -111,6 +118,29 @@ def probe(server, text, visible, marker=SETTINGS_MARKER):
         release.put(200)
     time.sleep(1)
     assert server.calls.empty(), "unexpected retry"
+
+
+def stale_tool_after_return(server, pid, name):
+    """An old response cannot inspect a new Settings window or end its call."""
+    settings()
+    count = replies(pid)
+    adb("shell", "am", "broadcast", "-a", "app.jusvoq.android.ASK", "-p", APP,
+        "--es", "text", "fixturePending")
+    payload, release, sent = server.calls.get(timeout=12)
+    try:
+        inspect(payload, visible=True)
+        adb("shell", "am", "start", "-W", "-n", "app.jusvoq.fixture/app.jusvoq.fixture.SideTest")
+        wait_for_focus(b"app.jusvoq.fixture/")
+        settings()
+        wait_for_focus(b"com.android.settings/")
+    finally:
+        release.put({"functionCall": {"id": "stale-" + name, "name": name, "args": {}}})
+    assert sent.wait(4), "delayed response was not delivered"
+    time.sleep(1)  # Beyond the chat hang-up delay, before any fresh input can cancel it.
+    assert server.calls.empty() and replies(pid) == count, "stale tool produced output"
+    assert adb("shell", "pidof", APP).decode().strip() == pid
+    probe(server, "fixtureRestored", visible=True)
+    assert replies(pid) == count + 1, "fresh request did not reach the restored screen"
 
 
 def reject_delegation(server, pid):
@@ -326,6 +356,8 @@ def exercise(server, keyboard):
     sleep_boundary(server, pid)
     split_boundary(server, pid)
     reject_delegation(server, pid)
+    for name in ("screen", "end_call"):
+        stale_tool_after_return(server, pid, name)
     assert adb("shell", "pidof", APP).decode().strip() == pid
 
 
@@ -352,7 +384,7 @@ def main():
             server.shutdown()
     assert not server.unexpected_route.is_set(), "unexpected provider route"
     assert before == memory_state(), "unexpected persistent write"
-    print("4/4 private keyboard checks passed" if args.keyboard else "12/12 private chat checks passed")
+    print("4/4 private keyboard checks passed" if args.keyboard else "14/14 private chat checks passed")
 
 
 if __name__ == "__main__":
