@@ -21,6 +21,7 @@ service on. Plays the live model (WebSocket 8765) and the planner and fast
 models (HTTP 8766), and presses the phone with adb where a real finger is needed.
 """
 import argparse
+import hashlib
 import re
 
 import asyncio, base64, json, math, os, pathlib, struct, subprocess, sys, threading, time
@@ -34,6 +35,8 @@ def options(argv):
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--bench-launch", action="store_true", help="Time 30 warm no-prompt launches")
+    mode.add_argument("--compare-launch", nargs=2, type=pathlib.Path, metavar=("OFF", "ON"),
+                      help="Check the 150 ms added p95 budget using two completed launch logs")
     mode.add_argument("--bench-find", action="store_true", help="Compare exact and default find on SideTest")
     mode.add_argument("--bench-planner", action="store_true", help="Compare direct and delegated Settings navigation")
     mode.add_argument("--bench-chain", action="store_true", help="Check 30 Settings to Internet action batches")
@@ -267,6 +270,42 @@ def fixture_notifications_denied():
     raise RuntimeError("Could not verify fixture notification permission")
 
 
+def launch_context():
+    # Compare only the same emulator boot and installed APKs. Never print paths or IDs.
+    boot = adb("shell", "cat", "/proc/sys/kernel/random/boot_id").strip()
+    if not re.fullmatch(rb"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", boot):
+        raise RuntimeError("Missing boot evidence")
+    digest = hashlib.sha256(boot)
+    for package in ("app.jusvoq.android.debug", "app.jusvoq.fixture"):
+        path = adb("shell", "pm", "path", package).strip()
+        if not re.fullmatch(rb"package:/data/app/[A-Za-z0-9_=~./+-]+/base\.apk", path):
+            raise RuntimeError("Expected one installed base APK")
+        checksum = adb("shell", "sha256sum", path[8:].decode()).split()
+        if not checksum or not re.fullmatch(rb"[0-9a-f]{64}", checksum[0]):
+            raise RuntimeError("Missing APK checksum")
+        digest.update(checksum[0])
+    return digest.hexdigest()
+
+
+def compare_launch(off, on):
+    def sample(log, watch):
+        rows = [line for line in log.splitlines() if "warm launch tool round trip" in line]
+        complete = re.fullmatch(r"([1-9]\d*)/\1 passed", log.strip().split("\n")[-1])
+        if len(rows) != 1 or not complete:
+            raise ValueError("Expected one completed launch run per log")
+        match = re.fullmatch(
+            r"PASS warm launch tool round trip (API=\d+ build=\S+) watch=" + str(watch) +
+            r" n=30 failures=0 .* context=([a-f0-9]{64}) host_p95_ns=(\d+)", rows[0])
+        if not match or int(match[3]) <= 0:
+            raise ValueError("Expected 30 successful launches per mode in OFF, ON order")
+        return match[1], match[2], int(match[3])
+
+    baseline, enabled = sample(off, False), sample(on, True)
+    if baseline[:2] != enabled[:2]:
+        raise ValueError("Mismatched launch environments")
+    return enabled[2] - baseline[2]
+
+
 async def benchmark_launch(start):
     import xml.etree.ElementTree as ET
     fixture = "app.jusvoq.fixture"
@@ -288,6 +327,7 @@ async def benchmark_launch(start):
         raise RuntimeError("Fixture PID unavailable")
 
     pid = process()
+    context = launch_context()
     times, frames = [], []
     previous = None
     for i in range(31):
@@ -297,9 +337,9 @@ async def benchmark_launch(start):
             raise RuntimeError("Fixture process restarted")
         if not re.search(rb"mCurrentFocus=.*[Ll]auncher", adb("shell", "dumpsys", "window")):
             raise RuntimeError("Expected the emulator launcher before opening the fixture")
-        began = time.perf_counter()
+        began = time.perf_counter_ns()
         response = await start("act", lines=['open "Jusvoq fixture"'])
-        elapsed = (time.perf_counter() - began) * 1000
+        elapsed = time.perf_counter_ns() - began
         if not fixture_notifications_denied():
             raise RuntimeError("Unexpected notification permission change")
         if not response.get("ok") or "Stores" not in response.get("screen", ""):
@@ -319,9 +359,13 @@ async def benchmark_launch(start):
     times.sort()
     stats = f"API={sdk} build={version[1].decode()} watch={watch} n={len(times)} failures={30-len(times)}"
     if times:
-        stats += f" p50={times[math.ceil(len(times)*.5)-1]:.1f}ms p95={times[math.ceil(len(times)*.95)-1]:.1f}ms"
+        p95 = times[math.ceil(len(times)*.95)-1]
+        stats += f" p50={times[math.ceil(len(times)*.5)-1]/1e6:.1f}ms p95={p95/1e6:.1f}ms"
         stats += (f" dispatch_to_frame_p50={frames[math.ceil(len(frames)*.5)-1]:.1f}ms"
                   f" dispatch_to_frame_p95={frames[math.ceil(len(frames)*.95)-1]:.1f}ms")
+        if context != launch_context():
+            raise RuntimeError("Launch environment changed during benchmark")
+        stats += f" context={context} host_p95_ns={p95}"
     report(len(times) == 30, "warm launch tool round trip", stats)
 
 
@@ -756,6 +800,14 @@ async def main():
 
 if __name__ == "__main__":
     args = options(sys.argv[1:])
+    if args.compare_launch:
+        try:
+            delta = compare_launch(*(p.read_text(encoding="utf-8") for p in args.compare_launch))
+        except (ValueError, OSError) as error:
+            sys.exit(str(error))
+        passed = delta <= 150_000_000
+        print("PASS" if passed else "FAIL", f"added host p95={delta/1e6:.6f}ms budget=150ms")
+        sys.exit(0 if passed else 1)
     BENCH_LAUNCH = args.bench_launch
     BENCH_FIND = args.bench_find
     BENCH_PLANNER = args.bench_planner

@@ -26,6 +26,8 @@ Build matching app and fixture APKs with `./gradlew -PwithFixture :app:assembleD
 
 The harness excludes one warm-up and measures 30 returns from the launcher. It checks the foreground package and the visible Stores label. Report both distributions separately.
 
+Keep both runs on the same emulator boot with the same installed APKs. Save the complete UTF-8 console output of each run outside the repository, first with the shortcut off and then on. Run `python tools/e2e.py --compare-launch off.log on.log` to check the added host round-trip p95 against the 150 ms budget. The comparison uses unrounded nanoseconds and rejects incomplete runs or a change in the boot or APK fingerprints. The separately reported dispatch-to-frame times measure buffer submission and do not enter this budget.
+
 - **Dispatch to frame submission** uses two Android elapsed-realtime timestamps. The debug app records intent dispatch only for the fixture on an emulator. The fixture registers a frame commit callback on resume. A submitted buffer can still wait for composition and display.
 - **Tool round trip** runs on the host clock from the synthetic tool request to its response. It includes screen settling, notification observation and the final screen read. Neither measurement includes speech recognition or cloud inference.
 
