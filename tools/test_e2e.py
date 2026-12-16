@@ -65,9 +65,9 @@ class ChainBenchmarkTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(expected, e2e.chain_foreground())
 
     async def test_each_attempt_starts_from_root_and_needs_both_markers_together(self):
-        root = "Network & internet\nConnected devices"
+        root = "app: com.android.settings\nNetwork & internet\nConnected devices"
         responses = iter([[root], ["Network preferences\nPRIVATE", "Add network\nPRIVATE"],
-                          [root], ["Network preferences\nAdd network"], ["Network & internet"]])
+                          [root], ["app: com.android.settings\nNetwork preferences\nAdd network"], ["Network & internet"]])
 
         async def wait(predicate, timeout):
             return any(predicate(view) for view in next(responses))
@@ -124,6 +124,22 @@ class ChainBenchmarkTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("hidden=7", details)
         self.assertIn("no_root=1 locked=1 own_app=1 changed=1 keyboard=1 other_hidden=2", details)
         self.assertNotIn("PRIVATE", details)
+
+    async def test_fresh_markers_require_visible_settings_owner(self):
+        markers = "Network preferences\nAdd network\nConnected devices\nPRIVATE"
+        for frame in (markers, "app: com.android.settings.fake\n" + markers,
+                      "app: com.android.settings\n(Private or hidden screen.)\n" + markers):
+            async def poll(observed, timeout):
+                return observed(frame)
+
+            start = AsyncMock(return_value={"ok": True, "done": ["a", "b"], "screen": frame})
+            with patch.object(e2e, "report") as report, patch.object(e2e, "chain_foreground", return_value="other"), \
+                    patch.object(asyncio, "sleep", new_callable=AsyncMock):
+                self.assertFalse(await e2e.check_internet_chain(start, poll, "fixture"))
+                await e2e.check_back_twice(start, "return")
+            self.assertEqual([False, False], [c.args[0] for c in report.call_args_list])
+            self.assertIn("both=2", report.call_args_list[0].args[2])
+            self.assertNotIn("PRIVATE", str(report.call_args_list))
 
     async def test_initial_markers_cannot_hide_failed_recheck_or_foreign_package(self):
         start = AsyncMock(return_value={"ok": True, "done": ['pressed "Internet"', 'pressed "PRIVATE"'],
