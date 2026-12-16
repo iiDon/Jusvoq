@@ -14,6 +14,18 @@ from e2e import adb, start_call
 from websockets.asyncio.server import serve
 
 
+def memory_state():
+    """Compare encrypted files without copying their contents or printing identifiers."""
+    result = adb("shell", "run-as", "app.jusvoq.android.debug", "find",
+                 "no_backup/sessions", "-type", "f", "-exec", "sha256sum", "{}", r"\;")
+    if b"No such file or directory" in result:
+        return []
+    rows = result.splitlines()
+    if any(len(line.split()[0]) != 64 for line in rows):
+        raise RuntimeError("Could not verify session storage")
+    return sorted(rows)
+
+
 async def exercise(ws, private):
     setup = json.loads(await ws.recv())["setup"]
     tools = setup["tools"][0]["functionDeclarations"]
@@ -38,6 +50,8 @@ async def exercise(ws, private):
         raise RuntimeError("Lost the test call")
 
     async def open_settings():
+        # A previous suite may have left a subpage at the top of the Settings task.
+        adb("shell", "am", "force-stop", "com.android.settings")
         adb("shell", "am", "start", "-W", "-a", "android.settings.SETTINGS")
         for _ in range(10):
             await asyncio.sleep(.45)
@@ -89,6 +103,7 @@ async def main(mode):
         raise RuntimeError("Use a disposable emulator")
     if not adb("shell", "pm", "path", "app.jusvoq.fixture").strip():
         raise RuntimeError("Install SideTest first")
+    before = memory_state()
     finished = asyncio.get_running_loop().create_future()
 
     async def run(ws):
@@ -110,6 +125,7 @@ async def main(mode):
             await asyncio.wait_for(finished, 40)
         finally:
             adb("reverse", "--remove", "tcp:8765")
+    assert memory_state() == before, "encrypted session storage changed"
     print(mode, "passed")
 
 
