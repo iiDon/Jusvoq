@@ -11,7 +11,6 @@ import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
-import org.json.JSONTokener
 import java.io.EOFException
 import java.io.IOException
 
@@ -26,11 +25,8 @@ private suspend fun okio.BufferedSource.nextEvent(): JSONObject {
         val line = readUtf8LineStrict(remaining)
         if (line.isEmpty()) {
             if (data.isNotEmpty()) {
-                val tokens = JSONTokener(data.toString())
-                val event = JSONObject(tokens)
                 // A missing blank line can join a command and a later error in one event.
-                if ('\u0000' in data || tokens.nextClean() != '\u0000') throw ActionFailed("Invalid model event")
-                return event
+                return modelObject(data.toString())
             }
             remaining = MAX_EVENT_BYTES
             continue
@@ -67,6 +63,8 @@ private fun JSONArray.checkedPart(index: Int): JSONObject {
     if (part.has("text") && part.opt("text") !is String) throw ActionFailed("Invalid model part")
     return part
 }
+
+internal fun geminiContent(body: String): JSONObject? = geminiContent(modelObject(body))
 
 internal fun geminiContent(reply: JSONObject): JSONObject? {
     val candidate = reply.singleCandidate() ?: return null
