@@ -59,6 +59,25 @@ class AssistantInstructionsTest {
         }
     }
 
+    @Test fun screenTimeoutGuidanceDistinguishesParentMenuFromDestination() {
+        val requests = listOf("Where is screen timeout?", "وين ألقى مهلة إطفاء الشاشة؟")
+        for (request in requests) for (channel in Channel.entries) {
+            val english = request == requests.first()
+            fun prompt(policy: AssistancePolicy) =
+                AssistantInstructions.build(policy, channel, english, quiet = true, vision = false)
+            val label = "$channel $request"
+            val control = prompt(normal)
+            assertTrue(label, "Navigate through parent menus without marking them" in control)
+            assertTrue(label, "mark only the requested target once" in control)
+            assertTrue(label, "only if this is the requested target" in normal.markFeedback())
+            val guide = normal.copy(guide = true)
+            assertTrue(label, "mark the next visible step once and wait" in prompt(guide))
+            assertFalse(label, "Navigate through parent menus" in prompt(guide))
+            assertTrue(label, "Wait for the user" in guide.markFeedback())
+            assertFalse(label, "proactively mark" in prompt(normal.copy(drawing = false)))
+        }
+    }
+
     @Test fun sharedScenarios() {
         val scenarios = mapOf(
             "وين About me؟" to listOf("personal profile", "About phone", "clarification", "proactively mark"),
@@ -74,7 +93,6 @@ class AssistantInstructionsTest {
             "Timeout on send" to listOf("inspect the outcome", "Never repeat a potentially completed submission"),
             "Which Ahmad?" to listOf("duplicate names", "actual chat title"),
             "No, the second result" to listOf("last shown choices", "re-identify by name"),
-            "Already highlighted" to listOf("A confirmed mark finishes guidance"),
             "Stop" to listOf("abandon pending steps", "cancellation"),
         )
         for (channel in Channel.entries) {
