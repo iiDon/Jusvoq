@@ -12,7 +12,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from e2e import adb
 from read_only_e2e import memory_state
-from speech_replay import APP, SIDE, display, focus, idle, require_emulator, start_fixture, wait
+from speech_replay import APP, DISPLAY, SIDE, display, focus, idle, require_emulator, start_fixture, wait
 
 
 class Planner(BaseHTTPRequestHandler):
@@ -81,7 +81,12 @@ def exercise(server):
         wait(idle)
         # Wait past the original 2500 ms delay to catch a late action or retry.
         time.sleep(3)
-        assert display(), "an unfinished correction allowed navigation"
+        # WindowManager can briefly report null focus. Never retry a different activity.
+        window = focus()
+        if not window or window.strip().endswith(b"=null"):
+            time.sleep(.2)
+            window = focus()
+        assert DISPLAY in window, "an unfinished correction did not leave Display in front"
         assert server.requests.empty() and server.results.empty(), "unexpected provider follow-up"
         assert adb("shell", "pidof", APP).decode().strip() == pid
 
