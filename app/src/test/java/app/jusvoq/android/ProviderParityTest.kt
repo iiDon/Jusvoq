@@ -98,6 +98,20 @@ class ProviderParityTest {
         )) assertThrows(ActionFailed::class.java) { geminiContent(invalid) }
     }
 
+    @Test fun unfinishedCallInvalidatesAllChatPartsEvenWithStopReason() {
+        val first = """{"functionCall":{"name":"screen"}}"""
+        checkCallCompletion { fields ->
+            val second = """{"functionCall":{"name":"act","args":{"lines":["press home"]},$fields}}"""
+            val body = """{"candidates":[{"finishReason":"STOP","content":{"parts":[$first,$second]}}]}"""
+            try {
+                assertEquals(2, checkNotNull(geminiContent(body)).getJSONArray("parts").length())
+                true
+            } catch (_: ActionFailed) {
+                false
+            }
+        }
+    }
+
     @Test fun chatCallIdsAreOptionalButMustIdentifyOneCallWhenProvided() {
         fun reply(ids: String) = """{"candidates":[{"finishReason":"STOP","content":{"parts":[$ids]}}]}"""
         fun call(id: String) = """{"functionCall":{"name":"screen","id":$id}}"""

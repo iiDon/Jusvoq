@@ -73,11 +73,8 @@ object LiveProtocol {
             val id = item.opt("id") as? String ?: return emptyList()
             val name = item.opt("name") as? String ?: return emptyList()
             if (id.isBlank() || name.isBlank() || !seen.add(id)) return emptyList()
-            val args = when {
-                !item.has("args") -> JSONObject()
-                else -> item.optJSONObject("args") ?: return emptyList()
-            }
-            ToolCall(id, name, args)
+            if (!item.hasCompleteArguments()) return emptyList()
+            ToolCall(id, name, item.optJSONObject("args") ?: JSONObject())
         }
     }
 

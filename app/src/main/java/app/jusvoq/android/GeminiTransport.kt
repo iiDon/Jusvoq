@@ -71,6 +71,15 @@ private fun JSONArray.checkedPart(index: Int): JSONObject {
     return part
 }
 
+// Both Gemini transports execute whole calls. Never interpret a fragment as a default argument.
+internal fun JSONObject.hasCompleteArguments(): Boolean {
+    if (has("willContinue") && opt("willContinue") != false) return false
+    if (has("will_continue") && opt("will_continue") != false) return false
+    if (has("partialArgs") && optJSONArray("partialArgs")?.length() != 0) return false
+    if (has("partial_args") && optJSONArray("partial_args")?.length() != 0) return false
+    return !has("args") || optJSONObject("args") != null
+}
+
 internal fun geminiContent(body: String): JSONObject? = geminiContent(modelObject(body))
 
 internal fun geminiContent(reply: JSONObject): JSONObject? {
@@ -88,7 +97,7 @@ internal fun geminiContent(reply: JSONObject): JSONObject? {
             if (id.isNullOrBlank() || !ids.add(id)) throw ActionFailed("Invalid tool call ID")
         }
         if (part.optBoolean("thought") || part.has("text") || (call.opt("name") as? String).isNullOrBlank() ||
-            (call.has("args") && call.optJSONObject("args") == null)
+            !call.hasCompleteArguments()
         ) throw ActionFailed("Invalid tool call")
     }
     return content
