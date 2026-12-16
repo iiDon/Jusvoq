@@ -4,8 +4,22 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class QuickRequestTest {
+    @Test fun networkOverviewAndWifiRemainDistinctAfterCorrections() {
+        val draft = SpeechDraft { 0L }
+        draft.partial("Open network settings")
+        val final = requireNotNull(draft.finish("افتح إعدادات الواي فاي"))
+        assertFalse(final.reused)
+        assertEquals("settings wifi", final.request.command)
+        assertEquals("settings network", QuickRequest.command("افتح إعدادات الشبكة", false))
+        assertNull(QuickRequest.command("Open network settings for Wi-Fi", false))
+    }
+
     @Test fun systemShortcutsOnlyOpenExplicitPages() {
         for ((page, labels) in mapOf(
+            "network" to listOf("Network settings", "Network & internet settings", "Network and internet settings",
+                "إعدادات الشبكة", "إعدادات الشبكة والإنترنت"),
+            "keyboard" to listOf("On-screen keyboard settings", "Onscreen keyboard settings",
+                "إعدادات لوحة المفاتيح على الشاشة", "إعدادات لوحة المفاتيح الظاهرية"),
             "location" to listOf("Location settings", "إعدادات الموقع", "إعدادات الموقع الجغرافي"),
             "default_apps" to listOf("Default apps settings", "Default app settings", "إعدادات التطبيقات الافتراضية"),
             "storage" to listOf("Storage settings", "Phone storage settings", "إعدادات التخزين", "إعدادات مساحة التخزين"),
@@ -20,6 +34,10 @@ class QuickRequestTest {
             }
         }
         for (text in listOf(
+            "Open network settings and turn off mobile data", "افتح إعدادات الشبكة وغيّر الشريحة",
+            "Open network settings?", "افتح إعدادات الشبكة، لا، قصدي…",
+            "Open keyboard", "Change the default keyboard", "افتح لوحة المفاتيح",
+            "Open on-screen keyboard settings for Gboard", "افتح إعدادات لوحة المفاتيح على الشاشة؟",
             "Open storage", "افتح الساعة", "Open storage settings for Maps", "افتح إعدادات التخزين واحذف الملفات",
             "Open date and time settings and change the time zone", "افتح إعدادات التاريخ والوقت؟",
             "افتح إعدادات التخزين لا قصدي البطارية", "Open Date & time settings?",

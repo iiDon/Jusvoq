@@ -103,6 +103,10 @@ internal object QuickRequest {
                 "settings date_time"
             "location settings", "اعدادات الموقع", "اعدادات الموقع الجغرافي" -> "settings location"
             "default apps settings", "default app settings", "اعدادات التطبيقات الافتراضية" -> "settings default_apps"
+            "network settings", "network & internet settings", "network and internet settings",
+            "اعدادات الشبكة", "اعدادات الشبكة والانترنت" -> "settings network"
+            "on-screen keyboard settings", "onscreen keyboard settings",
+            "اعدادات لوحة المفاتيح على الشاشة", "اعدادات لوحة المفاتيح الظاهرية" -> "settings keyboard"
             else -> null
         }
     }

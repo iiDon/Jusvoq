@@ -70,6 +70,7 @@ internal object AssistantInstructions {
 
     private val ACT_LINES = """open "App"
 settings [${Lines.SETTINGS.joinToString("|")}] (opens page only)
+Use network for the network overview, wifi for Wi-Fi, keyboard for on-screen input methods.
 alarm HH:MM "name" (24h, name optional)
 timer SECONDS "name"
 link "url" (https, tel, sms, geo, mailto, whatsapp)

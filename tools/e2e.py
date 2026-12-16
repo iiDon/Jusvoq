@@ -928,6 +928,7 @@ async def session(ws):
                         ("language", "App languages"),
                         ("storage", "Free up space"),
                         ("location", "Use location"),
+                        ("network", "Airplane mode"), ("keyboard", "Google Voice Typing"),
                         ("battery", "Battery usage"), ("notifications", "Notification history"),
                         ("battery", "Battery usage")]:
         result = await start("settings", target=page)
