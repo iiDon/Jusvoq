@@ -18,3 +18,22 @@ Use a disposable emulator for automation. Never include credentials, provider pa
 ## Release verification
 
 Use a separate release issue and pull request for version changes. Increment the Android version code. Build from the reviewed commit, sign outside the repository and verify the signing certificate. Install over the previous release without clearing data, check saved profiles and call controls, then download the published APK and compare its SHA-256 checksum. Keep pre-release status until the release candidate review is complete.
+
+## Offline checks and lint review
+
+Run both test groups from the repository root. They use synthetic inputs and require neither a device nor credentials.
+
+~~~sh
+python3 -m unittest discover -s tools/evaluation -v
+python3 -m unittest discover -s tools -p 'test_e2e.py' -v
+~~~
+
+Run `./gradlew :app:lintRelease` and inspect `app/build/reports/lint-results-release.txt`. Compare each finding with the reviewed build. New warnings need a fix or a documented issue. Keep release errors blocking. Do not hide existing warnings with a lint baseline.
+
+| Alpha 7 finding | Count | Follow-up |
+| --- | --- | --- |
+| OldTargetApi | 1 | Validate foreground calls, permission flows and audio on the next target before changing targetSdk. |
+| GradleDependency | 1 | Upgrade the Compose BOM in isolation and recheck caption scrolling and RTL layout. |
+| DataExtractionRules | 1 | Verify legacy Android 11 backup exclusions as well as newer transfer rules in [#77](https://github.com/iiDon/Jusvoq/issues/77). |
+| ObsoleteSdkInt | 1 | Consolidate the launcher resource qualifier after checking adaptive icon masks on API 30 and newer. |
+| UseKtx | 7 | Convert canvas and bitmap helpers with side-by-side pointer, drawing and call overlay captures in [#74](https://github.com/iiDon/Jusvoq/issues/74). |
