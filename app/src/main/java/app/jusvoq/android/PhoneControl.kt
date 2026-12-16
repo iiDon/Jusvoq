@@ -319,18 +319,21 @@ class PhoneControl : AccessibilityService() {
             "accessibility" -> android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS
             else -> throw ActionFailed("Unknown settings page")
         }
-        val baseline = lastChange
-        try {
+        return SettingsNavigation.request(page) { destination ->
+            currentCoroutineContext().ensureActive()
+            val baseline = lastChange
+            val target = if (destination == "home") android.provider.Settings.ACTION_SETTINGS else action
             // NEW_TASK alone can resume the last subpage instead of the requested destination.
-            val intent = Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-            startActivity(intent)
-        } catch (_: RuntimeException) {
-            if (page == "home") throw ActionFailed("Open Settings manually")
-            openSettings("home")
-            return "Page unavailable. Opened Settings; use its search."
+            val intent = Intent(target).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            try {
+                startActivity(intent)
+            } catch (e: RuntimeException) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                return@request false
+            }
+            settle(baseline = baseline)
+            true
         }
-        settle(baseline = baseline)
-        return "Requested settings $page; verify the resulting screen"
     }
 
     private suspend fun openApp(name: String): String {
