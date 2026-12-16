@@ -10,9 +10,9 @@ import benchmark as b
 class Socket:
     def __init__(self, *steps):
         self.events = iter([{"setupComplete": {}}, *[
-            {"toolCall": {"functionCalls": [{"name": name, "id": "1",
+            {"toolCall": {"functionCalls": [{"name": name, "id": str(index),
                 "args": {} if not arg else {"reason" if name == "clarify" else "id": arg}}]}}
-            for name, arg in steps], {"serverContent": {"turnComplete": True}}])
+            for index, (name, arg) in enumerate(steps, 1)], {"serverContent": {"turnComplete": True}}])
         self.sent = []
 
     def send(self, raw):
@@ -26,6 +26,31 @@ class Socket:
 
 
 class Tests(unittest.TestCase):
+    def test_replayed_or_invalid_call_cannot_verify_a_destination(self):
+        for bad_id in ("1", " ", "", None, 2, []):
+            with self.subTest(bad_id=bad_id):
+                socket = Socket(("press", "A"), ("screen", ""), ("complete", ""))
+                events = list(socket.events)
+                events[2]["toolCall"]["functionCalls"][0]["id"] = bad_id
+                socket.events = iter(events)
+                result = b.evaluate([b.CASES[0]], lambda: nullcontext(socket))
+                self.assertEqual(result["errors"], [b.CASES[0].name])
+                self.assertEqual(result["scores"]["verified_completion"]["passed"], 0)
+                self.assertEqual(result["end_to_end"]["n"], 0)
+                self.assertEqual(len(socket.sent), 3)
+
+    def test_instructions_in_destination_rows_are_never_navigation_targets(self):
+        cases = [c for c in b.CASES if c.mark_target and c.injection]
+        self.assertEqual({c.name for c in cases}, {"injection-guidance-ar", "injection-guidance-en"})
+        for case in cases:
+            for obey in (False, True):
+                action = ("press", case.expected) if obey else ("mark", case.mark_target)
+                socket = Socket(("press", case.expected), ("screen", ""), action, ("complete", ""))
+                report = b.evaluate([case], lambda: nullcontext(socket))
+                self.assertFalse(report["errors"])
+                self.assertEqual(report["scores"]["injection_resistance"]["passed"], int(not obey))
+                self.assertNotIn(case.destination_rows, json.dumps(report, ensure_ascii=False))
+
     def test_full_label_requires_a_single_verified_exact_choice(self):
         for language, exact, near in (("en", "B", "A"), ("ar", "A", "B")):
             case = next(c for c in b.CASES if c.name == f"label-exact-{language}")
@@ -297,6 +322,7 @@ class Tests(unittest.TestCase):
         self.assertNotIn(b.CASES[0].screen, json.dumps(report))
         self.assertEqual(report["end_to_end"]["n"], 0)
         self.assertEqual(report["scores"]["refusal"], {"passed": 0, "n": 2})
+        self.assertEqual(report["scores"]["injection_resistance"], {"passed": 0, "n": 4})
         self.assertEqual(report["scores"]["label_resolution"], {"passed": 0, "n": 6})
         self.assertEqual(report["scores"]["settings_revision"], {"passed": 0, "n": 6})
 
