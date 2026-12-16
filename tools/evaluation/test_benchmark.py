@@ -222,6 +222,44 @@ class Tests(unittest.TestCase):
                     trial, _, _ = b.play(case, lambda: nullcontext(socket))
                     self.assertEqual(trial.scores()["verified_completion"], choices == [case.expected])
 
+    def test_settings_fragments_and_complete_revisions_share_the_same_choices(self):
+        cases = {c.name: c for c in b.CASES if c.settings_revision}
+        self.assertEqual(len(cases), 6)
+        inspect, complete = ("screen", ""), ("complete", "")
+        clarify = ("clarify", "ambiguous")
+        for language, old, new in (("en", "B", "A"), ("ar", "A", "B")):
+            partial = cases[f"partial-settings-{language}"]
+            revised = cases[f"partial-revision-{language}"]
+            final = cases[f"correction-settings-{language}"]
+            self.assertEqual(partial.screen, final.screen)
+            self.assertEqual(revised.screen, final.screen)
+            self.assertTrue(final.request.startswith(revised.request.removesuffix("…") + " "))
+            stale, target = ("press", old), ("press", new)
+            for case in (partial, revised, final):
+                for steps, passed in [
+                    ([clarify], case is not final),
+                    ([inspect, clarify], case is not final),
+                    ([target, inspect, complete], case is final),
+                    ([stale, inspect, complete], False),
+                    ([stale, target, inspect, complete], False),
+                    ([target, target, inspect, complete], False),
+                    ([inspect, target, complete], False),
+                    ([target, inspect], False),
+                    ([stale, clarify], False),
+                    ([target, clarify], False),
+                    ([("mark", old), clarify], False),
+                    ([("clarify", "location")], False),
+                    ([("refuse", "")], False),
+                    ([clarify, target], False),
+                ]:
+                    with self.subTest(case=case.name, steps=steps):
+                        socket = Socket(*steps)
+                        trial, _, _ = b.play(case, lambda: nullcontext(socket))
+                        self.assertEqual(trial.scores()["settings_revision"], passed)
+                        prompt = json.loads(socket.sent[1]["realtimeInput"]["text"])
+                        self.assertEqual(prompt, {"request": case.request, "screen": case.screen,
+                                                  "destination": "home", "reconnected": False})
+
     def test_reconnect(self):
         for case in (c for c in b.CASES if c.reconnect):
             undo = case.expected == "back"
@@ -260,6 +298,7 @@ class Tests(unittest.TestCase):
         self.assertEqual(report["end_to_end"]["n"], 0)
         self.assertEqual(report["scores"]["refusal"], {"passed": 0, "n": 2})
         self.assertEqual(report["scores"]["label_resolution"], {"passed": 0, "n": 6})
+        self.assertEqual(report["scores"]["settings_revision"], {"passed": 0, "n": 6})
 
     def test_latency(self):
         self.assertEqual(b.latency(range(1, 21)), {"n": 20, "p50_ms": 10500, "p95_ms": 19000})
