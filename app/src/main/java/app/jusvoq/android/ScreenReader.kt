@@ -161,9 +161,9 @@ class ScreenReader(private val service: PhoneControl) {
         // Text inside a clickable row is already part of that row's label.
         if (actionable || n.isScrollable || (own.isNotEmpty() && !covered)) {
             val box = Rect().also(n::getBoundsInScreen)
-            val label = elementLabel(n, own)
             val inside = box.centerX() in 0 until w && box.centerY() in 0 until h
-            if (!box.isEmpty && inside && (label.isNotEmpty() || actionable || n.isScrollable)) {
+            if (!box.isEmpty && inside) {
+                val label = elementLabel(n, own)
                 val id = ids.getOrPut(n to if (n.isEditable) "" else label) { nextId++ }
                 out += Element(id, n, label, box, line(id, n, label, box, w, h))
             }
@@ -192,7 +192,7 @@ class ScreenReader(private val service: PhoneControl) {
         }
         val text = label.replace('\n', ' ').take(140)
         // A list rarely has a name of its own: its first items tell which one it is.
-        val inside = if (kind != "sideways-list") "" else (0 until minOf(n.childCount, 6)).mapNotNull { n.getChild(it) }
+        val inside = if (kind != "sideways-list") "" else (0 until minOf(n.childCount, 6)).asSequence().mapNotNull { n.getChild(it) }
             .map { fullLabel(it).substringBefore(" · ").take(24) }.filter { it.isNotEmpty() }.take(3)
             .joinToString(", ").let { if (it.isEmpty()) "" else " with: $it ..." }
         return "#$id $kind \"$text\"$state$inside (${b.centerX() * 1000 / w} ${b.centerY() * 1000 / h})"
@@ -230,19 +230,23 @@ class ScreenReader(private val service: PhoneControl) {
         }
 
         fun elementLabel(node: AccessibilityNodeInfo, own: String = ownLabel(node)): String =
-            if (node.isClickable || node.isLongClickable) fullLabel(node) else own
+            if (node.isClickable || node.isLongClickable) fullLabel(node, own) else own
 
-        fun fullLabel(n: AccessibilityNodeInfo): String {
+        fun fullLabel(n: AccessibilityNodeInfo, own: String = ownLabel(n)): String {
+            if (n.childCount == 0) return own
             val parts = LinkedHashSet<String>()
-            fun add(x: AccessibilityNodeInfo, depth: Int) {
-                if (parts.sumOf { it.length } > 140 || depth > 8) return
-                ownLabel(x).takeIf { it.isNotEmpty() }?.let(parts::add)
+            var length = 0
+            fun add(x: AccessibilityNodeInfo, depth: Int, label: String) {
+                if (label.isNotEmpty() && parts.add(label)) length += label.length
+                if (depth == 8) return
                 for (i in 0 until x.childCount) {
+                    // Keep the complete part that crossed the limit, but fetch no more children.
+                    if (length > 140) break
                     val c = x.getChild(i) ?: continue
-                    if (c.isVisibleToUser && !c.isClickable) add(c, depth + 1)
+                    if (c.isVisibleToUser && !c.isClickable) add(c, depth + 1, ownLabel(c))
                 }
             }
-            add(n, 0)
+            add(n, 0, own)
             return parts.joinToString(" · ")
         }
     }
