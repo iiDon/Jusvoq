@@ -84,6 +84,7 @@ class Overlay(private val context: PhoneControl) {
 
     fun syncVisibility() {
         island?.setSessionVisible(MainActivity.visible)
+        if (MainActivity.visible) stage?.caption("")
     }
 
     private fun detach(view: View) {
@@ -102,7 +103,7 @@ class Overlay(private val context: PhoneControl) {
     fun render(s: CallState) {
         main.post {
             island?.render(s)
-            stage?.caption(if (s.silent) "" else s.caption)
+            stage?.caption(if (s.silent || MainActivity.visible) "" else s.caption)
         }
     }
 
