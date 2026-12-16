@@ -82,7 +82,21 @@ class Agent(
         }
     }
 
-    suspend fun run(call: ToolCall): JSONObject = try {
+    private val timings = if (BuildConfig.DEBUG) ToolTimings() else null
+
+    suspend fun run(call: ToolCall): JSONObject =
+        timed({ it.optBoolean("ok") }) { dispatch(call) }
+
+    private suspend fun <T> timed(success: (T) -> Boolean, block: suspend () -> T): T {
+        val window = timings ?: return block()
+        try {
+            return window.measure(success, block)
+        } finally {
+            android.util.Log.d("ToolTiming", window.summary().toString())
+        }
+    }
+
+    private suspend fun dispatch(call: ToolCall): JSONObject = try {
         currentCoroutineContext().ensureActive()
         val a = call.args
         if (PhoneControl.instance?.isLocked() == true) throw ActionFailed("The user must unlock the device first.")
@@ -225,7 +239,8 @@ class Agent(
                     if (shot == null) null else {
                         val sheet = if (visual) Icons.sheet(shot, candidates, c.resources.displayMetrics.density) else null
                         val id = withTimeoutOrNull(8000) {
-                            brain.locate(target, jpeg(sheet ?: shot), text, sheet != null)
+                            val image = jpeg(sheet ?: shot)
+                            modelWait { brain.locate(target, image, text, sheet != null) }
                         }
                         candidates.find { it.id == id }
                     }
@@ -279,7 +294,10 @@ class Agent(
 
     private suspend fun check(question: String): JSONObject {
         val screen = look()
-        return withTimeout(8000) { brain.check(question.ifBlank { "Is the task done?" }, picture(), screen) }
+        return withTimeout(8000) {
+            val image = picture()
+            modelWait { brain.check(question.ifBlank { "Is the task done?" }, image, screen) }
+        }
     }
 
     private val visionEnabled get() = prefs.vision
@@ -290,7 +308,7 @@ class Agent(
     suspend fun risky(x: Int, y: Int): Boolean {
         val (w, h) = control().screenSize()
         val image = picture() ?: return true
-        return brain.risky(image, x * 1000 / w, y * 1000 / h)
+        return modelWait { brain.risky(image, x * 1000 / w, y * 1000 / h) }
     }
 
     private fun task(op: String, text: String): JSONObject {
@@ -313,7 +331,9 @@ class Agent(
 
     private suspend fun delegate(t: Task) {
         val note = try {
-            brain.plan(t.text, apps(), look = { look() to picture() }, run = ::execute).also { t.state = "done" }
+            brain.plan(t.text, apps(), look = { look() to picture() }, run = { command ->
+                timed({ true }) { execute(command) }
+            }).also { t.state = "done" }
         } catch (e: CancellationException) {
             t.state = "stopped"
             throw e
