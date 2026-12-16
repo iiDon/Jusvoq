@@ -4,6 +4,32 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class QuickRequestTest {
+    @Test fun storageAndClockShortcutsOnlyOpenExplicitSystemPages() {
+        for ((page, labels) in mapOf(
+            "storage" to listOf("Storage settings", "Phone storage settings", "إعدادات التخزين", "إعدادات مساحة التخزين"),
+            "date_time" to listOf("Date and time settings", "Date & time settings", "إعدادات التاريخ والوقت", "إعدادات الوقت والتاريخ"),
+        )) {
+            for (label in labels) for (prefix in listOf("Open ", "افتح لي ")) {
+                val text = prefix + label
+                assertEquals(text, "settings $page", QuickRequest.command(text, false))
+                assertNull(QuickRequest.command(text, true))
+                assertTrue(SpeechDraft.Prepared("$text…").unfinished)
+                assertEquals(page, Lines.parse("settings $page").text)
+            }
+        }
+        for (text in listOf(
+            "Open storage", "افتح الساعة", "Open storage settings for Maps", "افتح إعدادات التخزين واحذف الملفات",
+            "Open date and time settings and change the time zone", "افتح إعدادات التاريخ والوقت؟",
+            "افتح إعدادات التخزين لا قصدي البطارية", "Open Date & time settings?",
+        )) assertNull(text, QuickRequest.command(text, false))
+
+        val draft = SpeechDraft { 0L }
+        draft.partial("Open storage settings")
+        val corrected = requireNotNull(draft.finish("افتح إعدادات التاريخ والوقت"))
+        assertFalse(corrected.reused)
+        assertEquals("settings date_time", corrected.request.command)
+    }
+
     @Test fun hesitationCannotCommitAPreparedShortcutOrRepeat() {
         for (text in listOf("Open Bluetooth settings", "افتح إعدادات البلوتوث", "Scroll down", "مرر لتحت")) {
             for (suffix in listOf("...", "…", " ... ", "..")) {

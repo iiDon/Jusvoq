@@ -68,8 +68,8 @@ internal object AssistantInstructions {
         }
     }.trim()
 
-    private const val ACT_LINES = """open "App"
-settings [home|about|wifi|bluetooth|display|sound|apps|battery|language|notifications|accessibility] (opens page only)
+    private val ACT_LINES = """open "App"
+settings [${Lines.SETTINGS.joinToString("|")}] (opens page only)
 alarm HH:MM "name" (24h, name optional)
 timer SECONDS "name"
 link "url" (https, tel, sms, geo, mailto, whatsapp)

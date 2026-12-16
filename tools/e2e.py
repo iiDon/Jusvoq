@@ -744,6 +744,7 @@ async def session(ws):
     # Revisit the task root after another Settings page has covered it.
     for page, label in [("about", "Android version"), ("apps", "All apps"),
                         ("language", "App languages"),
+                        ("storage", "Free up space"), ("date_time", "Automatic time zone"),
                         ("battery", "Battery usage"), ("notifications", "Notification history"),
                         ("battery", "Battery usage")]:
         result = await start("settings", target=page)
