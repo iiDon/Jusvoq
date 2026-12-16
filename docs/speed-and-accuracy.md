@@ -20,6 +20,15 @@ Use the English API 37 disposable emulator with the debug app, accessibility, vi
 
 This measures the cost of the visual fallback on a miss. A visible match can already avoid inference. Live audio and video transport run separately. Run `python tools/e2e.py` to check successful English and Arabic lookups, subsequent taps and settings content. The settings check exercises the executor directly. Unit tests cover phrase routing.
 
+## Separate rendering from tool completion
+
+Build matching app and fixture APKs with `./gradlew -PwithFixture :app:assembleDebug :fixture:assembleDebug`. Use an English API 33+ disposable emulator with hardware acceleration. Install both debug APKs and leave notification access denied for the fixture. Run `python tools/e2e.py --bench-launch` with automatic notification handling disabled, then enabled. The fixture never requests notification access. Abort on a grant, unknown permission state, changed process, reconnect or ambiguous frame timestamps.
+
+The harness excludes one warm-up and measures 30 returns from the launcher. It checks the foreground package and the visible Stores label. Report both distributions separately.
+
+- **Dispatch to frame submission** uses two Android elapsed-realtime timestamps. The debug app records intent dispatch only for the fixture on an emulator. The fixture registers a frame commit callback on resume. A submitted buffer can still wait for composition and display.
+- **Tool round trip** runs on the host clock from the synthetic tool request to its response. It includes screen settling, notification observation and the final screen read. Neither measurement includes speech recognition or cloud inference.
+
 ## Next measurements
 
 - [#75](https://github.com/iiDon/Jusvoq/issues/75) Record final input, dispatch, first visible change and verified completion on the same monotonic clock. Report device and build, cold and warm runs separately, p50, p95, sample count and failures. A dispatch log alone cannot establish visible latency.

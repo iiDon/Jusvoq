@@ -347,6 +347,9 @@ class PhoneControl : AccessibilityService() {
         val watch = prefs.autoAllowNotifications && target != packageName &&
             apps.none { it.first.withoutBidiMarks() == label.withoutBidiMarks() && it.second != target } &&
             notificationPending(target)
+        if (BuildConfig.DEBUG && Build.HARDWARE == "ranchu" && target == "app.jusvoq.fixture") {
+            android.util.Log.d("JusvoqLaunch", "dispatch ${SystemClock.elapsedRealtimeNanos()}")
+        }
         startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         // A splash window can already report the destination package while its content is still empty.
         val end = SystemClock.uptimeMillis() + 12_000

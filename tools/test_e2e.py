@@ -8,6 +8,14 @@ import e2e
 
 
 class LaunchBenchmarkTest(unittest.IsolatedAsyncioTestCase):
+    def test_frame_uses_only_one_fresh_ordered_pair(self):
+        old = [(b"dispatch", 30), (b"commit", 90)]
+        pair = [(b"dispatch", 100), (b"commit", 12500100)]
+        self.assertEqual(12.5, e2e.frame_delay(old + pair, 90))
+        for events in [old, pair[:1], pair[::-1], pair + pair, [(b"dispatch", 105), (b"commit", 100)]]:
+            with self.assertRaises(RuntimeError):
+                e2e.frame_delay(events, 90)
+
     def fixture(self, *args):
         command = " ".join(args)
         if "getprop" in command:
@@ -18,6 +26,8 @@ class LaunchBenchmarkTest(unittest.IsolatedAsyncioTestCase):
             return b"versionName=synthetic"
         if "dumpsys package app.jusvoq.fixture" in command:
             return b"android.permission.POST_NOTIFICATIONS: granted=false"
+        if "logcat" in command:
+            return b""
         if "pidof" in command:
             return b"42"
         if "dumpsys window" in command:
@@ -29,12 +39,22 @@ class LaunchBenchmarkTest(unittest.IsolatedAsyncioTestCase):
     async def test_excludes_warmup_and_counts_wrong_destinations(self):
         good = {"ok": True, "screen": "Stores"}
         launch = AsyncMock(side_effect=[good, {"ok": True, "screen": "Home"}] + [good]*29)
-        with patch.object(e2e, "adb", self.fixture), patch.object(e2e, "require_fixture"), \
+        with patch.object(e2e, "frame_delay", return_value=42), patch.object(e2e, "adb", self.fixture), \
+                patch.object(e2e, "require_fixture"), \
                 patch.object(e2e.asyncio, "sleep", AsyncMock()), patch.object(e2e, "report") as report:
             await e2e.benchmark_launch(launch)
         self.assertEqual(31, launch.await_count)
         self.assertFalse(report.call_args.args[0])
         self.assertIn("watch=True n=29 failures=1", report.call_args.args[2])
+
+    async def test_missing_pid_is_distinct_from_a_process_restart(self):
+        for values, error in [([b""]*3, "PID unavailable"), ([b"42", b"", b"43"], "restarted")]:
+            def changing(*args):
+                return values.pop(0) if "pidof" in args else self.fixture(*args)
+
+            with patch.object(e2e, "adb", changing), patch.object(e2e.asyncio, "sleep", AsyncMock()):
+                with self.assertRaisesRegex(RuntimeError, error):
+                    await e2e.benchmark_launch(AsyncMock())
 
     async def test_missing_permission_evidence_cannot_pass(self):
         def incomplete(*args):
