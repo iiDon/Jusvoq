@@ -41,6 +41,16 @@ class SpeechEvidenceTest(unittest.TestCase):
 
 
 class ChainBenchmarkTest(unittest.IsolatedAsyncioTestCase):
+    def test_receipt_only_exposes_allowlisted_primary_titles(self):
+        for value, expected in [
+                ('pressed "Internet · PRIVATE"', 'internet'),
+                ('pressed "Network & internet · PRIVATE"', 'network'),
+                ('pressed "Internet settings"', 'other'),
+                ('pressed "PRIVATE · Internet"', 'other'),
+                ('pressed "Internet"', 'internet'),
+                ('pressed "Internet', 'other'), (None, 'other')]:
+            self.assertEqual(e2e.chain_press(value), expected)
+
     def test_focus_is_allowlisted(self):
         self.assertFalse(e2e.options([]).bench_chain)
         self.assertTrue(e2e.options(["--bench-chain"]).bench_chain)
@@ -74,25 +84,42 @@ class ChainBenchmarkTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([8, 12, 8, 12, 8], [c.args[1] for c in verify.await_args_list])
         self.assertEqual([False, True, True, False], [c.args[0] for c in report.call_args_list])
         self.assertIn("preferences=False add=True", report.call_args_list[0].args[2])
+        self.assertIn("preferences_only=1 add_only=1 both=0 neither=1", report.call_args_list[0].args[2])
         self.assertNotIn("PRIVATE", str(report.call_args_list))
 
     async def test_failed_chain_distinguishes_unavailable_frames_without_logging_contents(self):
         async def poll(observed, timeout):
             self.assertEqual(timeout, 12)
             for frame in ("(Private or hidden screen. PRIVATE)", "", "(no readable elements: PRIVATE)",
-                          "Network preferences PRIVATE"):
+                          "app: com.android.settings\nNetwork preferences PRIVATE"):
                 self.assertFalse(observed(frame))
             return False
 
-        start = AsyncMock(return_value={"ok": True, "done": ["PRIVATE", "PRIVATE"],
+        start = AsyncMock(return_value={"ok": True, "done": ['pressed "Network & internet"', 'pressed "Internet · PRIVATE"'],
                                         "screen": "Connected devices PRIVATE"})
         with patch.object(e2e, "report") as report, patch.object(e2e, "chain_foreground", return_value="other"):
             self.assertFalse(await e2e.check_internet_chain(start, poll, "fixture"))
         start.assert_awaited_once()
         details = report.call_args.args[2]
         self.assertIn("samples=5 hidden=1 empty=1 missing=1", details)
+        self.assertIn("settings=1 presses=network,internet", details)
+        self.assertIn("preferences_only=1 add_only=0 both=0 neither=4", details)
         self.assertIn("initial[root=True", details)
         self.assertIn("last[root=False", details)
+        self.assertNotIn("PRIVATE", details)
+
+    async def test_initial_markers_cannot_hide_failed_recheck_or_foreign_package(self):
+        start = AsyncMock(return_value={"ok": True, "done": ['pressed "Internet"', 'pressed "PRIVATE"'],
+                                        "screen": "app: com.android.settings.fake\nNetwork preferences\nAdd network"})
+
+        async def poll(observed, timeout):
+            return observed("app: com.android.settings\nPRIVATE")
+
+        with patch.object(e2e, "report") as report, patch.object(e2e, "chain_foreground", return_value="other"):
+            self.assertFalse(await e2e.check_internet_chain(start, poll, "fixture"))
+        details = report.call_args.args[2]
+        self.assertIn("settings=1 presses=internet,other", details)
+        self.assertIn("both=1 neither=1", details)
         self.assertNotIn("PRIVATE", details)
 
     async def test_back_never_retries_or_accepts_a_late_frame(self):
