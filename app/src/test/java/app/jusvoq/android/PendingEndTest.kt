@@ -53,9 +53,12 @@ class PendingEndTest {
 
     @Test fun onlyMatchingCancellationWithdrawsEnd() {
         val first = end.schedule(end.snapshot(), "first")!!
+        assertTrue(end.owns("first"))
+        assertFalse(end.owns("other"))
         end.cancel("other")
         assertNull(end.schedule(end.snapshot(), "duplicate"))
         assertTrue(end.consume(first))
+        assertFalse(end.owns("first"))
         val next = end.schedule(end.snapshot(), "next")!!
         end.cancel("next")
         assertFalse(end.consume(next))

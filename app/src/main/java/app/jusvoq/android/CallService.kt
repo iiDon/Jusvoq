@@ -292,8 +292,9 @@ class CallService : Service() {
             return
         }
         for (call in m.calls.distinctBy { it.id }) {
-            if (call.id in m.cancelled || call.name == "end_call") continue
-            if (!liveRequests.claim(call.id)) {
+            if (call.id in m.cancelled || pendingEnd.owns(call.id)) continue
+            // The priority path above handles all accepted end requests.
+            if (call.name == "end_call" || !liveRequests.claim(call.id)) {
                 // The active job owns its response. Never replace it with a second job.
                 if (!jobs.containsKey(call.id)) reply(call, JSONObject().put("ok", false)
                     .put("error", "Duplicate or unavailable request ID. Do not retry the action. Inspect the current screen."), socket)

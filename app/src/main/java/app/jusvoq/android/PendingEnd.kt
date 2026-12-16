@@ -9,6 +9,8 @@ internal class PendingEnd {
 
     @Synchronized fun snapshot(): Any = revision
 
+    @Synchronized fun owns(id: String) = pending?.requestId == id
+
     @Synchronized fun schedule(expected: Any, requestId: String?, onCorrection: () -> Unit = {}): Ticket? {
         if (expected !== revision || pending != null) return null
         return Ticket(requestId, onCorrection).also { pending = it }
