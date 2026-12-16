@@ -133,7 +133,8 @@ def exercise(server, rounds, *, saver_only=False):
     destinations = (
             ("partial", "network", b"NetworkDashboardActivity"),
             ("partial", "keyboard", b"AvailableVirtualKeyboardActivity"),
-            ("stable", "revised", b"NetworkDashboardActivity"))
+            ("stable", "revised", b"NetworkDashboardActivity"),
+            ("stable", "reopen", b"NetworkDashboardActivity"))
     saver = ("partial", "saver", b"BatterySaverSettingsActivity")
     for partial, final, activity in ((saver,) if saver_only else (*destinations, saver)):
         destination = b"com.android.settings/com.android.settings.Settings$" + activity
@@ -195,7 +196,7 @@ def main(rounds, *, saver_only=False):
         print(f"{lang} corrected final to first dispatch n={rounds} p50={p50}ms p95={p95}ms")
     print(f"{4 * rounds} trials passed, zero failures, premature dispatches, fixture grants or HTTP connections")
     print("2/2 mute cycles rejected late results and reused the fresh Display draft")
-    print("6/6 corrected network and keyboard destinations passed without HTTP connections")
+    print("8/8 corrected network and keyboard destinations passed without HTTP connections")
 
 
 if __name__ == "__main__":

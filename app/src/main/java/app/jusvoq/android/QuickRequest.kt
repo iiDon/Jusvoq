@@ -32,15 +32,17 @@ internal object QuickRequest {
     // A recognizer can split "No. I meant…" across sentences. Only relax the pause detector.
     private const val pauseSeparator = "(?:[.…]+ ?|$separator)"
     private val correction = Regex(
-        """(?:^|[ .…,،—-])(?:(?:(?:actually|no)$pauseSeparator)?i meant?|(?:لا$pauseSeparator)?(?:قصدي|اقصد))$"""
+        """(?:^|[ .…,،—-])(?:(?:(?:actually|no)$pauseSeparator)?i meant?|(?:لا$pauseSeparator)?(?:قصدي|اقصد))(?: (?:open|افتح|افتح لي|افتحلي))?$"""
     )
     // A completed replacement needs an explicit correction. "لا أقصد" can also negate a page.
-    private val replacement = Regex("""(?:[.,،] ?| )(?:(?:no|actually)${separator}i meant|لا${separator}قصدي) """)
+    private val replacement = Regex("""(?:[.,،] ?| )(?:(?:no|actually)${separator}i meant?|لا${separator}قصدي) """)
 
     private fun unfinishedCorrection(text: String): Boolean {
         // Most recognition updates are unrelated. Avoid scanning them with the full pattern.
         if (!text.endsWith("mean") && !text.endsWith("meant") &&
-            !text.endsWith("قصدي") && !text.endsWith("اقصد")
+            !text.endsWith("قصدي") && !text.endsWith("اقصد") &&
+            !text.endsWith(" open") && !text.endsWith(" افتح") &&
+            !text.endsWith(" افتح لي") && !text.endsWith(" افتحلي")
         ) return false
         // Only a standalone cue or a complete shortcut followed by one. Leave prose to the model.
         val cue = correction.find(text) ?: return false
@@ -82,20 +84,25 @@ internal object QuickRequest {
 
     // Accept only a complete open request followed by a known system page.
     // Never strip qualifiers from other commands or run a prefix of a longer task.
-    private fun settings(key: String): String? {
+    private fun openPage(key: String): String? {
         val request = key.removePrefix("please ").removePrefix("لو سمحت ")
-        val page = when {
+        return when {
             request.startsWith("open ") -> request.removePrefix("open ").removeSuffix(" please")
             request.startsWith("افتح ") -> request.removePrefix("افتح ").removePrefix("لي ")
             request.startsWith("افتحلي ") -> request.removePrefix("افتحلي ")
             else -> return null
         }
+    }
+
+    private fun settings(key: String): String? {
+        val page = openPage(key) ?: return null
         settingFor(page)?.let { return it }
         // Both sides must be exact page names. Do not recursively interpret a second correction.
         if (page.length > 128) return null
         val cue = replacement.find(page) ?: return null
         val original = settingFor(page.take(cue.range.first)) ?: return null
-        val revised = settingFor(page.substring(cue.range.last + 1)) ?: return null
+        val tail = page.substring(cue.range.last + 1)
+        val revised = settingFor(openPage(tail) ?: tail) ?: return null
         if (original == "settings home" || revised == "settings home" || original == revised) return null
         return revised
     }
