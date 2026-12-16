@@ -57,11 +57,15 @@ class Memory(context: Context, private val transient: Boolean = false) {
     }
 
     @Synchronized
-    fun clear() {
-        if (transient) return
+    fun clear(): Boolean {
+        if (transient) return false
         facts.clear()
         said.clear()
-        directory.listFiles()?.filter { it.isFile }?.forEach { it.delete() }
+        return runCatching {
+            if (!directory.exists()) return true
+            directory.listFiles()?.filter { it.isFile }?.forEach { it.delete() }
+            directory.listFiles()?.isEmpty() == true
+        }.getOrDefault(false)
     }
 
     @Synchronized
