@@ -94,6 +94,12 @@ class Agent(
     suspend fun run(call: ToolCall): JSONObject =
         timed({ it.optBoolean("ok") }) { dispatch(call) }
 
+    /** Local navigation consumes only a receipt. Models always get fresh screen evidence. */
+    internal suspend fun shortcut(attempt: ScrollContext.Attempt, beforeDispatch: () -> Unit): JSONObject =
+        timed({ it.optBoolean("ok") }) {
+            actionBatch(listOf(attempt.line), screen = null) { execute(it, beforeDispatch) }
+        }
+
     private suspend fun <T> timed(success: (T) -> Boolean, block: suspend () -> T): T {
         val window = timings ?: return block()
         try {
@@ -180,10 +186,14 @@ class Agent(
     }
 
     /** The one way anything happens on the phone, whoever asked for it. */
-    private suspend fun execute(c: Command): String = hands.withLock {
+    private suspend fun execute(c: Command, beforeDispatch: (() -> Unit)? = null): String = hands.withLock {
         currentCoroutineContext().ensureActive()
         if (readOnly) throw ActionFailed("Read-only session")
         policy.refusal(c, visionEnabled)?.let { throw ActionFailed(it) }
+        if (beforeDispatch != null) {
+            if (!Call.active || Call.access !== access) throw ActionFailed("Session ended")
+            beforeDispatch()
+        }
         when (c.verb) {
             "say" -> { showCaption(c.text); "said it" }
             "done", "note" -> "ok"
@@ -194,22 +204,8 @@ class Agent(
         }
     }
 
-    private suspend fun act(lines: List<String>): JSONObject {
-        val done = JSONArray()
-        val out = JSONObject().put("ok", true).put("done", done)
-        for (line in lines) {
-            try {
-                done.put(execute(Lines.parse(line)))
-            } catch (e: ActionFailed) {
-                out.put("ok", false).put("error", "$line: ${e.message}")
-                break
-            } catch (e: BadLine) {
-                out.put("ok", false).put("error", "$line: ${e.message}")
-                break
-            }
-        }
-        return out.put("screen", look())
-    }
+    private suspend fun act(lines: List<String>): JSONObject =
+        actionBatch(lines, screen = { look() }) { execute(it) }
 
     /** Every line is checked before the first one is drawn, so a drawing is never left half done. */
     private suspend fun draw(lines: List<String>): JSONObject {
