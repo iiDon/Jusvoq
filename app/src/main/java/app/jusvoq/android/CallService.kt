@@ -169,7 +169,13 @@ class CallService : Service() {
                 when (e) {
                     is Event.Gone -> gone = e
                     is Event.Message -> {
-                        val m = try { LiveProtocol.parse(e.text) } catch (_: JSONException) { continue }
+                        val m = try {
+                            LiveProtocol.parse(e.text)
+                        } catch (_: ActionFailed) {
+                            continue
+                        } catch (_: JSONException) {
+                            continue
+                        }
                         if (m.ready) {
                             readyHere = true
                             failures = 0

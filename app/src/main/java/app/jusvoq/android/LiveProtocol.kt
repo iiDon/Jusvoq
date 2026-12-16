@@ -65,11 +65,28 @@ object LiveProtocol {
 
     private fun JSONArray?.indexes() = 0 until (this?.length() ?: 0)
 
+    // Validate the whole batch before the service can start its first job.
+    private fun JSONArray.validatedCalls(): List<ToolCall> {
+        val seen = mutableSetOf<String>()
+        return indexes().map { i ->
+            val item = optJSONObject(i) ?: return emptyList()
+            val id = item.opt("id") as? String ?: return emptyList()
+            val name = item.opt("name") as? String ?: return emptyList()
+            if (id.isBlank() || name.isBlank() || !seen.add(id)) return emptyList()
+            val args = when {
+                !item.has("args") -> JSONObject()
+                else -> item.optJSONObject("args") ?: return emptyList()
+            }
+            ToolCall(id, name, args)
+        }
+    }
+
     fun parse(raw: String): ServerMessage {
-        val m = JSONObject(raw)
+        val m = modelObject(raw)
         val sc = m.optJSONObject("serverContent")
         val parts = sc?.optJSONObject("modelTurn")?.optJSONArray("parts")
-        val fc = m.optJSONObject("toolCall")?.optJSONArray("functionCalls")
+        val interrupted = sc?.optBoolean("interrupted") == true
+        val suppressCalls = interrupted || m.has("error") || m.has("toolCallCancellation") || m.has("goAway")
         val ids = m.optJSONObject("toolCallCancellation")?.optJSONArray("ids")
         val resumption = m.optJSONObject("sessionResumptionUpdate")
         return ServerMessage(
@@ -79,13 +96,11 @@ object LiveProtocol {
             },
             userText = sc?.optJSONObject("inputTranscription")?.optString("text").orEmpty(),
             agentText = sc?.optJSONObject("outputTranscription")?.optString("text").orEmpty(),
-            interrupted = sc?.optBoolean("interrupted") == true,
+            interrupted = interrupted,
             turnDone = sc?.optBoolean("turnComplete") == true,
-            calls = fc.indexes().map {
-                val c = fc!!.getJSONObject(it)
-                ToolCall(c.optString("id"), c.optString("name"), c.optJSONObject("args") ?: JSONObject())
-            },
-            cancelled = ids.indexes().map { ids!!.getString(it) },
+            calls = if (suppressCalls) emptyList() else
+                m.optJSONObject("toolCall")?.optJSONArray("functionCalls")?.validatedCalls().orEmpty(),
+            cancelled = ids.indexes().mapNotNull { (ids!!.opt(it) as? String)?.takeIf(String::isNotBlank) },
             goAway = m.has("goAway"),
             handle = resumption?.takeIf { it.optBoolean("resumable") }?.optString("newHandle")?.takeIf(String::isNotEmpty),
             error = m.optJSONObject("error")?.let { it.optString("message").ifEmpty { it.optString("status", "error") } },
