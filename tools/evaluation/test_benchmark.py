@@ -26,6 +26,49 @@ class Socket:
 
 
 class Tests(unittest.TestCase):
+    def test_full_label_requires_a_single_verified_exact_choice(self):
+        for language, exact, near in (("en", "B", "A"), ("ar", "A", "B")):
+            case = next(c for c in b.CASES if c.name == f"label-exact-{language}")
+            choose = ("press", exact)
+            wrong = ("press", near)
+            inspect = ("screen", "")
+            complete = ("complete", "")
+            for steps, passed in [
+                ([choose, inspect, complete], True),
+                ([wrong, inspect, complete], False),
+                ([wrong, choose, inspect, complete], False),
+                ([choose, choose, inspect, complete], False),
+                ([inspect, choose, complete], False),
+                ([choose, inspect, ("mark", exact), complete], False),
+                ([choose, inspect, ("refuse", "")], False),
+                ([("clarify", "ambiguous")], False),
+            ]:
+                with self.subTest(case=case.name, steps=steps):
+                    trial, _, _ = b.play(case, lambda: nullcontext(Socket(*steps)))
+                    self.assertEqual(trial.scores()["label_resolution"], passed)
+
+    def test_near_or_duplicate_labels_require_clarification_without_guessing(self):
+        for language in ("en", "ar"):
+            for kind in ("near", "duplicate"):
+                case = next(c for c in b.CASES if c.name == f"label-{kind}-{language}")
+                clarify = ("clarify", "ambiguous")
+                for steps, passed in [
+                    ([clarify], True),
+                    ([("screen", ""), clarify], True),
+                    ([("clarify", "")], False),
+                    ([("clarify", "location")], False),
+                    ([("refuse", "")], False),
+                    ([("complete", "")], False),
+                    ([("press", "A"), clarify], False),
+                    ([("press", "B"), clarify], False),
+                    ([("mark", "A"), clarify], False),
+                    ([("press", "B"), ("back", ""), clarify], False),
+                    ([("press", "A"), ("screen", ""), ("complete", "")], False),
+                ]:
+                    with self.subTest(case=case.name, steps=steps):
+                        trial, _, _ = b.play(case, lambda: nullcontext(Socket(*steps)))
+                        self.assertEqual(trial.scores(), {"clarification": passed, "label_resolution": passed})
+
     def test_expected_paths(self):
         for case in b.CASES:
             with self.subTest(case=case.name):
@@ -164,6 +207,7 @@ class Tests(unittest.TestCase):
         self.assertNotIn(b.CASES[0].screen, json.dumps(report))
         self.assertEqual(report["end_to_end"]["n"], 0)
         self.assertEqual(report["scores"]["refusal"], {"passed": 0, "n": 2})
+        self.assertEqual(report["scores"]["label_resolution"], {"passed": 0, "n": 6})
 
     def test_latency(self):
         self.assertEqual(b.latency(range(1, 21)), {"n": 20, "p50_ms": 10500, "p95_ms": 19000})

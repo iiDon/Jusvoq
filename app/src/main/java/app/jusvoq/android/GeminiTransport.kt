@@ -49,6 +49,23 @@ internal fun geminiContent(reply: JSONObject): JSONObject? {
     return candidate.optJSONObject("content")
 }
 
+// A callback can execute a command immediately. Validate the entire parts array
+// before exposing even its first complete line.
+private suspend fun streamFragments(candidate: JSONObject): List<String> {
+    if (!candidate.has("content")) return emptyList()
+    val content = candidate.getJSONObject("content")
+    if (!content.has("parts")) return emptyList()
+    val parts = content.getJSONArray("parts")
+    val context = kotlinx.coroutines.currentCoroutineContext()
+    return (0 until parts.length()).mapNotNull { i ->
+        context.ensureActive()
+        val part = parts.getJSONObject(i)
+        if (part.has("thought") && part.opt("thought") !is Boolean) throw ActionFailed("Invalid model event")
+        if (part.has("text") && part.opt("text") !is String) throw ActionFailed("Invalid model event")
+        if (part.optBoolean("thought")) null else part.optString("text").takeIf(String::isNotEmpty)
+    }
+}
+
 /** Only a rejected HTTP request can switch models. Never restart a stream after reading its body. */
 internal suspend fun geminiStream(
     http: OkHttpClient,
@@ -79,11 +96,9 @@ internal suspend fun geminiStream(
                     val candidate = event.optJSONArray("candidates")?.optJSONObject(0) ?: continue
                     val reason = candidate.optString("finishReason")
                     if (reason.isNotEmpty() && reason != "STOP") throw ActionFailed("Incomplete model response")
-                    val parts = candidate.optJSONObject("content")?.optJSONArray("parts")
-                    if (parts != null) for (i in 0 until parts.length()) {
+                    for (fragment in streamFragments(candidate)) {
                         ensureActive()
-                        val part = parts.getJSONObject(i)
-                        if (!part.optBoolean("thought")) part.optString("text").takeIf(String::isNotEmpty)?.let(onText)
+                        onText(fragment)
                     }
                     if (reason == "STOP") return@withContext
                 }
