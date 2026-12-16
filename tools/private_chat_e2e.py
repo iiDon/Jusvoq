@@ -11,7 +11,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from e2e import adb, start_call
-from read_only_e2e import memory_state
+from read_only_e2e import memory_state, selected_split
 
 
 APP = "app.jusvoq.android.debug"
@@ -73,37 +73,73 @@ def wait_for_focus(marker):
     raise AssertionError("expected window did not gain focus")
 
 
+def probe(server, text, visible):
+    adb("shell", "am", "broadcast", "-a", "app.jusvoq.android.ASK", "-p", APP,
+        "--es", "text", text)
+    payload, release, _ = server.calls.get(timeout=12)
+    try:
+        inspect(payload, visible)
+        if not visible:
+            # An exact match excludes arbitrary unrelated text, even if a
+            # request also contains the expected unavailable marker.
+            expected = [{"role": "user", "parts": [
+                {"text": text}, {"text": "[the screen now]\nScreen unavailable"},
+            ]}]
+            assert payload["contents"] == expected, "unexpected hidden observation"
+    finally:
+        release.put(200)
+    time.sleep(1)
+    assert server.calls.empty(), "unexpected retry"
+
+
+def split_boundary(server, pid):
+    settings()
+    count = replies(pid)
+    try:
+        adb("shell", "am", "broadcast", "-a", "app.jusvoq.android.ASK", "-p", APP,
+            "--es", "text", "fixtureBeforeSplit")
+        payload, release, sent = server.calls.get(timeout=12)
+        try:
+            inspect(payload, visible=True)
+            adb("shell", "am", "force-stop", "app.jusvoq.fixture")
+            adb("shell", "am", "start", "-W", "-n", "app.jusvoq.fixture/app.jusvoq.fixture.SideTest",
+                "--ez", "split", "true")
+            for _ in range(20):
+                if selected_split():
+                    break
+                time.sleep(.25)
+            else:
+                raise AssertionError("split view unavailable")
+            time.sleep(.7)
+            assert selected_split()
+        finally:
+            release.put(200)
+        assert sent.wait(4), "delayed reply not sent"
+        time.sleep(1)
+        assert replies(pid) == count, "stale reply after entering split view"
+        probe(server, "fixtureSplit", visible=False)
+        assert selected_split()
+        assert replies(pid) == count + 1
+    finally:
+        adb("shell", "am", "force-stop", "app.jusvoq.fixture")
+    settings()
+    probe(server, "fixtureAfterSplit", visible=True)
+    assert replies(pid) == count + 2
+
+
 def shade_boundary(server, pid):
     settings()
     count = replies(pid)
 
-    def probe(text, visible):
-        adb("shell", "am", "broadcast", "-a", "app.jusvoq.android.ASK", "-p", APP,
-            "--es", "text", text)
-        payload, release, _ = server.calls.get(timeout=12)
-        try:
-            inspect(payload, visible)
-            if not visible:
-                # An exact match excludes arbitrary notification text, even if a
-                # request also contains the expected unavailable marker.
-                expected = [{"role": "user", "parts": [
-                    {"text": text}, {"text": "[the screen now]\nScreen unavailable"},
-                ]}]
-                assert payload["contents"] == expected, "unexpected hidden observation"
-        finally:
-            release.put(200)
-        time.sleep(1)
-        assert server.calls.empty(), "unexpected shade retry"
-
     try:
         adb("shell", "cmd", "statusbar", "expand-notifications")
         wait_for_focus(b"NotificationShade")
-        probe("fixtureShade", visible=False)
+        probe(server, "fixtureShade", visible=False)
         assert replies(pid) == count + 1, "missing hidden-screen reply"
     finally:
         adb("shell", "cmd", "statusbar", "collapse")
     wait_for_focus(b"com.android.settings")
-    probe("fixtureReturn", visible=True)
+    probe(server, "fixtureReturn", visible=True)
     assert replies(pid) == count + 2, "missing restored-screen reply"
 
 
@@ -202,6 +238,7 @@ def exercise(server):
         assert server.calls.empty(), "unexpected retry"
     shade_boundary(server, pid)
     sleep_boundary(server, pid)
+    split_boundary(server, pid)
     assert adb("shell", "pidof", APP).decode().strip() == pid
 
 
@@ -221,7 +258,7 @@ def main():
             adb("reverse", "--remove", "tcp:8766")
             server.shutdown()
     assert before == memory_state(), "unexpected persistent write"
-    print("8/8 private chat checks passed")
+    print("11/11 private chat checks passed")
 
 
 if __name__ == "__main__":
