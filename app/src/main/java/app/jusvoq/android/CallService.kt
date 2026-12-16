@@ -61,6 +61,7 @@ class CallService : Service() {
     private val jobs = ConcurrentHashMap<String, Job>()
     private val liveRequests = LiveRequestIds()
     private val pendingEnd = PendingEnd()
+    private var replay: SpeechReplay? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -69,10 +70,12 @@ class CallService : Service() {
         if (Call.active || stopped) return START_NOT_STICKY
         prefs = Prefs(this)
         val test = intent.getStringExtra("ws")?.takeIf {
-            BuildConfig.DEBUG && android.os.Build.HARDWARE == "ranchu" && (it == "ws://127.0.0.1:8765" || it == CHAT_FIXTURE)
+            BuildConfig.DEBUG && android.os.Build.HARDWARE == "ranchu" && isFixture(it)
         }
         val chatFixture = test == CHAT_FIXTURE
-        if (chatFixture && prefs.restrictedPackage != "com.android.settings") {
+        val speechFixture = test == SPEECH_FIXTURE
+        if ((chatFixture && prefs.restrictedPackage != "com.android.settings") ||
+            (speechFixture && (prefs.guide || prefs.preview || prefs.restrictedPackage != null))) {
             stopSelf()
             return START_NOT_STICKY
         }
@@ -85,7 +88,7 @@ class CallService : Service() {
         val rest = if (test != null) "http://127.0.0.1:8766" else Brain.URL
         access = SessionAccess(prefs.preview, prefs.restrictedPackage)
         Call.access = access
-        memory = Memory(this, transient = access.readOnly)
+        memory = Memory(this, transient = access.readOnly || speechFixture)
         val brain = Brain(http, prefs, rest, ::trace)
         agent = Agent(this, prefs, brain, scope, memory) { socket?.send(LiveProtocol.text(it)) }
         PhoneControl.instance?.judgeRisk = agent::risky
@@ -103,11 +106,12 @@ class CallService : Service() {
                 PhoneControl.instance?.overlay?.render(s)
             }
         }
-        if (chatFixture) {
+        if (chatFixture || speechFixture) {
             // Typed, loopback-only traffic. No recognizer, microphone or speech output.
             chat = Chat(scope, brain, agent, memory, prefs, {}, { event ->
                 if (event.startsWith("said:")) android.util.Log.d("JusvoqPrivateFixture", "reply")
             }, pendingEnd) { deferEnd(it, null) }
+            if (speechFixture) replay = SpeechReplay(checkNotNull(chat))
             phase(Phase.Listening)
             return START_NOT_STICKY
         }
@@ -471,7 +475,13 @@ class CallService : Service() {
 
     companion object {
         private const val STOP = "stop"
-        internal const val CHAT_FIXTURE = "ws://127.0.0.1:8765/chat"
+        private const val CHAT_FIXTURE = "ws://127.0.0.1:8765/chat"
+        private const val SPEECH_FIXTURE = "ws://127.0.0.1:8765/speech"
+        internal fun isFixture(url: String) =
+            url == "ws://127.0.0.1:8765" || url == CHAT_FIXTURE || url == SPEECH_FIXTURE
+
+        internal fun replaySpeech(event: String) =
+            BuildConfig.DEBUG && Call.active && running?.replay?.accept(event) == true
         private const val FULL = 60_000 // tokens; the model starts to forget at about 100,000
         private val ONE_AT_A_TIME = setOf("act", "settings", "find", "draw", "find_contact")
         @Volatile private var running: CallService? = null

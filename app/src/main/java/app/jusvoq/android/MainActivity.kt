@@ -107,7 +107,7 @@ class MainActivity : ComponentActivity() {
 
     private fun readTestServer(i: Intent) {
         if (BuildConfig.DEBUG && Build.HARDWARE == "ranchu") {
-            testServer = i.getStringExtra("ws")?.takeIf { it == "ws://127.0.0.1:8765" || it == CallService.CHAT_FIXTURE }
+            testServer = i.getStringExtra("ws")?.takeIf { CallService.isFixture(it) }
         }
     }
 }

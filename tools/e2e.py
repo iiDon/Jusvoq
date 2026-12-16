@@ -228,6 +228,16 @@ def frame_delay(events, after):
     return (fresh[1][1] - fresh[0][1]) / 1_000_000
 
 
+def fixture_notifications_denied():
+    # Never retry an observed grant or count missing evidence as a denial.
+    for _ in range(3):
+        package = adb("shell", "dumpsys", "package", "app.jusvoq.fixture")
+        state = re.search(rb"android.permission.POST_NOTIFICATIONS: granted=(true|false)", package)
+        if state:
+            return state[1] == b"false"
+    raise RuntimeError("Could not verify fixture notification permission")
+
+
 async def benchmark_launch(start):
     import xml.etree.ElementTree as ET
     fixture = "app.jusvoq.fixture"
@@ -238,17 +248,7 @@ async def benchmark_launch(start):
     watch = flag is not None and flag.get("value") == "true"
     version = re.search(rb"versionName=(\S+)", adb("shell", "dumpsys", "package", app))
 
-    def pending():
-        # dumpsys can return an incomplete snapshot while an activity changes.
-        # Never retry an observed grant or count missing evidence as a denial.
-        for _ in range(3):
-            package = adb("shell", "dumpsys", "package", fixture)
-            state = re.search(rb"android.permission.POST_NOTIFICATIONS: granted=(true|false)", package)
-            if state:
-                return state[1] == b"false"
-        raise RuntimeError("Could not verify fixture notification permission")
-
-    if sdk < 33 or not pending() or not version:
+    if sdk < 33 or not fixture_notifications_denied() or not version:
         raise RuntimeError("Expected API 33+, a debug build and pending notification permission")
     def process():
         # A missing adb response does not identify a replacement process.
@@ -271,7 +271,7 @@ async def benchmark_launch(start):
         began = time.perf_counter()
         response = await start("act", lines=['open "Jusvoq fixture"'])
         elapsed = (time.perf_counter() - began) * 1000
-        if not pending():
+        if not fixture_notifications_denied():
             raise RuntimeError("Unexpected notification permission change")
         if not response.get("ok") or "Stores" not in response.get("screen", ""):
             if not i:

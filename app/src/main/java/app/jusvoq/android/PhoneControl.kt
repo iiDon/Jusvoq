@@ -59,6 +59,7 @@ class PhoneControl : AccessibilityService() {
             if (i.getBooleanExtra("mute", false)) CallService.mute(true)
             i.getStringExtra("text")?.let(CallService::ask)
             if (i.hasExtra("play")) CallService.play(c)
+            i.getStringExtra("replay")?.let { if (CallService.replaySpeech(it)) resultCode = 1 }
         }
     }
 
