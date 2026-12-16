@@ -66,7 +66,8 @@ class ScreenReader(private val service: PhoneControl) {
         val texts = StringBuilder()
         var app = ""
         var keyboard = false
-        for (win in service.windows) { // front to back
+        val windows = service.windows
+        for (win in windows) { // front to back
             if (win.type == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY) continue
             if (win.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD) { keyboard = true; continue }
             val r = Rect().also(win::getBoundsInScreen)
@@ -75,7 +76,12 @@ class ScreenReader(private val service: PhoneControl) {
             val root = win.root
             val owner = root?.packageName?.toString()
             if (root == null || owner.isNullOrBlank()) {
-                if (win.isActive) return hidden("", missingRoot = true)
+                if (win.isActive) {
+                    if (BuildConfig.DEBUG && CallService.traceRootMiss(session) && !service.isLocked()) {
+                        android.util.Log.d("JusvoqRoot", if (root == null) "active_null" else "active_unowned")
+                    }
+                    return hidden("", missingRoot = true)
+                }
                 continue
             }
             if (owner == service.packageName) {
@@ -90,7 +96,18 @@ class ScreenReader(private val service: PhoneControl) {
         if (service.isLocked()) return hidden("Locked")
         if (session !== Call.access) return hidden("Session changed")
         val note = if (keyboard) "keyboard is open" else ""
-        if (app.isEmpty()) return hidden(note, missingRoot = !keyboard)
+        if (app.isEmpty()) {
+            // Classify the existing window list. A second root lookup can change the next observation.
+            if (BuildConfig.DEBUG && !keyboard && CallService.traceRootMiss(session)) {
+                val reason = when {
+                    windows.isEmpty() -> "no_windows"
+                    windows.none { it.type == AccessibilityWindowInfo.TYPE_APPLICATION } -> "no_app_windows"
+                    else -> "no_candidate"
+                }
+                android.util.Log.d("JusvoqRoot", reason)
+            }
+            return hidden(note, missingRoot = !keyboard)
+        }
         val snap = Snapshot(app, out, texts.toString(), note)
         if (session.preview) ids.clear()
         if (keep && !session.preview) {

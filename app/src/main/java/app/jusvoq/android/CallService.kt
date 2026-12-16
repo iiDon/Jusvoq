@@ -49,6 +49,7 @@ class CallService : Service() {
     private val http = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false).pingInterval(15, TimeUnit.SECONDS).readTimeout(0, TimeUnit.SECONDS).build()
     private lateinit var prefs: Prefs
     private lateinit var access: SessionAccess
+    private var controlFixture = false
     private lateinit var agent: Agent
     private var audio: CallAudio? = null
     private var chat: Chat? = null // set when the agent answers in writing
@@ -87,6 +88,7 @@ class CallService : Service() {
         }
         val rest = if (test != null) "http://127.0.0.1:8766" else Brain.URL
         access = SessionAccess(prefs.preview, prefs.restrictedPackage)
+        controlFixture = test == CONTROL_FIXTURE && !prefs.guide && !access.readOnly
         Call.access = access
         memory = Memory(this, transient = access.readOnly || speechFixture)
         val brain = Brain(http, prefs, rest, ::trace)
@@ -499,10 +501,15 @@ class CallService : Service() {
 
     companion object {
         private const val STOP = "stop"
+        private const val CONTROL_FIXTURE = "ws://127.0.0.1:8765"
         private const val CHAT_FIXTURE = "ws://127.0.0.1:8765/chat"
         private const val SPEECH_FIXTURE = "ws://127.0.0.1:8765/speech"
         internal fun isFixture(url: String) =
-            url == "ws://127.0.0.1:8765" || url == CHAT_FIXTURE || url == SPEECH_FIXTURE
+            url == CONTROL_FIXTURE || url == CHAT_FIXTURE || url == SPEECH_FIXTURE
+
+        internal fun traceRootMiss(session: SessionAccess): Boolean =
+            BuildConfig.DEBUG && Call.active && Call.access === session &&
+                running?.let { it.controlFixture && it.access === session } == true
 
         internal fun replaySpeech(event: String) =
             BuildConfig.DEBUG && Call.active && running?.replay?.accept(event) == true
