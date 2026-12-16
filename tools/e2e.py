@@ -1,13 +1,14 @@
 """End-to-end test on an English emulator, with fake Gemini servers instead of a key.
 
     pip install websockets
-    python tools/e2e.py [--confirm-only | --bench-find | --bench-launch] [--rtl] [folder for screenshots]
+    python tools/e2e.py [--confirm-only | --bench-find | --bench-launch | --bench-planner] [--rtl] [folder for screenshots]
 
 Use --confirm-only with the current SideTest build for decisions, a resized target
 and manual takeover without the timeout drill.
 Use --bench-find with vision enabled to compare 30 matched pairs of missing-label
 searches on SideTest. Times include the local WebSocket and fake HTTP server.
 Use --bench-launch on API 33+ with the notification shortcut off and again on.
+Use --bench-planner on API 37 to compare 30 pairs of direct and delegated requests.
 Install matching debug and fixture builds. Dispatch-to-frame uses elapsed realtime
 on the emulator and measures buffer submission, not physical display or speech.
 The fixture declares notification access but never requests it. Start with it denied.
@@ -32,6 +33,7 @@ def options(argv):
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--bench-launch", action="store_true", help="Time 30 warm no-prompt launches")
     mode.add_argument("--bench-find", action="store_true", help="Compare exact and default find on SideTest")
+    mode.add_argument("--bench-planner", action="store_true", help="Compare direct and delegated Settings navigation")
     mode.add_argument("--confirm-only", action="store_true", help="Only test SideTest confirmations and takeover")
     parser.add_argument("--rtl", action="store_true", help="Use Arabic Jusvoq confirmation layout")
     parser.add_argument("folder", nargs="?", type=pathlib.Path, default=pathlib.Path("build/emulator"))
@@ -63,6 +65,7 @@ TONE = base64.b64encode(b"".join(
     struct.pack("<h", int(6000 * math.sin(i * 2 * math.pi * 440 / 24000))) for i in range(24000))).decode()
 results = []
 planner_seen = []
+BENCH_PLANNER = False
 
 
 def adb(*a, timeout=None):
@@ -129,6 +132,10 @@ class Rest(BaseHTTPRequestHandler):
             self.wfile.flush()
 
         try:
+            if BENCH_PLANNER:
+                send("settings bat")
+                send('tery\ndone "navigation requested"', final=True)
+                return
             if "flash-lite" in self.path:
                 send('{"yes": true, "why": "fake"}', final=True)
                 return
@@ -339,6 +346,52 @@ async def benchmark_find(start):
         report(not failures[exact] and calls[exact] == (0 if exact else 30), f"find exact={exact}", stats)
 
 
+async def benchmark_planner(start, notes, wait_for_screen, pairs=30):
+    """Use the same starting activity, destination check and host clock in both paths."""
+    samples = {False: [], True: []}
+    failures = {False: 0, True: 0}
+    app = "app.jusvoq.android.debug"
+    pid = adb("shell", "pidof", app).strip()
+    version = re.search(rb"versionName=(\S+)", adb("shell", "dumpsys", "package", app))
+    if not pid.isdigit() or not version or adb("shell", "getprop", "ro.build.version.sdk").strip() != b"37":
+        raise RuntimeError("Expected API 37 and a running debug build")
+    print(f"API 37 debug {version[1].decode()}", flush=True)
+    for pair in range(pairs + 1):
+        for delegated in ((False, True) if pair % 2 else (True, False)):
+            await open_fixture(wait_for_screen)
+            before = Rest.requests_seen
+            began = time.perf_counter()
+            if delegated:
+                result = await start("task", op="delegate", text="Open battery settings")
+                if not result.get("ok"):
+                    raise RuntimeError("Planner refused benchmark task")
+                note = await asyncio.wait_for(notes.get(), 20)
+                if f'#{result["task_id"]} ended (done): navigation requested' not in note:
+                    raise RuntimeError("Missing or unrelated planner completion")
+            else:
+                result = await start("settings", target="battery")
+            returned = time.perf_counter()
+            verified = await wait_for_screen("Battery usage", 5)
+            end = time.perf_counter()
+            if adb("shell", "pidof", app).strip() != pid:
+                raise RuntimeError("Debug process changed")
+            valid = result.get("ok") and verified and Rest.requests_seen - before == int(delegated)
+            if not pair:
+                if not valid:
+                    raise RuntimeError("Planner benchmark warmup failed")
+            elif valid:
+                samples[delegated].append(((returned - began) * 1000, (end - returned) * 1000, (end - began) * 1000))
+            else:
+                failures[delegated] += 1
+    for delegated, rows in samples.items():
+        stats = [f"n={len(rows)} failed={failures[delegated]}"]
+        for label, values in zip(("return", "verify", "total"), zip(*rows)):
+            ordered = sorted(values)
+            p50, p95 = (ordered[math.ceil(len(rows) * q) - 1] for q in (.5, .95))
+            stats.append(f"{label} p50={p50:.1f}ms p95={p95:.1f}ms")
+        report(len(rows) == pairs, f"delegated={delegated}", " ".join(stats))
+
+
 async def session(ws):
     first = not hasattr(session, "seen")
     session.seen = True
@@ -426,6 +479,14 @@ async def session(ws):
         DONE.set()
 
     ok = lambda r: r.get("ok") is True
+    if BENCH_PLANNER:
+        if not first:
+            raise RuntimeError("Reconnect invalidated planner benchmark")
+        if "just connected" not in await asyncio.wait_for(notes.get(), 8):
+            raise RuntimeError("Unexpected initial note")
+        await benchmark_planner(start, notes, wait_for_screen)
+        await finish_call()
+        return
     if BENCH_LAUNCH:
         if not first:
             raise RuntimeError("Reconnect invalidated launch benchmark")
@@ -623,7 +684,7 @@ async def main():
             start_call()
             await asyncio.wait_for(DONE.wait(), 130 if CONFIRM_ONLY else 650)
         finally:
-            if (CONFIRM_ONLY or BENCH_LAUNCH) and (not DONE.is_set() or not all(results)):
+            if (CONFIRM_ONLY or BENCH_LAUNCH or BENCH_PLANNER) and (not DONE.is_set() or not all(results)):
                 # Clear any pending prompt before another independent run.
                 adb("shell", "am", "force-stop", "app.jusvoq.android.debug")
             for p in ("8765", "8766"):
@@ -637,5 +698,6 @@ if __name__ == "__main__":
     args = options(sys.argv[1:])
     BENCH_LAUNCH = args.bench_launch
     BENCH_FIND = args.bench_find
+    BENCH_PLANNER = args.bench_planner
     OUT, RTL, CONFIRM_ONLY = args.folder, args.rtl, args.confirm_only
     asyncio.run(main())

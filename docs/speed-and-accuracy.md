@@ -50,6 +50,12 @@ Debug builds emit one fixed-size `JusvoqPlanner` sample per turn to Android's bo
 
 The provider interval includes client overhead, network time and any retries. The executor returning does not verify the destination. Check the foreground and expected page content separately. A later rejected line makes the turn fail even when its first action returned. These intervals omit gaps and may overlap other work. Use an independent end-to-end clock for totals.
 
+## Compare equivalent requests
+
+Run `python tools/e2e.py --bench-planner` on a disposable English API 37 emulator with the matching debug and SideTest builds. Use control mode, accessibility and vision enabled. The harness opens SideTest before each request, excludes a warmup per route and alternates which route runs first in 30 pairs. The direct Settings tool and the local fake planner both request Battery settings. The fake planner returns a command split across two events, with no injected delay.
+
+The host timer measures tool request through tool response or matching task completion, then an independent screen check for **Battery usage**. Total time includes both intervals. Each successful direct attempt requires zero HTTP requests and each delegated attempt requires one. Failed verifications and unexpected request counts fail the run and are excluded from percentiles. Missing completion evidence, reconnects or process changes invalidate the run. The direct tool still collects its own screen response. Neither route measures speech recognition, a real provider or physical display latency.
+
 ## Next measurements
 
 - [#75](https://github.com/iiDon/Jusvoq/issues/75) Record final input, dispatch, first visible change and verified completion on the same monotonic clock. Report device and build, cold and warm runs separately, p50, p95, sample count and failures. A dispatch log alone cannot establish visible latency.

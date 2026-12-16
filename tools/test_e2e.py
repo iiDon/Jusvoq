@@ -7,6 +7,52 @@ from unittest.mock import AsyncMock, Mock, call, patch
 import e2e
 
 
+class PlannerBenchmarkTest(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.calls = []
+        self.notes = asyncio.Queue()
+        self.verify = AsyncMock(return_value=True)
+        self.reports = Mock()
+        self.original_requests = e2e.Rest.requests_seen
+        self.addCleanup(setattr, e2e.Rest, "requests_seen", self.original_requests)
+        for name, value in (("adb", self.device), ("open_fixture", AsyncMock()), ("report", self.reports)):
+            replacement = patch.object(e2e, name, value)
+            replacement.start()
+            self.addCleanup(replacement.stop)
+
+    @staticmethod
+    def device(*args):
+        if "package" in args:
+            return b"versionName=synthetic"
+        return b"37" if "getprop" in args else b"123"
+
+    async def start(self, name, **kwargs):
+        self.calls.append(name)
+        if name == "task":
+            e2e.Rest.requests_seen += 1
+            self.notes.put_nowait("#1 ended (done): navigation requested")
+        return {"ok": True, "task_id": 1}
+
+    async def test_alternates_routes_and_excludes_warmups(self):
+        await e2e.benchmark_planner(self.start, self.notes, self.verify, pairs=2)
+        self.assertEqual(self.calls, ["task", "settings", "settings", "task", "task", "settings"])
+        self.assertEqual(self.verify.await_count, 6)
+        self.assertEqual(self.reports.call_count, 2)
+        for entry in self.reports.call_args_list:
+            self.assertTrue(entry.args[0])
+            self.assertIn("n=2 failed=0", entry.args[2])
+
+    async def test_wrong_destination_does_not_contribute_latency(self):
+        self.verify.side_effect = [True, True, False, True]
+        await e2e.benchmark_planner(self.start, self.notes, self.verify, pairs=1)
+        self.assertEqual(self.reports.call_args_list[0], call(False, "delegated=False", "n=0 failed=1"))
+
+    async def test_rejects_unrelated_task_note(self):
+        self.notes.put_nowait("#3 ended (done): navigation requested")
+        with self.assertRaisesRegex(RuntimeError, "unrelated"):
+            await e2e.benchmark_planner(self.start, self.notes, self.verify, pairs=1)
+
+
 class LaunchBenchmarkTest(unittest.IsolatedAsyncioTestCase):
     def test_frame_uses_only_one_fresh_ordered_pair(self):
         old = [(b"dispatch", 30), (b"commit", 90)]
