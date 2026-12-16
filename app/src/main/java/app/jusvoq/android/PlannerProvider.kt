@@ -12,6 +12,7 @@ import okhttp3.Response
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
+import org.json.JSONTokener
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
@@ -82,11 +83,24 @@ internal class PlannerProvider(
                 }
             })
         }
-        return try {
-            decode(JSONObject(result))
-        } catch (_: JSONException) {
+        val tools = payload.optJSONArray("tools")?.optJSONObject(0)?.optJSONArray("functionDeclarations")
+        return decodeBody(result, allowTools = (tools?.length() ?: 0) > 0)
+    }
+
+    // Both adapters buffer one response. Validate it before Brain can consume any planner line.
+    internal fun decodeBody(body: String, allowTools: Boolean): JSONObject = try {
+        decode(singleObject(body), allowTools)
+    } catch (_: JSONException) {
+        throw ActionFailed("Invalid model response")
+    }
+
+    private fun singleObject(raw: String): JSONObject {
+        val tokens = JSONTokener(raw)
+        val value = tokens.nextValue()
+        if (value !is JSONObject || '\u0000' in raw || tokens.nextClean() != '\u0000') {
             throw ActionFailed("Invalid model response")
         }
+        return value
     }
 
     // The app keeps a single tool transcript. Convert it at the boundary so all providers
@@ -173,12 +187,16 @@ internal class PlannerProvider(
         return body
     }
 
-    internal fun decode(response: JSONObject): JSONObject {
+    private fun JSONObject.stringField(key: String) =
+        opt(key) as? String ?: throw ActionFailed("Invalid model response")
+
+    internal fun decode(response: JSONObject, allowTools: Boolean = true): JSONObject {
+        if (!response.isNull("error")) throw ActionFailed("Invalid model response")
         val parts = JSONArray()
         val result = JSONObject().put("role", "model").put("parts", parts)
         val ids = mutableSetOf<String>()
         fun call(id: String, name: String, args: JSONObject) {
-            if (id.isBlank() || !ids.add(id) || name.isBlank()) throw ActionFailed("Invalid tool call")
+            if (!allowTools || id.isBlank() || !ids.add(id) || name.isBlank()) throw ActionFailed("Invalid tool call")
             val fn = JSONObject().put("id", id).put("name", name).put("args", args)
             parts.put(JSONObject().put("functionCall", fn))
         }
@@ -187,20 +205,29 @@ internal class PlannerProvider(
                 throw ActionFailed("Incomplete model response")
             }
             for (block in response.getJSONArray("content").objects()) {
-                when (block.getString("type")) {
-                    "text" -> parts.put(JSONObject().put("text", block.getString("text")))
-                    "tool_use" -> call(block.getString("id"), block.getString("name"), block.getJSONObject("input"))
+                when (block.stringField("type")) {
+                    "text" -> parts.put(JSONObject().put("text", block.stringField("text")))
+                    "tool_use" -> call(block.stringField("id"), block.stringField("name"), block.getJSONObject("input"))
+                    "thinking" -> block.stringField("thinking")
+                    "redacted_thinking" -> block.stringField("data")
+                    else -> throw ActionFailed("Invalid model response")
                 }
             }
+            if (response.optString("stop_reason") == "tool_use" && ids.isEmpty()) throw ActionFailed("Missing tool call")
         } else {
-            val choice = response.getJSONArray("choices").getJSONObject(0)
+            val choices = response.getJSONArray("choices")
+            if (choices.length() != 1) throw ActionFailed("Expected one model response")
+            val choice = choices.getJSONObject(0)
             if (choice.optString("finish_reason") !in setOf("stop", "tool_calls")) throw ActionFailed("Incomplete model response")
             val msg = choice.getJSONObject("message")
-            (msg.opt("content") as? String)?.let { parts.put(JSONObject().put("text", it)) }
+            if (!msg.isNull("content")) parts.put(JSONObject().put("text", msg.stringField("content")))
             (msg.opt("reasoning_content") as? String)?.let { result.put("reasoning_content", it) }
-            for (item in msg.optJSONArray("tool_calls")?.objects().orEmpty()) {
+            val calls = if (msg.isNull("tool_calls")) emptyList() else msg.getJSONArray("tool_calls").objects()
+            if (choice.optString("finish_reason") == "tool_calls" && calls.isEmpty()) throw ActionFailed("Missing tool call")
+            for (item in calls) {
+                if (item.has("type") && item.stringField("type") != "function") throw ActionFailed("Invalid tool call")
                 val fn = item.getJSONObject("function")
-                call(item.getString("id"), fn.getString("name"), JSONObject(fn.getString("arguments")))
+                call(item.stringField("id"), fn.stringField("name"), singleObject(fn.stringField("arguments")))
             }
         }
         if (parts.length() == 0) throw ActionFailed("Empty model response")
