@@ -1,10 +1,12 @@
 """End-to-end test on an English emulator, with fake Gemini servers instead of a key.
 
     pip install websockets
-    python tools/e2e.py [--confirm-only] [--rtl] [folder for screenshots]
+    python tools/e2e.py [--confirm-only | --bench-find] [--rtl] [folder for screenshots]
 
 Use --confirm-only with the current SideTest build for decisions, a resized target
 and manual takeover without the timeout drill.
+Use --bench-find with vision enabled to compare 30 matched pairs of missing-label
+searches on SideTest. Times include the local WebSocket and fake HTTP server.
 Use --rtl when Jusvoq is in Arabic. Keep the emulator system language English.
 
 The debug APK must be installed, its permissions granted and its accessibility
@@ -23,7 +25,9 @@ ADB = os.environ.get("ADB") or "adb"
 
 def options(argv):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--confirm-only", action="store_true", help="Only test SideTest confirmations and takeover")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--bench-find", action="store_true", help="Compare exact and default find on SideTest")
+    mode.add_argument("--confirm-only", action="store_true", help="Only test SideTest confirmations and takeover")
     parser.add_argument("--rtl", action="store_true", help="Use Arabic Jusvoq confirmation layout")
     parser.add_argument("folder", nargs="?", type=pathlib.Path, default=pathlib.Path("build/emulator"))
     return parser.parse_args(argv)
@@ -82,10 +86,13 @@ def report(ok, label, extra=""):
 
 
 class Rest(BaseHTTPRequestHandler):
+    requests_seen = 0
+
     def log_message(self, *a):
         pass
 
     def do_POST(self):
+        Rest.requests_seen += 1
         req = json.loads(self.rfile.read(int(self.headers["content-length"])))
         text = req["contents"][0]["parts"][-1]["text"]
         self.send_response(200)
@@ -204,6 +211,31 @@ async def takeover(start, *, fixture=False):
     report("stopped" in (r.get("error") or ""), "a touch stops the agent", r.get("error"))
 
 
+async def benchmark_find(start):
+    samples = {False: [], True: []}
+    calls = {False: 0, True: 0}
+    failures = {False: 0, True: 0}
+    for pair in range(31):
+        for exact in ((False, True) if pair % 2 == 0 else (True, False)):
+            before = Rest.requests_seen
+            began = time.perf_counter()
+            response = await start("find", target="Absent fixture label", exact=exact)
+            elapsed = (time.perf_counter() - began) * 1000
+            if pair == 0:  # One warmup per mode.
+                continue
+            calls[exact] += Rest.requests_seen - before
+            if response.get("ok") and response.get("found") is False and "Stores" in response.get("screen", ""):
+                samples[exact].append(elapsed)
+            else:
+                failures[exact] += 1
+    for exact, times in samples.items():
+        times.sort()
+        stats = f"n={len(times)} failed={failures[exact]} HTTP={calls[exact]}"
+        if times:
+            stats += f" p50={times[math.ceil(len(times)*.5)-1]:.1f}ms p95={times[math.ceil(len(times)*.95)-1]:.1f}ms"
+        report(not failures[exact] and calls[exact] == (0 if exact else 30), f"find exact={exact}", stats)
+
+
 async def session(ws):
     first = not hasattr(session, "seen")
     session.seen = True
@@ -291,6 +323,12 @@ async def session(ws):
         DONE.set()
 
     ok = lambda r: r.get("ok") is True
+    if BENCH_FIND:
+        await open_fixture(wait_for_screen)
+        await benchmark_find(start)
+        await finish_call()
+        return
+
     if CONFIRM_ONLY:
         if not first:
             raise RuntimeError("Unexpected reconnect during confirmation checks")
@@ -390,7 +428,9 @@ async def session(ws):
         if len(rows) != 2:
             report(False, "two horizontal lists", view[:450])
             break
-        found = await start("find", target=label, list=rows[index])
+        before = Rest.requests_seen
+        found = await start("find", target=label, list=rows[index], exact=True)
+        report(Rest.requests_seen == before, "local label lookup without HTTP " + label)
         report(found.get("found"), "find " + label, found.get("error"))
         if found.get("found"):
             sent = await start("act", lines=[f'click @"{label}"'])
@@ -472,5 +512,6 @@ async def main():
 
 if __name__ == "__main__":
     args = options(sys.argv[1:])
+    BENCH_FIND = args.bench_find
     OUT, RTL, CONFIRM_ONLY = args.folder, args.rtl, args.confirm_only
     asyncio.run(main())

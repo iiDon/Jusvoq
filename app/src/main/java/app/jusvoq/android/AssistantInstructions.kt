@@ -39,6 +39,7 @@ internal object AssistantInstructions {
             appendLine("note \"old value\" keeps task context. Finish with done \"verified result or blocker\".")
         } else {
             appendLine("One declared tool at a time. Await its result. screen refreshes stale evidence. find uses UI language. end_call only for explicit goodbye or hang-up.")
+            appendLine("For a known full UI label use find(target=label, exact=true) to search locally. If missing, inspect the returned screen before trying a visual description. Never retry a duplicate blindly.")
             if (live && !mode.silent && quiet) appendLine("Use say for a short reply or clarification. Never echo the same reply twice.")
             if (!mode.guide) {
                 appendLine("find(list=\"#N\") searches a sideways-list. find_contact only for a requested recipient. For WhatsApp, use a verified number and encoded text or search inside the app.")
