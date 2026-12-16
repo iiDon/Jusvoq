@@ -42,6 +42,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -532,11 +534,16 @@ private fun Session(s: CallState, p: Prefs) {
                         )
                     }
                 }
-                Button({ CallService.stop(ctx) }, Modifier.weight(1.55f).heightIn(min = if (compact) 48.dp else 62.dp), contentPadding = pad,
+                val endCall = tr("End call", "إنهاء المكالمة")
+                Button(
+                    onClick = { CallService.stop(ctx) },
+                    modifier = Modifier.weight(1.55f).heightIn(min = if (compact) 48.dp else 62.dp)
+                        .semantics { contentDescription = endCall },
+                    contentPadding = pad,
                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xffc52c44), contentColor = Color.White)) {
                     SessionGlyph(Glyph.End)
                     Spacer(Modifier.width(8.dp))
-                    Text(tr("End", "إنهاء"), fontWeight = FontWeight.Bold)
+                    Text(tr("End", "إنهاء"), Modifier.clearAndSetSemantics {}, fontWeight = FontWeight.Bold)
                 }
             }
         }
