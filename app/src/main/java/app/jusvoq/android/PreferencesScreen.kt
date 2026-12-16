@@ -11,6 +11,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
@@ -21,8 +22,10 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -51,6 +54,9 @@ internal fun Profile.title() = when (id) {
     "voice" -> tr("Conversation", "محادثة")
     else -> name.ifBlank { tr("Everyday", "يومي") }
 }
+
+// Keep directional controls in display strings only, never in editable IDs or requests.
+internal fun displayIdentifier(value: String) = "\u2066$value\u2069"
 
 private val workspace = Regex("[a-zA-Z0-9][a-zA-Z0-9-]{0,61}[a-zA-Z0-9]")
 
@@ -117,7 +123,7 @@ internal fun ProfilePicker(p: Prefs, current: Profile, close: () -> Unit, choose
             Text(tr("Saved profiles", "ملفاتي"), Modifier.padding(8.dp), color = colors.primary,
                 style = MaterialTheme.typography.labelLarge)
             custom.forEach { entry ->
-                Choice(entry.title(), entry.reply.title() + " · " + entry.endpoint.toUri().host.orEmpty().ifBlank { "Gemini" },
+                Choice(entry.title(), entry.reply.title() + " · " + displayIdentifier(entry.endpoint.toUri().host.orEmpty().ifBlank { "Gemini" }),
                     entry.id == current.id) { choose(entry) }
             }
         }
@@ -270,7 +276,7 @@ internal fun PreferencesScreen(p: Prefs, close: () -> Unit) {
                 if (valid) {
                     Field(if (saved && !forgetKey) tr("Key saved · Enter to replace", "المفتاح محفوظ · اكتب لتغييره")
                         else tr("API key", "مفتاح API"), key, true) { key = it; forgetKey = false }
-                    val host = if (gemini) "Google Gemini" else url.toUri().host.orEmpty()
+                    val host = displayIdentifier(if (gemini) "Google Gemini" else url.toUri().host.orEmpty())
                     Note(tr("Your key stays encrypted on this device. Keys and screen content go to $host.",
                         "يُحفظ المفتاح مشفّرًا على جهازك. يُرسل المفتاح ومحتوى الشاشة إلى $host."))
                     if (saved) TextButton({ key = ""; forgetKey = !forgetKey }) {
@@ -301,12 +307,7 @@ internal fun PreferencesScreen(p: Prefs, close: () -> Unit) {
                     if (nameInvalid) Text(tr("Enter a unique name.", "اختر اسمًا غير مستخدم."), color = colors.error)
                 }
                 Text(tr("Replies", "طريقة الرد"))
-                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                    Reply.entries.forEachIndexed { i, reply ->
-                        SegmentedButton(profile.reply == reply, { profile = profile.copy(reply = reply) },
-                            SegmentedButtonDefaults.itemShape(i, 3)) { Text(reply.title()) }
-                    }
-                }
+                ReplyPicker(profile.reply) { profile = profile.copy(reply = it) }
                 Toggle(tr("Guide only", "إرشاد فقط"), tr("Explain without controlling the phone.", "شرح الخطوات دون التحكم بالجوال."), profile.guide) { profile = profile.copy(guide = it) }
                 Toggle(tr("Draw on screen", "الرسم على الشاشة"), tr("Point out where to tap.", "توضيح مكان الضغط تلقائيًا."), profile.drawing) { profile = profile.copy(drawing = it) }
                 if (profile.reply == Reply.Voice && !profile.text && gemini) Toggle(tr("Speaker", "مكبّر الصوت"), tr("Play replies aloud.", "تشغيل الردود بصوت مرتفع."), speaker) { speaker = it }
@@ -381,6 +382,36 @@ private fun ContactPermission() {
 }
 
 @Composable
+private fun ReplyPicker(selected: Reply, choose: (Reply) -> Unit) {
+    val labels = Reply.entries.map { it.title() }
+    val measure = rememberTextMeasurer()
+    val style = MaterialTheme.typography.labelLarge
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        // Reserve room for the checkmark and horizontal padding in each segment.
+        val labelSpace = constraints.maxWidth / labels.size - with(LocalDensity.current) { 46.dp.roundToPx() }
+        if (labels.any { measure.measure(it, style, softWrap = false).size.width > labelSpace }) {
+            Column(Modifier.selectableGroup()) {
+                Reply.entries.forEachIndexed { i, reply ->
+                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                        .selectable(selected == reply, role = Role.RadioButton) { choose(reply) },
+                        verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(selected == reply, onClick = null)
+                        Text(labels[i], Modifier.padding(horizontal = 12.dp))
+                    }
+                }
+            }
+        } else {
+            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                Reply.entries.forEachIndexed { i, reply ->
+                    SegmentedButton(selected == reply, { choose(reply) },
+                        SegmentedButtonDefaults.itemShape(i, labels.size)) { Text(labels[i]) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun ModelPicker(service: ProviderPreset, role: ModelRole, profile: Profile, change: (Profile) -> Unit) {
     val title = tr(role.english, role.arabic)
     val choices = remember(service, role) { service.choices(role) }
@@ -398,9 +429,10 @@ private fun ModelPicker(service: ProviderPreset, role: ModelRole, profile: Profi
             horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Column(Modifier.weight(1f)) {
                 Note(title)
-                Text(selected?.label ?: current.ifBlank { tr("Enter model ID", "أدخل معرّف النموذج") },
+                val model = selected?.label ?: current
+                Text(if (model.isBlank()) tr("Enter model ID", "أدخل معرّف النموذج") else displayIdentifier(model),
                     fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.bodyLarge.copy(textDirection = TextDirection.ContentOrLtr))
+                    style = MaterialTheme.typography.bodyLarge)
             }
             Text(tr("Change", "تغيير"), color = colors.primary, style = MaterialTheme.typography.labelLarge)
         }
@@ -421,10 +453,11 @@ private fun ModelPicker(service: ProviderPreset, role: ModelRole, profile: Profi
             }
         } else {
             if (selected == null && current.isNotBlank()) {
-                Choice(tr("Custom model", "نموذج مخصّص"), current, true) { manual = true }
+                Choice(tr("Custom model", "نموذج مخصّص"), displayIdentifier(current), true) { manual = true }
             }
             choices.forEachIndexed { index, option ->
-                Choice(option.label, if (index == 0) tr("Default", "الافتراضي") else option.id,
+                Choice(displayIdentifier(option.label),
+                    if (index == 0) tr("Default", "الافتراضي") else displayIdentifier(option.id),
                     selected == option) {
                     change(role.select(profile, option.id))
                     open = false
