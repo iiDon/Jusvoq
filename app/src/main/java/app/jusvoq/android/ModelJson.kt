@@ -15,3 +15,23 @@ internal fun modelObject(raw: String): JSONObject = try {
 } catch (_: JSONException) {
     throw ActionFailed("Invalid model response")
 }
+
+internal fun transcriptText(raw: String): String = try {
+    (modelObject(raw).opt("text") as? String)?.trim().orEmpty()
+} catch (_: ActionFailed) {
+    ""
+}
+
+internal fun verificationAnswer(raw: String): JSONObject {
+    val result = modelObject(raw)
+    val yes = result.opt("yes") as? Boolean ?: throw ActionFailed("Invalid verification answer")
+    return JSONObject().put("ok", true).put("answer", if (yes) "yes" else "no")
+        .put("why", result.opt("why") as? String ?: "")
+}
+
+internal fun visualTargetId(raw: String): Int {
+    // optInt coerces strings and truncates fractions, potentially selecting a different row.
+    val id = modelObject(raw).opt("id")
+    if (id !is Int || id < 0) throw ActionFailed("Invalid visual target")
+    return id
+}
