@@ -172,7 +172,7 @@ class Agent(
         PhoneControl.instance ?: throw ActionFailed("phone control is off: ask the user to turn it on in Jusvoq")
 
     /** The screen as the model sees it. A page that is still nearly empty gets a moment to load first. */
-    private suspend fun look(): String {
+    private suspend fun look(afterBack: Boolean = false): String {
         if (readOnly) {
             if (!Call.active || Call.access !== access) throw ActionFailed("Session ended")
             val snapshot = control().reader.read(keep = false)
@@ -182,12 +182,13 @@ class Agent(
         }
         val c = control()
         val end = SystemClock.uptimeMillis() + 480
-        while (SystemClock.uptimeMillis() < end) {
+        while (true) {
+            if (afterBack && (!Call.active || Call.access !== access)) throw ActionFailed("Session ended")
             val s = c.reader.read(keep = true)
-            if (s.hidden || s.elements.any { it.label.isNotEmpty() }) return s.describe()
-            delay(120)
+            val remaining = end - SystemClock.uptimeMillis()
+            if (s.readyForResponse(afterBack) || remaining <= 0) return s.describe()
+            delay(minOf(120L, remaining))
         }
-        return c.reader.read(keep = true).describe()
     }
 
     /** The model may send a list or one block of text. */
@@ -223,7 +224,7 @@ class Agent(
     }
 
     private suspend fun act(lines: List<String>): JSONObject =
-        actionBatch(lines, screen = { look() }) { execute(it) }
+        actionBatch(lines, screen = ::look) { execute(it) }
 
     /** Every line is checked before the first one is drawn, so a drawing is never left half done. */
     private suspend fun draw(lines: List<String>): JSONObject {

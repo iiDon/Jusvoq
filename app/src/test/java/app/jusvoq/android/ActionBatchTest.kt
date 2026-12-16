@@ -6,6 +6,22 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ActionBatchTest {
+    @Test fun onlySuccessfulBatchesEndingWithBackRequestATransitionCheck() = runBlocking {
+        for ((lines, expected) in listOf(
+            listOf("press back") to true,
+            listOf("press back", "press back") to true,
+            listOf("press back", "press home") to false,
+            listOf("press back", "invalid") to false,
+            listOf("press back", "press enter") to false,
+        )) {
+            val result = actionBatch(lines, { afterBack -> afterBack.toString() }) {
+                if (it.text == "enter") throw ActionFailed("refused")
+                "done"
+            }
+            assertEquals(expected.toString(), result.getString("screen"))
+        }
+    }
+
     @Test fun shortcutReturnsReceiptWithoutReadingAnotherScreen() = runBlocking {
         val result = actionBatch(listOf("scroll down"), screen = null) {
             assertEquals("scroll", it.verb)

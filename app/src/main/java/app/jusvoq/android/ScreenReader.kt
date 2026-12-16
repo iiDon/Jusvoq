@@ -7,9 +7,17 @@ import android.view.accessibility.AccessibilityWindowInfo
 
 class Element(val id: Int, val node: AccessibilityNodeInfo, val label: String, val box: Rect, val line: String)
 
-class Snapshot(val app: String, val elements: List<Element>, val texts: String, val note: String) {
+class Snapshot(
+    val app: String, val elements: List<Element>, val texts: String, val note: String,
+    private val missingRoot: Boolean = false,
+) {
     /** Android hides permission dialogs and some secure screens from control apps. */
     val hidden get() = app.isEmpty()
+
+    // Back can finish before Android exposes the destination root. Explicit privacy
+    // refusals and normal screen requests must still return immediately.
+    internal fun readyForResponse(afterBack: Boolean): Boolean =
+        if (hidden) !(afterBack && missingRoot) else elements.any { it.label.isNotEmpty() }
 
     fun describe(): String = buildString {
         append("app: ").append(app).append('\n')
@@ -67,7 +75,7 @@ class ScreenReader(private val service: PhoneControl) {
             "keyboard is open".takeIf { keyboard },
             "phone is LOCKED: the user must unlock it".takeIf { service.isLocked() },
         ).joinToString("; ")
-        val snap = Snapshot(app, out, texts.toString(), note)
+        val snap = Snapshot(app, out, texts.toString(), note, missingRoot = app.isEmpty() && note.isEmpty())
         if (session !== Call.access) return Snapshot("", emptyList(), "", "Session changed")
         if (Call.preview) ids.clear()
         if (keep && !Call.preview) {
