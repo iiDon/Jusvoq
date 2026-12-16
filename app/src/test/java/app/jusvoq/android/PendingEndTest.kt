@@ -6,6 +6,27 @@ import org.junit.Test
 class PendingEndTest {
     private val end = PendingEnd()
 
+    @Test fun localCorrectionRepliesOnceAndServerCancellationDoesNotReply() {
+        var replies = 0
+        end.schedule(end.snapshot(), "cancelled") { replies++ }
+        end.cancel("cancelled")
+        end.correct()
+        assertEquals(0, replies)
+        end.schedule(end.snapshot(), "active") { replies++ }
+        end.correct()
+        end.correct()
+        assertEquals(1, replies)
+    }
+
+    @Test fun hangUpCapacityDoesNotAllowReplayingCancelledRequests() {
+        val ids = LiveRequestIds(1)
+        assertTrue(ids.claim("normal"))
+        assertFalse(ids.claim("overflow"))
+        assertTrue(ids.claim("cancelled", priority = true))
+        assertFalse(ids.claim("cancelled", priority = true))
+        assertTrue(ids.claim("end", priority = true))
+    }
+
     @Test fun correctionDuringInferenceRejectsLateDecision() {
         val old = end.snapshot()
         end.invalidate()

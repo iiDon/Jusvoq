@@ -241,13 +241,18 @@ class CallService : Service() {
 
     private fun handle(m: ServerMessage) {
         m.handle?.let { handle = it }
+        m.cancelled.forEach {
+            pendingEnd.cancel(it)
+            liveRequests.claim(it, priority = true)
+            jobs.remove(it)?.cancel()
+        }
         if (m.interrupted) {
             pendingEnd.invalidate()
             audio?.interrupt()
             stopActions()
         }
         if (m.userText.isNotEmpty()) {
-            pendingEnd.invalidate()
+            pendingEnd.correct()
             Call.transcript(true, m.userText)
         }
         if (!Call.state.value.silent && m.agentText.isNotEmpty()) Call.transcript(false, m.agentText)
@@ -260,13 +265,10 @@ class CallService : Service() {
             Call.endLine()
         }
         if (!Call.state.value.written && !prefs.silent) m.audio.forEach { audio?.play(Base64.decode(it, Base64.DEFAULT)) }
-        m.cancelled.forEach {
-            pendingEnd.cancel(it)
-            liveRequests.claim(it)
-            jobs.remove(it)?.cancel()
-        }
         val revision = pendingEnd.snapshot()
-        val stop = m.calls.firstOrNull { it.name == "end_call" && !m.interrupted && socket != null && liveRequests.claim(it.id) }
+        val stop = m.calls.firstOrNull {
+            it.name == "end_call" && !m.interrupted && socket != null && liveRequests.claim(it.id, priority = true)
+        }
             ?: m.calls.firstOrNull { it.name == "task" && it.args.optString("op") == "stop" }
         if (stop != null) {
             stopActions()
@@ -276,7 +278,13 @@ class CallService : Service() {
                 reply(it, JSONObject().put("ok", false).put("error", "stopped"), socket)
             }
             if (stop.name == "end_call") {
-                socket?.let { origin -> pendingEnd.schedule(revision, stop.id)?.let { deferEnd(it, origin) } }
+                val origin = socket ?: return
+                fun withdrawn() {
+                    if (socket === origin) origin.send(LiveProtocol.toolResult(stop,
+                        JSONObject().put("ok", false).put("error", "Hang-up cancelled. Do not retry.")))
+                }
+                val ticket = pendingEnd.schedule(revision, stop.id, ::withdrawn)
+                if (ticket != null) deferEnd(ticket, origin) else withdrawn()
             } else {
                 liveRequests.claim(stop.id)
                 runTool(stop)
@@ -309,7 +317,7 @@ class CallService : Service() {
         val from = socket
         // Stopping must not wait behind the thing it stops.
         if (call.name == "task" && call.args.optString("op") == "stop") {
-            pendingEnd.invalidate()
+            pendingEnd.correct()
             stopActions()
             return reply(call, JSONObject().put("ok", true).put("stopped", true), from)
         }
@@ -346,7 +354,7 @@ class CallService : Service() {
 
     /** Your input wins: a touch on the screen while the agent acts stops it. */
     private fun takeover() {
-        pendingEnd.invalidate()
+        pendingEnd.correct()
         speech?.interrupt()
         if (jobs.isEmpty() && !agent.planning && chat?.busy != true) return
         if (BuildConfig.DEBUG) android.util.Log.i("Jusvoq", "takeover by a touch")
@@ -463,7 +471,7 @@ class CallService : Service() {
         /** Typed prompt in the current session. */
         fun ask(text: String) {
             if (!Call.active || text.isBlank()) return
-            running?.pendingEnd?.invalidate()
+            running?.pendingEnd?.correct()
             running?.speech?.interrupt()
             val c = running?.chat
             if (c != null) c.ask(text) else if (running?.socket?.send(LiveProtocol.text(text)) == true) {

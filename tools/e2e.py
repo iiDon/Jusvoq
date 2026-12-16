@@ -193,7 +193,11 @@ async def session(ws):
         await still_active("cancelled hang-up keeps call active")
         await request_end("corrected-end")
         await asyncio.sleep(0.1)
+        response = waiting["corrected-end"]
         await content(inputTranscription={"text": "لا، خلك معي"})
+        # The request is blocking, so correction must also release the model.
+        reply = await asyncio.wait_for(response, 4)
+        report(reply.get("ok") is False, "withdrawn hang-up gets a stopped response")
         await still_active("spoken correction cancels pending hang-up")
         replay = await start("settings", request_id="before-drop", target="battery")
         report(replay.get("ok") is False and "Duplicate" in replay.get("error", ""),
@@ -202,9 +206,19 @@ async def session(ws):
         report(cancelled.get("ok") is False and "Duplicate" in cancelled.get("error", ""),
                "cancelled request blocked after reconnect")
         await step("screen after reconnect", ok, "screen")
+        def service_running():
+            return b".CallService" in adb("shell", "dumpsys", "activity", "services", "app.jusvoq.android.debug")
+
+        active_before = service_running()
         await request_end("end")
         await asyncio.wait([task], timeout=12)
-        report(task.done() and not task.cancelled() and task.exception() is None, "end_call hangs up")
+        # Android may tear the transport down before a WebSocket close handshake.
+        # A disconnect alone must not count as ending the foreground call.
+        for _ in range(20):
+            if not service_running():
+                break
+            await asyncio.sleep(.1)
+        report(active_before and task.done() and not service_running(), "end_call hangs up")
         DONE.set()
         return
 

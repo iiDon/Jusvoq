@@ -6,6 +6,7 @@ package app.jusvoq.android
 internal class LiveRequestIds(private val limit: Int = 4096) {
     private val seen = HashSet<String>()
 
-    fun claim(id: String): Boolean =
-        id.length in 1..256 && id.isNotBlank() && seen.size < limit && seen.add(id)
+    // Reserve bounded capacity for end requests and cancellation IDs after normal tools fill up.
+    fun claim(id: String, priority: Boolean = false): Boolean =
+        id.length in 1..256 && id.isNotBlank() && seen.size < (if (priority) limit + 64 else limit) && seen.add(id)
 }
