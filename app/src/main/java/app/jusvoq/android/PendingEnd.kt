@@ -32,11 +32,15 @@ internal class PendingEnd {
         if (pending?.requestId == id) invalidate()
     }
 
-    @Synchronized fun consume(ticket: Ticket): Boolean {
-        if (pending !== ticket) return false
-        invalidate()
-        // The private window can change during the delay after the model reply.
-        // Retire even a stale ticket so it cannot block a later request.
-        return ticket.guard?.valid() != false
+    fun consume(ticket: Ticket): Boolean {
+        synchronized(this) {
+            if (pending !== ticket) return false
+            invalidate()
+        }
+        // Only the owner may withdraw a stale end. Keep window checks and socket I/O
+        // outside the monitor, and never reply to an already cancelled request.
+        if (ticket.guard?.valid() != false) return true
+        ticket.onCorrection()
+        return false
     }
 }

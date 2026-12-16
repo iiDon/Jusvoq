@@ -134,6 +134,28 @@ async def exercise(ws, mode, resumed=False):
         await ws.send('{"toolCall":{"functionCalls":[{"id":"end","name":"end_call","args":{}}]}}')
         await ws.wait_closed()
 
+    async def switch_during_hang_up():
+        await ws.send('{"toolCall":{"functionCalls":[{"id":"pending","name":"end_call","args":{}}]}}')
+        # A later request on the same socket confirms that the end request was processed.
+        assert "Network & internet" in (await ask("screen")).get("screen", "")
+        adb("shell", "am", "start", "-W", "-n", "app.jusvoq.fixture/app.jusvoq.fixture.SideTest")
+        await asyncio.sleep(1)
+        focus = adb("shell", "dumpsys", "window").split(b"mCurrentFocus=")[-1][:180]
+        assert b"app.jusvoq.fixture" in focus
+        async def withdrawal():
+            while True:
+                message = json.loads(await ws.recv())
+                assert "video" not in message.get("realtimeInput", {})
+                assert "[result of screen]" not in message.get("realtimeInput", {}).get("text", "")
+                if "toolResponse" in message:
+                    receipt, = message["toolResponse"]["functionResponses"]
+                    assert receipt["id"] == "pending" and receipt["name"] == "end_call"
+                    assert receipt["response"]["ok"] is False and set(receipt["response"]) == {"ok", "error"}
+                    return
+        await asyncio.wait_for(withdrawal(), 5)
+        assert (await ask("screen")).get("screen") == "Screen unavailable"
+        await open_settings()
+
     if mode in ("keyboard", "split"):
         await asyncio.sleep(1)
         if mode == "keyboard":
@@ -148,6 +170,7 @@ async def exercise(ws, mode, resumed=False):
         assert (await ask("screen")).get("screen") == "Screen unavailable"
         assert (await ask("act", lines=["press home"])).get("ok") is False
         await open_settings()
+        await switch_during_hang_up()
         await hang_up()
         return
 
