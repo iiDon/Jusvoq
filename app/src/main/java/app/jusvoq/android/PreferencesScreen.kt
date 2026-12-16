@@ -188,7 +188,9 @@ internal fun PreferencesScreen(p: Prefs, close: () -> Unit) {
     var rememberCalls by remember { mutableStateOf(p.remember) }
     var autoAllowNotifications by remember { mutableStateOf(p.autoAllowNotifications) }
     var speaker by remember { mutableStateOf(p.speaker) }
-    var forgot by remember { mutableStateOf(false) }
+    var confirmClearMemory by remember { mutableStateOf(false) }
+    var memoryCleared by remember { mutableStateOf(false) }
+    var clearFailed by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
     val drafts = remember { ProviderDrafts() }
     var service by remember { mutableStateOf(profile.service()) }
@@ -215,7 +217,6 @@ internal fun PreferencesScreen(p: Prefs, close: () -> Unit) {
             val clean = next.copy(endpoint = url, planner = next.planner.trim(), model = next.model.trim(), fast = next.fast.trim())
             if (clean.custom) p.saveProfiles(p.customProfiles().filterNot { it.id == clean.id } + clean)
             clean.applyTo(p)
-            if (!rememberCalls && p.remember) Memory(ctx).clear()
             p.remember = rememberCalls
             p.autoAllowNotifications = autoAllowNotifications
             p.speaker = speaker
@@ -347,9 +348,21 @@ internal fun PreferencesScreen(p: Prefs, close: () -> Unit) {
                         if (!profile.text) Toggle(tr("Deep thinking", "تفكير أعمق"), tr("Can increase latency.", "قد يطيل وقت الاستجابة."), profile.deep) { profile = profile.copy(deep = it) }
                     }
                     if (!readOnly) Toggle(tr("Send screenshots", "إرسال صور الشاشة"), tr("Turn off for text-only models. Screen text is still sent.", "أوقفه للنماذج النصية. سيستمر إرسال نص الشاشة."), profile.vision) { profile = profile.copy(vision = it) }
-                    if (!readOnly) Toggle(tr("Memory", "الذاكرة"), tr("Store recent dialogue and notes encrypted, and share them in future calls to this provider.", "حفظ آخر المحادثات والملاحظات مشفّرة ومشاركتها في مكالماتك القادمة مع نفس المزوّد."), rememberCalls) { rememberCalls = it }
-                    TextButton({ Memory(ctx).clear(); forgot = true }) {
-                        Text(if (forgot) tr("Memory cleared", "مُسحت الذاكرة") else tr("Clear memory", "مسح الذاكرة"))
+                    if (!readOnly) Toggle(
+                        tr("Memory", "الذاكرة"),
+                        if (rememberCalls) tr(
+                            "Save recent conversations and notes encrypted on this device. Future calls can share them with the same provider.",
+                            "تُحفظ المحادثات الأخيرة والملاحظات مشفّرة على هذا الجهاز، ويمكن مشاركتها في المكالمات القادمة مع المزوّد نفسه."
+                        ) else tr(
+                            "Once saved, this stops saving and sharing memory for all profiles. Existing memory stays on this device until you clear it and can be used again if you turn memory back on.",
+                            "بعد الحفظ، يتوقف حفظ الذاكرة ومشاركتها لكل الملفات. تبقى الذاكرة السابقة على الجهاز حتى تمسحها، ويمكن استخدامها مجددًا عند إعادة التفعيل."
+                        ),
+                        rememberCalls
+                    ) { rememberCalls = it }
+                    if (clearFailed) Text(tr("Some memory could not be deleted. Try again.",
+                        "تعذّر مسح بعض البيانات. حاول مرة أخرى."), color = colors.error)
+                    TextButton({ confirmClearMemory = true }, enabled = !memoryCleared) {
+                        Text(if (memoryCleared) tr("Memory cleared", "مُسحت الذاكرة") else tr("Clear memory", "مسح الذاكرة"))
                     }
                     if (!readOnly) ContactPermission()
                     if (initial.custom) TextButton({ remove = true }) { Text(tr("Delete profile", "حذف الملف"), color = colors.error) }
@@ -363,6 +376,24 @@ internal fun PreferencesScreen(p: Prefs, close: () -> Unit) {
             Button({ save(profile.copy(name = profile.name.trim())) }, Modifier.weight(1f), enabled = canSave && !nameInvalid) { Text(tr("Save", "حفظ")) }
         }
     }
+    if (confirmClearMemory) AlertDialog(
+        onDismissRequest = { confirmClearMemory = false },
+        title = { Text(tr("Clear all saved memory?", "مسح كل الذاكرة المحفوظة؟")) },
+        text = {
+            Text(tr(
+                "This immediately deletes saved conversations and notes for all profiles and providers on this device. You can’t undo it. Your settings, API keys and any data held by providers are unaffected.",
+                "ستُحذف فورًا المحادثات والملاحظات المحفوظة لكل الملفات والمزوّدين على هذا الجهاز. لا يمكن التراجع عن الحذف. ستبقى إعداداتك ومفاتيحك والبيانات لدى المزوّدين دون تغيير."
+            ))
+        },
+        confirmButton = {
+            TextButton({
+                confirmClearMemory = false
+                memoryCleared = Memory(ctx).clear()
+                clearFailed = !memoryCleared
+            }) { Text(tr("Delete now", "حذف الآن"), color = colors.error) }
+        },
+        dismissButton = { TextButton({ confirmClearMemory = false }) { Text(tr("Cancel", "إلغاء")) } }
+    )
     if (naming) AlertDialog(onDismissRequest = { naming = false }, title = { Text(tr("New profile", "ملف جديد")) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
