@@ -37,6 +37,7 @@ class Chat(
         val speech: SpeechDraft.Final? = null,
     )
 
+    private val readOnly = agent.readOnly
     private val scrolls = ScrollContext(android.os.SystemClock::elapsedRealtime) {
         runCatching { PhoneControl.instance?.scrollWindow() }.getOrNull()
     }
@@ -73,8 +74,8 @@ class Chat(
             agent.stop()
             return
         }
-        val command = scrolls.begin(request, prefs.guide, busy)
-        if (command == null && request.repeat) {
+        val command = if (readOnly) null else scrolls.begin(request, prefs.guide, busy)
+        if (!readOnly && command == null && request.repeat) {
             clarify(busy)
             return
         }
@@ -186,7 +187,7 @@ class Chat(
         now += Turn(JSONObject().put("role", "user").put("parts", first), null)
         val system = agent.systemPrompt(text = true)
         val tools = agent.tools(text = true)
-        val before = history()
+        val before = if (readOnly) emptyList() else history()
         for (step in 1..40) {
             val out = brain.chat(system, before + now, tools, agent.picture())
             // A correction during inference supersedes every pending tool, including hang-up.
@@ -242,15 +243,15 @@ class Chat(
         if (silent && (said.isEmpty() || done.isEmpty())) return
         val did = if (done.isEmpty()) "" else "(what you did: " + done.takeLast(12).joinToString("; ") + ") "
         val mine = if (silent) "" else reply
-        synchronized(log) { log += listOf(Line(true, said.ifEmpty { "(not clear)" }), Line(false, did + mine)) }
-        memory.add(listOf(Line(true, said), Line(false, mine.ifEmpty { "(stopped)" })))
-        if (silent || prefs.silent || !Call.active) return
-        if (!prefs.quiet) speak(Call.plain(reply))
+        if (!readOnly) synchronized(log) { log += listOf(Line(true, said.ifEmpty { "(not clear)" }), Line(false, did + mine)) }
+        if (!readOnly) memory.add(listOf(Line(true, said), Line(false, mine.ifEmpty { "(stopped)" })))
+        if (silent || (!readOnly && prefs.silent) || !Call.active) return
+        if (!prefs.quiet && !prefs.silent) speak(Call.plain(reply))
         trace("said: $reply")
         Call.endLine()
         Call.transcript(false, reply)
         Call.endLine()
-        if (prefs.drawing && prefs.quiet && (reply.length > 110 || '\n' in reply)) runCatching { agent.write(reply) }
+        if (!readOnly && prefs.drawing && prefs.quiet && (reply.length > 110 || '\n' in reply)) runCatching { agent.write(reply) }
     }
 
     private companion object { const val SILENT = "[silent]" }
