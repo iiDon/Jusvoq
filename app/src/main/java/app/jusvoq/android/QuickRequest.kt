@@ -44,17 +44,32 @@ internal object QuickRequest {
             "scroll up", "مرر لفوق", "مرر للاعلى", "مرر فوق" -> "scroll up"
             "scroll down", "مرر لتحت", "مرر للاسفل", "مرر تحت" -> "scroll down"
             "go home", "go to home screen", "افتح الشاشة الرئيسية", "ارجع للشاشة الرئيسية" -> "press home"
-            "open settings", "افتح الاعدادات", "افتح اعدادات الجوال" -> "settings home"
-            "open about phone", "open about phone settings", "افتح حول الهاتف", "افتح اعدادات حول الهاتف" -> "settings about"
-            "open apps settings", "open installed apps settings", "افتح اعدادات التطبيقات" -> "settings apps"
-            "open language settings", "open system language settings", "افتح اعدادات اللغة", "افتح اعدادات لغة النظام" -> "settings language"
-            "open bluetooth settings", "افتح اعدادات البلوتوث" -> "settings bluetooth"
-            "open display settings", "افتح اعدادات الشاشة" -> "settings display"
-            "open battery settings", "افتح اعدادات البطارية" -> "settings battery"
-            "open notification settings", "افتح اعدادات الاشعارات" -> "settings notifications"
-            "open sound settings", "افتح اعدادات الصوت" -> "settings sound"
-            "open wifi settings", "open wi-fi settings", "افتح اعدادات الواي فاي" -> "settings wifi"
-            "open accessibility settings", "افتح اعدادات امكانية الوصول" -> "settings accessibility"
+            else -> settings(key)
+        }
+    }
+
+    // Accept only a complete open request followed by a known system page.
+    // Never strip qualifiers from other commands or run a prefix of a longer task.
+    private fun settings(key: String): String? {
+        val request = key.removePrefix("please ").removePrefix("لو سمحت ")
+        val page = when {
+            request.startsWith("open ") -> request.removePrefix("open ").removeSuffix(" please")
+            request.startsWith("افتح ") -> request.removePrefix("افتح ").removePrefix("لي ")
+            request.startsWith("افتحلي ") -> request.removePrefix("افتحلي ")
+            else -> return null
+        }
+        return when (page) {
+            "settings", "الاعدادات", "اعدادات الجوال" -> "settings home"
+            "about phone", "about phone settings", "حول الهاتف", "اعدادات حول الهاتف" -> "settings about"
+            "apps settings", "installed apps settings", "اعدادات التطبيقات" -> "settings apps"
+            "language settings", "system language settings", "اعدادات اللغة", "اعدادات لغة النظام" -> "settings language"
+            "bluetooth settings", "اعدادات bluetooth", "اعدادات البلوتوث" -> "settings bluetooth"
+            "display settings", "اعدادات الشاشة" -> "settings display"
+            "battery settings", "اعدادات البطارية" -> "settings battery"
+            "notification settings", "اعدادات الاشعارات" -> "settings notifications"
+            "sound settings", "اعدادات الصوت" -> "settings sound"
+            "wifi settings", "wi‑fi settings", "اعدادات wifi", "اعدادات wi-fi", "اعدادات wi‑fi", "wi-fi settings", "اعدادات الواي فاي" -> "settings wifi"
+            "accessibility settings", "اعدادات امكانية الوصول" -> "settings accessibility"
             else -> null
         }
     }
