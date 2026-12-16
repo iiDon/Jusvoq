@@ -48,7 +48,7 @@ Both features belong in advanced settings. Validate them in isolation and togeth
 
 - [#11 Hardware matrix](https://github.com/iiDon/Jusvoq/issues/11) includes Google, Samsung, OnePlus and Xiaomi. Record permission paths, call interruption, Bluetooth routing, screen lock and background restrictions by OS version. Leave uncovered combinations marked untested.
 - [#12 Accessibility and localization](https://github.com/iiDon/Jusvoq/issues/12) follows #3. Check TalkBack, large text, reduced motion, dark and light themes, profiles, compact windows and rotation with Arabic and English UI.
-- [#13 Release candidate review](https://github.com/iiDon/Jusvoq/issues/13) follows #6–#12. Link test evidence and unresolved limitations. Block release for unintended actions, disclosure of private information, broken stop controls or a failed upgrade. Publish the signed APK and checksum only after verifying the downloaded artifact.
+- [#13 Release candidate review](https://github.com/iiDon/Jusvoq/issues/13) follows #6–#12. Track test evidence and unresolved limitations in the [release review](docs/release-review.md). Block release for unintended actions, disclosure of private information, broken stop controls or a failed upgrade. Publish the signed APK and checksum only after verifying the downloaded artifact.
 
 ## 5 · Everyday use
 
