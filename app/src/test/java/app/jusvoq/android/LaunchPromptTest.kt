@@ -6,6 +6,25 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LaunchPromptTest {
+    @Test fun readyContentStopsIdlePollingButLeavesTimeForControllerVerification() {
+        val window = LaunchWindow(5000L, contentReady = true)
+        for (settled in 250L..700L) {
+            var now = 5000L + settled
+            while (now < 5650L) {
+                val wait = window.pollDelay(now)
+                assertTrue(wait in 1L..75L)
+                now += wait
+            }
+            assertTrue(now in 5650L..5700L)
+            assertTrue(window.open(now))
+        }
+        assertEquals(1L, window.pollDelay(5699L))
+        assertEquals(0L, window.pollDelay(5700L))
+        assertEquals(0L, window.pollDelay(5800L))
+        assertTrue(window.open(6199L))
+        assertFalse(window.open(6200L))
+    }
+
     @Test fun settlementConsumesTheObservationBudget() {
         val window = LaunchWindow(5000L)
         fun waitAfter(settle: Long): Long {

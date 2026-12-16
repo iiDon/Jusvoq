@@ -365,7 +365,7 @@ class PhoneControl : AccessibilityService() {
             delay(100)
         }
         // If a controller appears before app content, preserve its full verification window.
-        val window = if (watch && contentReady) LaunchWindow(SystemClock.uptimeMillis()) else null
+        val window = if (watch && contentReady) LaunchWindow(SystemClock.uptimeMillis(), contentReady = true) else null
         settle(contentReady = contentReady)
         if (watch) {
             handleLaunchPrompt(label, target, window ?: LaunchWindow(SystemClock.uptimeMillis()))
