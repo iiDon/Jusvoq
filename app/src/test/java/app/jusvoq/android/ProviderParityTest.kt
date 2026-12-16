@@ -73,6 +73,36 @@ class ProviderParityTest {
         assertNotNull(geminiContent(reply))
     }
 
+    @Test fun chatRejectsAmbiguousOrBlockedCallsBeforeDispatch() {
+        val call = """{"functionCall":{"name":"end_call","args":{}}}"""
+        val ok = """{"finishReason":"STOP","content":{"parts":[$call]}}"""
+        fun reply(candidates: String) = JSONObject("""{"candidates":[$candidates]}""")
+        assertNotNull(geminiContent(reply(ok)))
+        for (invalid in listOf(
+            reply("$ok,$ok"), reply(ok).put("error", JSONObject()),
+            reply(ok).put("promptFeedback", JSONObject().put("blockReason", "SAFETY")),
+            reply(ok).also { it.getJSONArray("candidates").getJSONObject(0).put("index", 1) },
+            reply(ok.replace(call, """$call,{"thought":true,"functionCall":{"name":"end_call"}}""")),
+            reply(ok.replace(call, """$call,{"functionCall":{"name":"act","args":[]}}""")),
+        )) assertThrows(ActionFailed::class.java) { geminiContent(invalid) }
+    }
+
+    @Test fun blockedFeedbackCannotJoinCommandFragmentsOrTriggerFallback() {
+        val blocked = """data: {"promptFeedback":{"blockReason":"SAFETY"}}""" + "\n\n"
+        val commands = PlannerLines { fragments += it }
+        assertThrows(ActionFailed::class.java) {
+            runBlocking { stream(200 to first + blocked + second + stop, emit = commands::append) }
+        }
+        assertTrue(fragments.isEmpty())
+        assertEquals(listOf("/primary"), paths)
+    }
+
+    @Test fun ratingMetadataDoesNotInterruptValidText() = runBlocking {
+        val ratings = """data: {"promptFeedback":{"safetyRatings":[]}}""" + "\n\n"
+        stream(200 to first + ratings + second + stop)
+        assertEquals("scroll down\nمرحبا", fragments.joinToString(""))
+    }
+
     private val paths = mutableListOf<String>()
     private val fragments = mutableListOf<String>()
     private val first = """data: {"candidates":[{"content":{"parts":[{"thought":true,"text":"ignore"},{"text":"scroll "}]}}]}""" + "\r\n\r\n"
@@ -192,7 +222,10 @@ class ProviderParityTest {
     }
 
     @Test fun malformedSiblingCannotReleaseACommandFromTheSameEvent() {
-        for (invalid in listOf("null", "42", """{"text":false}""", """{"thought":"false","text":"press home\n"}""")) {
+        for (invalid in listOf(
+            "null", "42", """{"text":false}""", """{"thought":"false","text":"press home\n"}""",
+            """{"functionCall":{"name":"end_call"}}""",
+        )) {
             paths.clear()
             val last = """data: {"candidates":[{"content":{"parts":[{"text":"down\n"},$invalid]},"finishReason":"STOP"}]}""" + "\n\n"
             val commands = PlannerLines { fragments += it }
