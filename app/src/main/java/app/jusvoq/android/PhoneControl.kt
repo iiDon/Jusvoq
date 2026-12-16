@@ -322,6 +322,8 @@ class PhoneControl : AccessibilityService() {
             "date_time" -> android.provider.Settings.ACTION_DATE_SETTINGS
             "location" -> android.provider.Settings.ACTION_LOCATION_SOURCE_SETTINGS
             "default_apps" -> android.provider.Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS
+            "network" -> android.provider.Settings.ACTION_WIRELESS_SETTINGS
+            "keyboard" -> android.provider.Settings.ACTION_INPUT_METHOD_SETTINGS
             else -> throw ActionFailed("Unknown settings page")
         }
         return SettingsNavigation.request(page) { destination ->

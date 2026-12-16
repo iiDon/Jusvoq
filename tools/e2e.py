@@ -928,10 +928,15 @@ async def session(ws):
                         ("language", "App languages"),
                         ("storage", "Free up space"),
                         ("location", "Use location"),
+                        ("keyboard", "Google Voice Typing"),
                         ("battery", "Battery usage"), ("notifications", "Notification history"),
                         ("battery", "Battery usage")]:
         result = await start("settings", target=page)
         report(ok(result) and await wait_for_screen(label, 10), f"{page} overview shows {label}")
+    result = await start("settings", target="network")
+    report(ok(result) and await wait_for_screen(
+        lambda screen: "Internet" in screen and "SIMs" in screen and "Data Saver" in screen, 10
+    ) and chain_foreground() == "settings-network", "network overview shows internet and mobile controls")
     # API 37 hosts Default apps in PermissionController. Its rows can be hidden
     # from accessibility, so verify only the foreground destination via ADB.
     result = await start("settings", target="default_apps")

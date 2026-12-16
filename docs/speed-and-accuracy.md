@@ -41,6 +41,10 @@ The return check requires two completed actions and Connected devices in the imm
 
 ## Replay speech corrections without a provider
 
+“Open network settings” and “افتح إعدادات الشبكة والإنترنت” open the network overview. “Open on-screen keyboard settings” and “افتح إعدادات لوحة المفاتيح على الشاشة” open the list of input methods. These shortcuts only open pages. The planner can request the same destinations with `settings network` and `settings keyboard`. Use `settings wifi` for the Wi-Fi page.
+
+The replay checks these four corrected destinations after the timed trials. Each starts from an About phone draft. The fixture requires one dispatch after the final input, the expected foreground activity and zero HTTP connections. These cases do not contribute to the Display timings.
+
 Select the disposable English `Jusvoq_QA` API 37 emulator with `ANDROID_SERIAL`. Install matching debug and SideTest builds, leave SideTest notifications denied, enable Jusvoq accessibility and select control mode with guidance off. Leave provider credentials empty. Run `python tools/speech_replay.py --smoke` for a quick check or omit the flag for 100 trials. The harness force-stops the debug app on exit. Android may require re-enabling accessibility before another run.
 
 Before timing starts, the fixture prepares Display settings in each language. A trailing pause or an unfinished correction (“no, I meant…” or “لا، قصدي…”) must leave the fixture in front without dispatching an action or contacting a provider. The fixture repeats each correction without punctuation and verifies reuse of an unchanged draft. A pause without a correction cue still requires trailing dots in the transcript.

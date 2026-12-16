@@ -8,7 +8,13 @@ internal class SpeechReplay(private val chat: Chat) {
         if (chat.busy || Call.state.value.muted) return false
         if (event == "idle") return cycles.draft == null
         val arabic = event.endsWith("-ar")
-        val target = if (arabic) "افتح إعدادات الشاشة" else "Open display settings"
+        val target = when (event) {
+            "network-en" -> "Open network settings"
+            "network-ar" -> "افتح إعدادات الشبكة والإنترنت"
+            "keyboard-en" -> "Open on-screen keyboard settings"
+            "keyboard-ar" -> "افتح إعدادات لوحة المفاتيح على الشاشة"
+            else -> if (arabic) "افتح إعدادات الشاشة" else "Open display settings"
+        }
         when (event) {
             "partial-ar", "partial-en", "stable-ar", "stable-en" -> {
                 if (cycles.draft != null) return false
@@ -27,7 +33,7 @@ internal class SpeechReplay(private val chat: Chat) {
                 if (cycles.complete(cycle)) return false
             }
             "final-ar", "final-en", "hesitate-ar", "hesitate-en", "correct-ar", "correct-en",
-            "plain-ar", "plain-en" -> {
+            "plain-ar", "plain-en", "network-en", "network-ar", "keyboard-en", "keyboard-ar" -> {
                 val cycle = cycles.draft ?: return false
                 if (!cycles.complete(cycle)) return false
                 val suffix = when (event) {

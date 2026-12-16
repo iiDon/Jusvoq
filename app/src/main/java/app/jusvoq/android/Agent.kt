@@ -430,7 +430,8 @@ class Agent(
             val params = JSONObject().put("type", "object").put("required", JSONArray(listOf("target")))
                 .put("properties", JSONObject().put("target", target))
             return JSONArray(TOOLS).put(JSONObject().put("name", "settings")
-                .put("description", "Open a system Settings page. This never toggles a setting. Verify its contents before proceeding.")
+                .put("description", "Open a system Settings page. Use network for the network overview, wifi for Wi-Fi, " +
+                    "keyboard for on-screen input methods. This never toggles a setting. Verify its contents before proceeding.")
                 .put("parameters", params))
         }
 
