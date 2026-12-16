@@ -17,6 +17,8 @@ Run `./gradlew :app:testDebugUnitTest` from the repository root. ProviderParityT
 
 `LiveEnvelopeTest` verifies that a valid pair of calls retains its order. A malformed sibling or repeated ID invalidates the whole batch. When a frame combines tools with cancellation, interruption, an error or a connection shutdown, the app handles the control signal without starting those tools. Dropped batches receive no tool result. Check the current screen before repeating a stalled request.
 
+Gemini Live and chat accept complete tool arguments only. A call marked `willContinue`, a nonempty `partialArgs` array or a malformed continuation field invalidates the entire batch, even when `args` already contains a usable command. The same checks apply to snake_case fields. Explicit `false` and an empty array are valid. The loopback Live test pairs an incomplete stop request with a screen request and verifies that neither receives a tool result before the next valid screen reply.
+
 `ProviderParityTest` checks a prompt block between two fragments of a command. Neither the pending text nor a fallback request may escape. In a separate quota test, the stream emits a complete scroll command and an unfinished tail before an error. The parser records one scroll and no fallback request. A later failure cannot undo an action already dispatched.
 
 `PlannerProviderTest` covers the shared OpenAI-compatible decoder used for OpenAI, Kimi, Qwen and custom HTTPS. A nonempty refusal invalidates a response even when it contains executable text or a tool call. The decoder accepts an omitted choice index or integer zero. Claude uses a separate content-block format.

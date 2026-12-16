@@ -3,6 +3,21 @@ package app.jusvoq.android
 import org.junit.Assert.*
 import org.junit.Test
 
+// Keep Live and buffered Gemini responses on the same completion contract.
+internal fun checkCallCompletion(accepts: (String) -> Boolean) {
+    for ((more, fragments) in listOf("willContinue" to "partialArgs", "will_continue" to "partial_args")) {
+        assertTrue(accepts(""""$more":false,"$fragments":[]"""))
+        for (value in listOf("true", "null", "0", "\"false\"")) {
+            val fields = """"$more":$value"""
+            assertFalse(fields, accepts(fields))
+        }
+        for (value in listOf("[{}]", "null", "{}", "\"[]\"")) {
+            val fields = """"$more":false,"$fragments":$value"""
+            assertFalse(fields, accepts(fields))
+        }
+    }
+}
+
 class LiveEnvelopeTest {
     private val first = """{"id":"a","name":"screen"}"""
     private val next = """{"id":"b","name":"act","args":{"lines":["press home"]}}"""
@@ -14,6 +29,15 @@ class LiveEnvelopeTest {
         assertEquals(listOf("a", "b"), calls.map { it.id })
         assertEquals(0, calls.first().args.length())
         assertEquals("press home", calls.last().args.getJSONArray("lines").getString(0))
+    }
+
+    @Test fun unfinishedCallWithValidArgumentsBlocksTheWholeLiveBatch() {
+        checkCallCompletion { fields ->
+            val second = next.dropLast(1) + ",$fields}"
+            val calls = LiveProtocol.parse(batch("$first,$second")).calls
+            if (calls.isNotEmpty()) assertEquals(listOf("a", "b"), calls.map { it.id })
+            calls.isNotEmpty()
+        }
     }
 
     @Test fun malformedSiblingInvalidatesTheWholeBatch() {

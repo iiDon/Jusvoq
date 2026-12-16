@@ -919,6 +919,18 @@ async def session(ws):
     await content(outputTranscription={"text": "أبشر، أفتحها الآن"})
     await content(modelTurn={"parts": [{"inlineData": {"mimeType": "audio/pcm;rate=24000", "data": TONE}}]})
 
+    # A stop has priority and rejects its siblings synchronously. The next screen reply
+    # is a barrier: neither ID may receive a response for a fragmented batch.
+    probes = {}
+    for key in ("complete-sibling", "incomplete-stop"):
+        probes[key] = waiting[key] = asyncio.get_running_loop().create_future()
+    await ws.send(json.dumps({"toolCall": {"functionCalls": [
+        {"id": "complete-sibling", "name": "screen"},
+        {"id": "incomplete-stop", "name": "task", "args": {"op": "stop"}, "willContinue": True},
+    ]}}))
+    barrier = await asyncio.wait_for(start("screen"), 8)
+    report(ok(barrier) and not any(f.done() for f in probes.values()), "incomplete Live batch ignored")
+
     await step("reject unknown settings target", lambda r: not ok(r), "settings", target="about\npress home")
     # act
     await step("open app", ok, "act", lines=['open "Settings"'])
