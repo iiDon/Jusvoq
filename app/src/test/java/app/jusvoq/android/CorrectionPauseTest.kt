@@ -7,6 +7,8 @@ class CorrectionPauseTest {
     @Test fun exactSettingsRevisionUsesOnlyTheReplacementInIdleControl() {
         val context = ScrollContext({ 0L }) { null }
         for ((start, suffix, expected) in listOf(
+            Triple("Open notifications settings", ", no, I meant إعدادات بلوتوث", "bluetooth"),
+            Triple("افتح إعدادات واي فاي", "، لا، قصدي إعدادات إشعارات", "notifications"),
             Triple("Open Display settings", ", no, I meant network settings", "network"),
             Triple("افتح إعدادات الشاشة", "، لا، قصدي إعدادات الشبكة", "network"),
             Triple("Open battery settings", ". Actually I meant إعدادات اللغة", "language"),
