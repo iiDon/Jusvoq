@@ -55,6 +55,36 @@ class ReadOnlyProviderTest {
         )
     }
 
+    @Test fun typedObservationsExpireWithoutRemovingUserText() {
+        fun request(text: String, observation: String): Turn {
+            val content = turn("user", JSONObject().put("text", text)).content
+            return Turn(content, null, observation)
+        }
+        val initial = request("[the screen now] literal user words", "[the screen now]\nOLD_LABEL")
+        val corrected = request("Actually show the language", "[updated request, use the current screen]\nScreen unavailable")
+        val returned = request("Try again", "[the screen now]\nFRESH_LABEL")
+        fun bodies(turns: List<Turn>): List<JSONObject> {
+            val payload = JSONObject(geminiRequest("Read only", turns, JSONArray(), null, "fixture", false, false))
+            return listOf(payload) + listOf("openai", "anthropic").map { kind ->
+                val adapter = PlannerProvider(kind, "https://fixture.invalid/v1", "fixture", false)
+                val buffer = Buffer()
+                requireNotNull(adapter.request(payload, "fixture").body).writeTo(buffer)
+                JSONObject(buffer.readUtf8())
+            }
+        }
+        bodies(listOf(initial)).forEach { assertTrue(it.toString().contains("OLD_LABEL")) }
+        bodies(listOf(initial, corrected)).forEach {
+            checkWire(it, "Screen unavailable")
+            assertTrue("literal user words" in it.toString())
+        }
+        bodies(listOf(initial, corrected, returned)).forEach {
+            checkWire(it, "FRESH_LABEL")
+            assertFalse("Screen unavailable" in it.toString())
+            assertTrue("Actually show the language" in it.toString())
+        }
+        assertEquals(1, initial.content.getJSONArray("parts").length())
+    }
+
     @Test fun chatRefreshesScreenAfterSwitchAndDropsPreviousToolResults() {
         val prior = listOf(turn("user", JSONObject().put("text", "Read screen"))) +
             observation("previous", ReadOnlyTools.screen(access, access, selected) { "OLD_LABEL" })

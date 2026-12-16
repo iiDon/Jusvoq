@@ -133,6 +133,12 @@ internal fun geminiRequest(
             // A signature belongs to the model that wrote it; another model gets the documented stand-in.
             if (t.model != null && t.model != model && p.has("thoughtSignature")) p.put("thoughtSignature", "skip_thought_signature_validator")
         }
+        // Keep screen labels separate from literal user text, even when a user
+        // types a string that resembles the observation prefix.
+        if (t.observation != null) {
+            if (i == turns.lastIndex) parts.put(JSONObject().put("text", t.observation))
+            else if (parts.length() == 0) parts.put(JSONObject().put("text", "(old screen, gone)"))
+        }
         if (i == turns.lastIndex && vision && jpeg != null) {
             parts.put(JSONObject().put("text", "[picture of the screen now]"))
             parts.put(JSONObject().put("inline_data", JSONObject().put("mime_type", "image/jpeg").put("data", jpeg)))
