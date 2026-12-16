@@ -135,10 +135,19 @@ class Pointer(private val d: Float) {
     private fun bend(e: Float, a: Float, b: Float, c: Float) = (1 - e) * (1 - e) * a + 2 * (1 - e) * e * b + e * e * c
 
     /** How long until it needs another frame: 0 at once, -1 never. */
-    fun draw(c: Canvas, now: Long): Long {
+    fun draw(c: Canvas, now: Long, animate: Boolean): Long {
         if (x < 0 || away) return -1
         var tilt = 0f
         var grow = 1f
+        // Manual Canvas animation must respect the system setting too. Finish any
+        // current flight without changing the actual tap or gesture timing.
+        if (!animate && time > 0) {
+            x = ex
+            y = ey
+            time = 0
+            ripple = false
+            last = now
+        }
         if (time > 0) {
             // The ribbon takes a moment to catch up after landing, so the flight runs a little past its end.
             val u = (now - start) / time.toFloat()
@@ -159,15 +168,15 @@ class Pointer(private val d: Float) {
             if (u >= 1f && ripple) { ripple = false; landed = now }
             if (u >= 1f + TAIL) time = 0
         }
-        val r = (now - landed) / 520f
+        val r = if (animate) (now - landed) / 520f else -1f
         if (r in 0f..1f) {
             ripple(c, r)
             if (r < 0.35f) grow *= 1 - 0.16f * sin(Math.PI * r / 0.35f).toFloat() // a small push
         }
         val idle = now - last
         val rest = if (drawing) DRAW_REST else REST
-        if (idle > rest + FADE) { away = true; return -1 }
-        val show = if (idle > rest) 1 - (idle - rest) / FADE.toFloat() else ((now - shown) / 160f).coerceIn(0.05f, 1f)
+        val show = pointerOpacity(now - shown, rest - idle, animate)
+        if (show <= 0f) { away = true; return -1 }
         val layer = if (show < 1) c.saveLayerAlpha(x - 60 * d, y - 60 * d, x + 60 * d, y + 60 * d, (show * 255).toInt()) else c.save()
         c.translate(x, y)
         c.rotate(tilt)
@@ -184,7 +193,7 @@ class Pointer(private val d: Float) {
         c.drawCircle(18f, 18f, 5.25f, rim)
         c.drawCircle(18f, 18f, 5.25f, dot)
         c.restoreToCount(layer)
-        return if (time > 0 || r in 0f..1f || idle >= rest || now - shown < 160) 0 else rest - idle
+        return if (time > 0 || r in 0f..1f || show < 1f || idle >= rest) 0 else rest - idle
     }
 
     /** A ribbon of light behind it, thin and clear at its far end. */
@@ -225,11 +234,17 @@ class Pointer(private val d: Float) {
     private companion object {
         const val REST = 20_000L
         const val DRAW_REST = 120L
-        const val FADE = 300L
         const val JOIN = 0.35f
         const val TAIL = 0.45f // ribbon length, as a share of the flight
         const val BLUE = 0xFF4DA3FF.toInt()
         const val VIOLET = 0xFF376BFF.toInt()
         const val PINK = 0xFF79C4FF.toInt()
     }
+}
+
+/** Static pointers stay fully visible until expiry, with no extra animation frames. */
+internal fun pointerOpacity(visibleMs: Long, remainingMs: Long, animate: Boolean): Float = when {
+    !animate -> if (remainingMs > 0L) 1f else 0f
+    remainingMs < 0L -> (1f + remainingMs / 300f).coerceAtLeast(0f)
+    else -> (visibleMs / 160f).coerceIn(0.05f, 1f)
 }
