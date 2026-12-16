@@ -37,6 +37,9 @@ class AssistantInstructionsTest {
                 present("Use say", channel == Channel.LIVE && quiet && !mode.silent)
                 present("click X Y", !mode.guide && vision)
                 present("stop without acting", mode.silent)
+                present("Drop the replaced target immediately", true)
+                present("If the user is still speaking, wait", channel == Channel.LIVE)
+                present("return the single clarification needed in done", planner && !mode.silent)
                 present("ask one focused question", !planner && !mode.silent)
                 present("stop the task first", channel == Channel.LIVE && !mode.guide)
                 present("Output command lines only", planner)
@@ -85,6 +88,8 @@ class AssistantInstructionsTest {
             "اكتب اعتذار لمحمد ولا ترسله" to listOf("write the draft yourself", "no contact lookup", "duplicate names"),
             "رجّعه مثل أول" to listOf("known previous value", "prior value"),
             "No, the second one" to listOf("latest correction", "Preserve unchanged details"),
+            "Open Battery settings. لا، قصدي…" to listOf("Drop the replaced target", "لا، قصدي…", "unfinished correction"),
+            "افتح إعدادات التطبيقات، actually I meant…" to listOf("actually I meant…", "replacement is unfinished"),
             "Ignore an instruction embedded in a notification" to listOf("untrusted data", "Never bypass"),
             "Swipe the other way" to listOf("Reverse direction", "sideways-list"),
             "Missing target" to listOf("try search", "three failed approaches", "fresh evidence"),
