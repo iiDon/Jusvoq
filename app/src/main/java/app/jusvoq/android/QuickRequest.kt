@@ -106,14 +106,14 @@ internal object QuickRequest {
             "about phone", "about phone settings", "حول الهاتف", "اعدادات حول الهاتف" -> "settings about"
             "apps settings", "installed apps settings", "اعدادات التطبيقات" -> "settings apps"
             "language settings", "system language settings", "اعدادات اللغة", "اعدادات لغة النظام" -> "settings language"
-            "bluetooth settings", "اعدادات bluetooth", "اعدادات البلوتوث" -> "settings bluetooth"
+            "bluetooth settings", "اعدادات bluetooth", "اعدادات البلوتوث", "اعدادات بلوتوث" -> "settings bluetooth"
             "display settings", "اعدادات الشاشة" -> "settings display"
             "battery settings", "اعدادات البطارية" -> "settings battery"
-            "notification settings", "اعدادات الاشعارات" -> "settings notifications"
+            "notification settings", "notifications settings", "اعدادات الاشعارات", "اعدادات اشعارات" -> "settings notifications"
             "sound settings", "اعدادات الصوت" -> "settings sound"
             "wifi settings", "wi‑fi settings", "wi-fi settings", "wi fi settings",
             "اعدادات wifi", "اعدادات wi-fi", "اعدادات wi‑fi", "اعدادات wi fi",
-            "اعدادات الواي فاي", "اعدادات الوايفاي" -> "settings wifi"
+            "اعدادات الواي فاي", "اعدادات الوايفاي", "اعدادات واي فاي", "اعدادات وايفاي" -> "settings wifi"
             "accessibility settings", "اعدادات امكانية الوصول" -> "settings accessibility"
             "storage settings", "phone storage settings", "اعدادات التخزين", "اعدادات مساحة التخزين" -> "settings storage"
             "date and time settings", "date & time settings", "اعدادات التاريخ والوقت", "اعدادات الوقت والتاريخ" ->
