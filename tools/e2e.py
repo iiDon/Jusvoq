@@ -515,23 +515,33 @@ def chain_foreground():
 
 async def check_internet_chain(start, wait_for_screen, label):
     last = {}
+    samples = hidden = empty = missing = 0
 
     def observed(screen):
+        nonlocal samples, hidden, empty, missing
+        samples += 1
+        hidden += "(Private or hidden screen." in screen
+        empty += "(no readable elements:" in screen
+        missing += not screen
         last.update(root="Connected devices" in screen, network="Network & internet" in screen,
                     internet="Internet" in screen, preferences="Network preferences" in screen,
                     add="Add network" in screen)
         return internet_controls(screen)
+
+    def flags():
+        return " ".join(f"{key}={value}" for key, value in last.items())
 
     chain = await start("act", lines=['click @"Network & internet"', 'click @"Internet"'])
     accepted = chain.get("ok") is True
     done = chain.get("done")
     complete = isinstance(done, list) and len(done) == 2
     observed(chain.get("screen") or "")
+    initial = flags()
     if accepted and complete and await wait_for_screen(observed, 12):
         report(True, label)
         return True
-    flags = " ".join(f"{key}={value}" for key, value in last.items())
-    report(False, label, f"foreground={chain_foreground()} accepted={accepted} complete={complete} {flags}")
+    report(False, label, f"foreground={chain_foreground()} accepted={accepted} complete={complete} "
+           f"samples={samples} hidden={hidden} empty={empty} missing={missing} initial[{initial}] last[{flags()}]")
     return False
 
 
