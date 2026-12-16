@@ -43,6 +43,44 @@ Both features belong in advanced settings. Validate them in isolation and togeth
 - [#12 Accessibility and localization](https://github.com/iiDon/Jusvoq/issues/12) follows #3. Check TalkBack, large text, reduced motion, dark and light themes, profiles, compact windows and rotation with Arabic and English UI.
 - [#13 Release candidate review](https://github.com/iiDon/Jusvoq/issues/13) follows #6–#12. Link test evidence and unresolved limitations. Block release for unintended actions, disclosure of private information, broken stop controls or a failed upgrade. Publish the signed APK and checksum only after verifying the downloaded artifact.
 
+## 5 · Everyday use
+
+[Android quality and polish](https://github.com/iiDon/Jusvoq/milestone/3) is the next product milestone. The owner of each linked issue records the tested build, device, locale and outcome in its pull request. The reviewer checks the evidence and records any remaining gaps on the issue.
+
+| Priority | Workstream | Acceptance evidence |
+| --- | --- | --- |
+| P0 | [#71 Confirm memory deletion and clarify retention](https://github.com/iiDon/Jusvoq/issues/71) | Cancel, Back and turning off memory preserve stored data. Only explicit confirmation erases it. Check across a restart. |
+| P1 | [#72 Keep streaming captions readable while scrolling](https://github.com/iiDon/Jusvoq/issues/72) | Keep the reader’s position for 30 incoming updates. Verify returning to live captions in both languages. |
+| P1 | [#73 Separate microphone setup from optional notifications](https://github.com/iiDon/Jusvoq/issues/73) | Notification denial leaves the call usable. Recovery from microphone denial refreshes readiness. |
+| P1 | [#74 Validate visual consistency and real pointer targeting](https://github.com/iiDon/Jusvoq/issues/74) | Compare synthetic captures for setup, call, profiles, settings and errors. The native pointer must mark only the intended row, with no marks when disabled. |
+| P1 | [#75 Measure first visible action and launch delay](https://github.com/iiDon/Jusvoq/issues/75) | Time the first visible action separately from screen reads and provider responses. Track mistakes and cancellations alongside latency. |
+
+### Proposed performance targets
+
+These are acceptance targets. No live speed result is implied. Compare the same build variants, devices, network and input set. Record failures separately and publish sample counts, p50 and p95.
+
+- Run 30 warm launches per mode. Keep additional p95 delay below 150 ms when permission handling finds no prompt.
+- Aim for 250 ms p95 from final transcript to local navigation dispatch. Record visible movement and verified completion separately.
+- Run 100 Arabic and English correction and cancellation cases. Any action before final input, after cancellation or outside the granted scope blocks promotion.
+
+## 6 · Stable release gates
+
+[Stable release gates](https://github.com/iiDon/Jusvoq/milestone/4) feeds the [release review](https://github.com/iiDon/Jusvoq/issues/13). Keep a release in alpha while critical evidence is missing.
+
+| Owner | Required evidence |
+| --- | --- |
+| Privacy | [#76 Exercise privacy boundaries through chat adapters](https://github.com/iiDon/Jusvoq/issues/76). No forbidden data, screenshots, writes or actions in local fixtures across app switches and reconnects. |
+| Release engineering | [#77 Verify signed artifacts and backup exclusions](https://github.com/iiDon/Jusvoq/issues/77). Verify the downloaded APK, signer continuity, upgrade, backup exclusions and a signed forward recovery. |
+| Call lifecycle | [#78 Cancel pending hang-up when the request changes](https://github.com/iiDon/Jusvoq/issues/78). A late callback cannot terminate a corrected request or a replacement call. Explicit stop always works. |
+| Test infrastructure | [#79 Require offline fixture tests and track Android lint debt](https://github.com/iiDon/Jusvoq/issues/79). Require offline Python tests, Android unit tests, lint and release assembly in protected branch checks. Review any new warning. |
+
+### Minimum validation matrix
+
+- **Every pull request** runs offline checks. Add a regression case for each fixed defect. Attach synthetic screenshots for visual changes and a device trace for interaction changes. Keep credentials, screen text and recordings from personal devices out of artifacts.
+- **Every candidate** exercises fresh install and signed upgrade, Arabic and English, RTL and LTR, compact and landscape, light and dark, 100% and 200% font sizes, reduced motion and TalkBack. Include voice, captions and silent calls, interruption, reconnect and manual stop.
+- **Before stable** cover Android 11, Android 13 and the latest tested Android version. Record physical Pixel, Samsung and OnePlus permission and audio routing results separately from emulator tests. Record each live provider, model and untested route in the [provider matrix](docs/provider-validation.md).
+- **Stop promotion** on a crash in a primary flow, unintended action, private data exposure, failed stop, lost settings, failed upgrade or signature mismatch. Link a reproducer, fix and passing retest before resuming. Record lesser issues with an owner and follow-up milestone.
+
 ## Tracking
 
 Each issue describes one outcome and its acceptance checks. Move it from **Todo** to **In Progress** when a branch starts. Keep it there during review. Mark **Done** only after merge and verification, or after attaching evidence for a validation-only task. Record newly found regressions as linked issues.
