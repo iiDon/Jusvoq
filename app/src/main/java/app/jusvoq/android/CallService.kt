@@ -523,6 +523,7 @@ class CallService : Service() {
             val service = running ?: return
             Call.update { it.withMute(value) }
             service.speech?.mute(value)
+            if (BuildConfig.DEBUG && value) service.replay?.interrupt()
         }
 
         /** Typed prompt in the current session. */

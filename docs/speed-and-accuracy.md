@@ -56,6 +56,8 @@ The replay checks these four destinations after the timed trials. Each starts fr
 
 The fixture requires one first-dispatch timing sample after final input, the expected foreground activity and zero HTTP connections. Unit tests check that the local command contains only the replacement. These six checks do not contribute to the Display timings.
 
+The speech fixture also mutes and unmutes within one main-thread callback while an About phone draft is pending. After a new Display draft starts, the old final must be rejected. Only the new final may dispatch, and it must reuse the new draft. Both languages run outside the timing samples. This exercises the call mute handler and recognition cycle with synthetic callbacks. It does not measure microphone capture or vendor recognition services.
+
 Select the disposable English `Jusvoq_QA` API 37 emulator with `ANDROID_SERIAL`. Install matching debug and SideTest builds, leave SideTest notifications denied, enable Jusvoq accessibility and select control mode with guidance off. Leave provider credentials empty. Run `python tools/speech_replay.py --smoke` for a quick check or omit the flag for 100 trials. The harness force-stops the debug app on exit. Android may require re-enabling accessibility before another run.
 
 Before timing starts, the fixture prepares Display settings in each language. A trailing pause or an unfinished correction (“no, I meant…” or “لا، قصدي…”) must leave the fixture in front without dispatching an action or contacting a provider. The fixture repeats each correction without punctuation and verifies reuse of an unchanged draft. A pause without a correction cue still requires trailing dots in the transcript.
