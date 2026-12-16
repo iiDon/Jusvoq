@@ -12,6 +12,8 @@ class CorrectionPauseTest {
             Triple("Open battery settings", ". Actually I meant إعدادات اللغة", "language"),
             Triple("افتح إعدادات التطبيقات", "،لا،قصدي Display settings", "display"),
             Triple("Open Wi-Fi settings", " no I meant sound settings", "sound"),
+            Triple("Open Wi Fi settings", ", no, I meant on screen keyboard settings", "keyboard"),
+            Triple("افتح إعدادات الشاشة", "، لا، قصدي إعدادات الوايفاي", "wifi"),
         )) {
             val draft = SpeechDraft { 0L }
             draft.partial(start)
