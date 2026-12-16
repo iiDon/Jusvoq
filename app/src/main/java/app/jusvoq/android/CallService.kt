@@ -61,6 +61,7 @@ class CallService : Service() {
     private var acting: String? = null // the call that has its hands on the phone
     private val jobs = ConcurrentHashMap<String, Job>()
     private val liveRequests = LiveRequestIds()
+    private val pendingEnd = PendingEnd()
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -101,7 +102,9 @@ class CallService : Service() {
         if (own) {
             val systemInput = prefs.provider != "gemini"
             speech = SystemSpeech(this, prefs.english) { chat?.ask(it) }
-            chat = Chat(scope, brain, agent, memory, prefs, { speech?.speak(it) }, ::trace) { scope.launch { delay(300); finish("") } }
+            chat = Chat(scope, brain, agent, memory, prefs, { speech?.speak(it) }, ::trace, pendingEnd) {
+                deferEnd(it, null)
+            }
             speech?.start(listen = systemInput, read = !prefs.quiet && !prefs.silent)
             if (systemInput || startAudio()) phase(Phase.Listening)
             return START_NOT_STICKY
@@ -178,6 +181,7 @@ class CallService : Service() {
                     }
                 }
             }
+            pendingEnd.invalidate()
             socket = null
             cancellation.cancel()
             ws.close(1000, null)
@@ -238,10 +242,14 @@ class CallService : Service() {
     private fun handle(m: ServerMessage) {
         m.handle?.let { handle = it }
         if (m.interrupted) {
+            pendingEnd.invalidate()
             audio?.interrupt()
             stopActions()
         }
-        if (m.userText.isNotEmpty()) Call.transcript(true, m.userText)
+        if (m.userText.isNotEmpty()) {
+            pendingEnd.invalidate()
+            Call.transcript(true, m.userText)
+        }
         if (!Call.state.value.silent && m.agentText.isNotEmpty()) Call.transcript(false, m.agentText)
         if (m.turnDone || m.interrupted) {
             Call.state.value.lines.lastOrNull()?.takeIf { !it.fromUser && !it.closed }?.let {
@@ -253,10 +261,12 @@ class CallService : Service() {
         }
         if (!Call.state.value.written && !prefs.silent) m.audio.forEach { audio?.play(Base64.decode(it, Base64.DEFAULT)) }
         m.cancelled.forEach {
+            pendingEnd.cancel(it)
             liveRequests.claim(it)
             jobs.remove(it)?.cancel()
         }
-        val stop = m.calls.firstOrNull { it.name == "end_call" }
+        val revision = pendingEnd.snapshot()
+        val stop = m.calls.firstOrNull { it.name == "end_call" && !m.interrupted && socket != null && liveRequests.claim(it.id) }
             ?: m.calls.firstOrNull { it.name == "task" && it.args.optString("op") == "stop" }
         if (stop != null) {
             stopActions()
@@ -265,12 +275,16 @@ class CallService : Service() {
                 if (it.id == stop.id) return@forEach
                 reply(it, JSONObject().put("ok", false).put("error", "stopped"), socket)
             }
-            liveRequests.claim(stop.id)
-            runTool(stop)
+            if (stop.name == "end_call") {
+                socket?.let { origin -> pendingEnd.schedule(revision, stop.id)?.let { deferEnd(it, origin) } }
+            } else {
+                liveRequests.claim(stop.id)
+                runTool(stop)
+            }
             return
         }
         for (call in m.calls.distinctBy { it.id }) {
-            if (call.id in m.cancelled) continue
+            if (call.id in m.cancelled || call.name == "end_call") continue
             if (!liveRequests.claim(call.id)) {
                 // The active job owns its response. Never replace it with a second job.
                 if (!jobs.containsKey(call.id)) reply(call, JSONObject().put("ok", false)
@@ -281,10 +295,21 @@ class CallService : Service() {
         }
     }
 
+    private fun deferEnd(ticket: PendingEnd.Ticket, origin: WebSocket?) {
+        scope.launch {
+            delay(if (origin == null) 300L else 400L)
+            if (origin != null) withTimeoutOrNull(6000) { while (audio?.idle == false) delay(100) }
+            main.post {
+                if (running === this@CallService && socket === origin && pendingEnd.consume(ticket)) finish("")
+            }
+        }
+    }
+
     private fun runTool(call: ToolCall) {
         val from = socket
         // Stopping must not wait behind the thing it stops.
         if (call.name == "task" && call.args.optString("op") == "stop") {
+            pendingEnd.invalidate()
             stopActions()
             return reply(call, JSONObject().put("ok", true).put("stopped", true), from)
         }
@@ -296,30 +321,21 @@ class CallService : Service() {
             }
             acting = call.id
         }
-        when (call.name) {
-            "end_call" -> scope.launch {
-                delay(400)
-                withTimeoutOrNull(6000) { while (audio?.idle == false) delay(100) }
-                finish("")
-            }
-            else -> {
-                val job = scope.launch(start = CoroutineStart.LAZY) {
-                    phase(Phase.Acting)
-                    var result = JSONObject().put("error", "stopped by the user")
-                    try {
-                        result = agent.run(call)
-                        trace("${call.name} ${call.args} -> ${result.toString().take(700)}")
-                    } finally {
-                        busyAt = SystemClock.elapsedRealtime()
-                        // A call the server cancelled was already removed and wants no answer.
-                        if (jobs.remove(call.id) != null) reply(call, result, from)
-                        if (Call.state.value.phase == Phase.Acting && jobs.isEmpty()) phase(Phase.Listening)
-                    }
-                }
-                jobs[call.id] = job
-                job.start()
+        val job = scope.launch(start = CoroutineStart.LAZY) {
+            phase(Phase.Acting)
+            var result = JSONObject().put("error", "stopped by the user")
+            try {
+                result = agent.run(call)
+                trace("${call.name} ${call.args} -> ${result.toString().take(700)}")
+            } finally {
+                busyAt = SystemClock.elapsedRealtime()
+                // A call the server cancelled was already removed and wants no answer.
+                if (jobs.remove(call.id) != null) reply(call, result, from)
+                if (Call.state.value.phase == Phase.Acting && jobs.isEmpty()) phase(Phase.Listening)
             }
         }
+        jobs[call.id] = job
+        job.start()
     }
 
     private fun stopActions() {
@@ -330,6 +346,7 @@ class CallService : Service() {
 
     /** Your input wins: a touch on the screen while the agent acts stops it. */
     private fun takeover() {
+        pendingEnd.invalidate()
         speech?.interrupt()
         if (jobs.isEmpty() && !agent.planning && chat?.busy != true) return
         if (BuildConfig.DEBUG) android.util.Log.i("Jusvoq", "takeover by a touch")
@@ -390,6 +407,7 @@ class CallService : Service() {
         }
         if (stopped) return
         synchronized(this) { stopped = true }
+        pendingEnd.invalidate()
         speech?.close()
         speech = null
         if (chat == null && ::memory.isInitialized && !access.readOnly) memory.add(Call.state.value.lines.takeLast(20))
@@ -445,6 +463,7 @@ class CallService : Service() {
         /** Typed prompt in the current session. */
         fun ask(text: String) {
             if (!Call.active || text.isBlank()) return
+            running?.pendingEnd?.invalidate()
             running?.speech?.interrupt()
             val c = running?.chat
             if (c != null) c.ask(text) else if (running?.socket?.send(LiveProtocol.text(text)) == true) {
