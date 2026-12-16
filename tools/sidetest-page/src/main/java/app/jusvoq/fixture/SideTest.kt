@@ -17,6 +17,15 @@ import androidx.compose.ui.unit.*
 class SideTest : ComponentActivity() {
     private var resized by mutableStateOf(false)
 
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus || !intent.getBooleanExtra("split", false)) return
+        intent.removeExtra("split")
+        startActivity(Intent(android.provider.Settings.ACTION_SETTINGS).addFlags(
+            Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT
+        ))
+    }
+
     override fun onResume() {
         super.onResume()
         // Same device clock as debug dispatch. Submission precedes physical display.
