@@ -1,11 +1,25 @@
 package app.jusvoq.android
 
+/** Only a verified vertical scroll earns a receipt for local follow-ups. */
+internal object ScrollReceipt {
+    fun confirmed(direction: String) = "scrolled $direction"
+
+    // Labels can update and accessibility nodes can reorder without any vertical movement.
+    fun vertical(direction: String, beforeY: List<Int>, afterY: List<Int>): String =
+        if (beforeY.isNotEmpty() && afterY.isNotEmpty() && beforeY.sorted() != afterY.sorted()) {
+            confirmed(direction)
+        } else {
+            "swiped $direction, movement unverified. Inspect the screen before repeating."
+        }
+}
+
 internal data class ScrollWindow(val app: String, val id: Int, val epoch: Any)
 
 /** Only the most recent uninterrupted local request can arm a follow-up. */
 internal class ScrollContext(private val now: () -> Long, private val window: () -> ScrollWindow?) {
     class Attempt(val line: String, val window: ScrollWindow?, val expires: Long? = null) {
         val repeat get() = expires != null
+        fun verified(receipt: String?) = receipt == ScrollReceipt.confirmed(line.removePrefix("scroll "))
     }
 
     private var pending: Attempt? = null

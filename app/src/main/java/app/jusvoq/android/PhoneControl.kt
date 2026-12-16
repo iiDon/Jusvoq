@@ -582,10 +582,12 @@ class PhoneControl : AccessibilityService() {
         fun inside(s: Snapshot) = s.elements.filter { !it.node.isScrollable && it.label.isNotEmpty() && box.contains(it.box.centerX(), it.box.centerY()) }
         val old = inside(before)
         val new = inside(reader.read())
-        if (old.isNotEmpty() && old.map { it.label to it.box } == new.map { it.label to it.box }) {
+        val previous = old.map { it.label to it.box }
+        val current = new.map { it.label to it.box }
+        if (previous.isNotEmpty() && previous == current) {
             throw ActionFailed("nothing moved: there is nothing more on the $dir side here. Try the opposite direction, or scroll another list with its #N")
         }
-        if (!flat) return "scrolled $dir"
+        if (!flat) return ScrollReceipt.vertical(dir, old.map { it.box.centerY() }, new.map { it.box.centerY() })
         return "scrolled $dir; the list now shows: " + new.map { it.label.substringBefore(" · ").take(30) }.distinct().take(8).joinToString(", ")
     }
 
