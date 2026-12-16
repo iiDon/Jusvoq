@@ -452,7 +452,7 @@ class PhoneControl : AccessibilityService() {
             .minByOrNull { it.box.width().toLong() * it.box.height() }
         val label = under?.label.orEmpty()
         overlay.point(x, y) // before the gate: the user sees at once what is about to be pressed
-        val window = under?.node?.windowId
+        val window = under?.node?.windowId ?: rootInActiveWindow?.windowId
         val confirmed = gate(label, screen, x, y, confirmRisky)
         currentCoroutineContext().ensureActive()
         if (!Call.active || privateScreen() || (rootInActiveWindow?.packageName?.toString().orEmpty() != screen.app && reader.read().app != screen.app)) {
@@ -484,6 +484,9 @@ class PhoneControl : AccessibilityService() {
         val baseline = lastChange
         if (target?.performAction(action) != true) {
             if (confirmed && target != null) throw ActionFailed("Confirmed action failed. Do not retry.")
+            if (confirmed && !sameConfirmedWindow(window, rootInActiveWindow?.windowId)) {
+                throw ActionFailed("Confirmed window changed. Cancelled. Do not retry.")
+            }
             gesture(x, y, x, y, if (long) 650 else 60)
         }
         settle(baseline = baseline)
@@ -497,7 +500,7 @@ class PhoneControl : AccessibilityService() {
         val bounds = if (refreshed) Rect().also(node::getBoundsInScreen) else null
         val reason = when {
             !refreshed -> "refresh"
-            window != node.windowId || active != window -> "window"
+            window != node.windowId || (confirmed && !sameConfirmedWindow(window, active)) -> "window"
             !node.isVisibleToUser -> "hidden"
             !node.isEnabled -> "disabled"
             bounds?.contains(x, y) != true -> "moved"
