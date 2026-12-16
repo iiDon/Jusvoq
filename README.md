@@ -28,7 +28,9 @@ Jusvoq is a Kotlin voice assistant for Android 11 and newer. Start a call, leave
 1. Install the signed APK from [Releases](https://github.com/iiDon/Jusvoq/releases). Check the download against the attached SHA256SUMS.txt.
 2. Choose **Connect a model** and enter your own provider key. Start with Gemini Live for native streaming voice. Provider availability, quotas and charges apply.
 3. Allow microphone access and enable the Jusvoq accessibility service if you trust it to read and operate your screen. Allow notifications for ongoing call controls. Android may restrict accessibility for sideloaded apps.
-4. Choose a guidance profile, start a call and try “Show me where to change screen timeout, without changing it.” End the session when finished.
+4. Start a call and try “Show me where to change screen timeout, without changing it.” In Guide mode you tap each step. With phone control enabled, Jusvoq can navigate to the setting and highlight it for you. End the session when finished.
+
+**Optional on Android 13 and later** · In Advanced settings, “Automatically allow notifications” applies to all profiles and is off by default. It lets Jusvoq approve a verified notification prompt when opening another app. Android may still require your tap if the dialog is hidden. This is separate from Jusvoq’s own call notifications. Turning the option off leaves existing grants in place. Manage them in Android Settings.
 
 ### Make it yours
 
