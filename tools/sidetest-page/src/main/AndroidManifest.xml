@@ -2,6 +2,9 @@
     <!-- Exercise pending notification access without ever requesting it. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <application android:label="Jusvoq fixture">
+        <activity android:name=".KeyboardTest" android:exported="true"
+            android:windowSoftInputMode="stateAlwaysVisible|adjustResize"
+            android:theme="@android:style/Theme.Material.Light.NoActionBar" />
         <activity android:name="app.jusvoq.fixture.SideTest" android:exported="true"
             android:theme="@android:style/Theme.Material.Light.NoActionBar">
             <intent-filter>

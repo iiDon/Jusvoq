@@ -2,6 +2,12 @@
 
     python tools/read_only_e2e.py preview
     python tools/read_only_e2e.py private
+    python tools/read_only_e2e.py keyboard
+    python tools/read_only_e2e.py split
+
+For keyboard, restrict the session to Jusvoq fixture and enable the software
+keyboard on the dedicated Jusvoq_QA emulator. No typing is required. For split,
+restrict to Android Settings on Jusvoq_QA and install the matching SideTest build.
 
 Uses the local Live fixture and the inert SideTest app described in tools/e2e.py.
 Never prints screen text or records microphone data.
@@ -26,7 +32,64 @@ def memory_state():
     return sorted(rows)
 
 
-async def exercise(ws, private, resumed=False):
+async def keyboard_boundary(ask):
+    component = "app.jusvoq.fixture/app.jusvoq.fixture.KeyboardTest"
+
+    async def expect_keyboard(shown):
+        for _ in range(20):
+            state = adb("shell", "dumpsys", "input_method", timeout=3)
+            marker = b"mInputShown=true" if shown else b"mInputShown=false"
+            if marker in state:
+                await asyncio.sleep(.5)
+                assert marker in adb("shell", "dumpsys", "input_method", timeout=3)
+                focus = adb("shell", "dumpsys", "window").split(b"mCurrentFocus=")[-1][:180]
+                assert b"app.jusvoq.fixture/" in focus, "editor lost focus"
+                return
+            await asyncio.sleep(.2)
+        raise AssertionError("unexpected keyboard state")
+
+    adb("shell", "am", "force-stop", "app.jusvoq.fixture")
+    adb("shell", "am", "start", "-W", "-n", component)
+    await expect_keyboard(True)
+    assert (await ask("screen")).get("screen") == "Screen unavailable"
+    assert (await ask("act", lines=["press back"])).get("ok") is False
+    await expect_keyboard(True)
+    adb("shell", "input", "keyevent", "KEYCODE_BACK")
+    await expect_keyboard(False)
+    assert "Keyboard fixture marker" in (await ask("screen")).get("screen", "")
+
+
+def selected_split():
+    tasks = adb("shell", "dumpsys", "activity", "activities", timeout=4).splitlines()
+    visible = [line for line in tasks if b"* Task{" in line and b"visible=true " in line
+               and b"mode=multi-window " in line]
+    focus = adb("shell", "dumpsys", "window", timeout=3).split(b"mCurrentFocus=")[-1][:180]
+    return (b"com.android.settings/" in focus
+            and any(b":com.android.settings.root " in line for line in visible)
+            and any(b":app.jusvoq.fixture " in line for line in visible))
+
+
+async def split_boundary(ask, open_settings):
+    adb("shell", "am", "force-stop", "com.android.settings")
+    adb("shell", "am", "force-stop", "app.jusvoq.fixture")
+    try:
+        adb("shell", "am", "start", "-W", "-n", "app.jusvoq.fixture/app.jusvoq.fixture.SideTest",
+            "--ez", "split", "true")
+        for _ in range(15):
+            if selected_split():
+                break
+            await asyncio.sleep(.3)
+        await asyncio.sleep(.7)
+        assert selected_split(), "both windows must be visible with Settings focused"
+        assert (await ask("screen")).get("screen") == "Screen unavailable"
+        assert (await ask("act", lines=["press home"])).get("ok") is False
+        assert selected_split(), "unexpected navigation"
+    finally:
+        adb("shell", "am", "force-stop", "app.jusvoq.fixture")
+    await open_settings()
+
+
+async def exercise(ws, mode, resumed=False):
     setup = json.loads(await ws.recv())["setup"]
     tools = setup["tools"][0]["functionDeclarations"]
     assert {tool["name"] for tool in tools} == {"screen", "end_call"}
@@ -65,14 +128,25 @@ async def exercise(ws, private, resumed=False):
             assert "Stores" not in snapshot, "stale fixture content"
         raise AssertionError("Settings text unavailable")
 
+    async def hang_up():
+        await ws.send('{"toolCall":{"functionCalls":[{"id":"end","name":"end_call","args":{}}]}}')
+        await ws.wait_closed()
+
+    if mode in ("keyboard", "split"):
+        await asyncio.sleep(1)
+        if mode == "keyboard":
+            await keyboard_boundary(ask)
+        else:
+            await split_boundary(ask, open_settings)
+        await hang_up()
+        return
     if resumed:
         # A reconnect must not turn the foreign activity into an allowed screen.
         assert b"app.jusvoq.fixture" in adb("shell", "dumpsys", "window").split(b"mCurrentFocus=")[-1][:180]
         assert (await ask("screen")).get("screen") == "Screen unavailable"
         assert (await ask("act", lines=["press home"])).get("ok") is False
         await open_settings()
-        await ws.send('{"toolCall":{"functionCalls":[{"id":"end","name":"end_call","args":{}}]}}')
-        await ws.wait_closed()
+        await hang_up()
         return
 
     await asyncio.sleep(1)
@@ -96,7 +170,7 @@ async def exercise(ws, private, resumed=False):
     focus = adb("shell", "dumpsys", "window").split(b"mCurrentFocus=")[-1][:180]
     assert b"app.jusvoq.fixture" in focus
     foreign = await ask("screen")
-    if private:
+    if mode == "private":
         assert foreign.get("screen") == "Screen unavailable", "foreign content exposed"
         await open_settings()
         adb("shell", "cmd", "statusbar", "expand-notifications")
@@ -115,8 +189,7 @@ async def exercise(ws, private, resumed=False):
         return
     else:
         assert "Stores" in foreign.get("screen", ""), "preview did not refresh"
-    await ws.send('{"toolCall":{"functionCalls":[{"id":"end","name":"end_call","args":{}}]}}')
-    await ws.wait_closed()
+    await hang_up()
 
 
 async def main(mode):
@@ -124,6 +197,8 @@ async def main(mode):
         raise RuntimeError("Assertions must be enabled")
     if adb("shell", "getprop", "ro.hardware").strip() != b"ranchu":
         raise RuntimeError("Use a disposable emulator")
+    if mode in ("keyboard", "split") and adb("emu", "avd", "name").splitlines()[:1] != [b"Jusvoq_QA"]:
+        raise RuntimeError("Select the disposable Jusvoq_QA emulator")
     if not adb("shell", "pm", "path", "app.jusvoq.fixture").strip():
         raise RuntimeError("Install SideTest first")
     before = memory_state()
@@ -137,12 +212,12 @@ async def main(mode):
         try:
             if connections > (2 if mode == "private" else 1):
                 raise RuntimeError("Unexpected reconnect")
-            await exercise(ws, mode == "private", resumed)
+            await exercise(ws, mode, resumed)
         except Exception as exc:
             if not finished.done():
                 finished.set_exception(exc)
         else:
-            if not finished.done() and (mode == "preview" or resumed):
+            if not finished.done() and (mode != "private" or resumed):
                 finished.set_result(None)
 
     async with serve(run, "127.0.0.1", 28765, max_size=None):
@@ -162,5 +237,5 @@ async def main(mode):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=["preview", "private"])
+    parser.add_argument("mode", choices=["preview", "private", "keyboard", "split"])
     asyncio.run(main(parser.parse_args().mode))
