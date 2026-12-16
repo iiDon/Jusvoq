@@ -65,8 +65,8 @@ results = []
 planner_seen = []
 
 
-def adb(*a):
-    return subprocess.run([ADB, *a], capture_output=True).stdout
+def adb(*a, timeout=None):
+    return subprocess.run([ADB, *a], capture_output=True, timeout=timeout).stdout
 
 
 def start_call():
@@ -90,8 +90,24 @@ def report(ok, label, extra=""):
     print("PASS" if ok else "FAIL", label, extra, flush=True)
 
 
+def wait_for_settings_focus(timeout=8):
+    """Poll only from the HTTP worker while the final SSE event is withheld."""
+    deadline = time.monotonic() + timeout
+    while (remaining := deadline - time.monotonic()) > 0:
+        try:
+            windows = adb("shell", "dumpsys", "window", timeout=remaining)
+        except subprocess.TimeoutExpired:
+            return False
+        if re.search(rb"mCurrentFocus=.*com\.android\.settings/", windows):
+            return True
+        time.sleep(min(.1, max(0, deadline - time.monotonic())))
+    return False
+
+
 class Rest(BaseHTTPRequestHandler):
     requests_seen = 0
+    early_action = threading.Event()
+    sent_wait = threading.Event()
 
     def log_message(self, *a):
         pass
@@ -118,15 +134,17 @@ class Rest(BaseHTTPRequestHandler):
                 return
             planner_seen.append(text)
             if "endless" in text:
-                # Intentionally interrupted. Never signal a successful finish.
-                for _ in range(20):
-                    send("wait 800\n")
-                    time.sleep(0.8)
+                # Stop while a second complete command is already on the wire.
+                send('wait 4000\nopen "Settings"\n')
+                Rest.sent_wait.set()
+                time.sleep(6)
             elif len([t for t in planner_seen if "battery" in t]) == 1:
                 send('open "Sett')
-                time.sleep(0.4)
-                send('ings"\nnote "first line ran while I was writing"\n')
-                time.sleep(2.5)  # the first line must run during this pause
+                send('ings"\n')
+                # Record only the transition, never the foreground window contents.
+                # Release the final event even on timeout so follow-up checks still run.
+                if wait_for_settings_focus():
+                    Rest.early_action.set()
                 send('click @"no such button"\npress home\n', final=True)
             else:
                 send('done "battery page checked"', final=True)
@@ -508,8 +526,12 @@ async def session(ws):
     report("just connected" in notes.get_nowait(), "asks for a greeting when the call connects")
     while not notes.empty():
         report(False, "unexpected note", notes.get_nowait())
+    # Starting in Settings would let a buffered planner pass without executing.
+    await open_fixture(wait_for_screen)
+    Rest.early_action.clear()
     await start("task", op="delegate", text="check the battery page")
     note = await asyncio.wait_for(notes.get(), 60)
+    report(Rest.early_action.is_set(), "planner opened Settings before the final SSE event")
     report("battery page checked" in note and "done" in note, "planner finishes and reports back", note)
     report(len(planner_seen) == 2 and "opened Settings" in planner_seen[1] and "no such button" in planner_seen[1]
            and "pressed home" not in planner_seen[1], "planner ran lines as written, failed line ended the turn")
@@ -536,8 +558,11 @@ async def session(ws):
     while not notes.empty():
         notes.get_nowait()
     await takeover(start)
+    await open_fixture(wait_for_screen)
+    Rest.sent_wait.clear()
     await start("task", op="delegate", text="endless job")
-    await asyncio.sleep(1.5)
+    sent = await asyncio.to_thread(Rest.sent_wait.wait, 8)
+    report(sent, "planner stream sent a wait and queued navigation before stop")
     r = await start("task", op="stop")
     for _ in range(10):
         await asyncio.sleep(0.5)
@@ -545,6 +570,9 @@ async def session(ws):
         if "stopped: endless" in json.dumps(r):
             break
     report("stopped: endless" in json.dumps(r), "task stop stops the planner", r.get("tasks"))
+    await asyncio.sleep(4.5)
+    require_fixture()
+    report(True, "stopped planner left SideTest in front after the wait expired")
 
     report(count["audio"] > 100 and count["video"] > 5, "sound and pictures arrive", count)
     # Check content: Battery Saver and an app notification list also accept launch intents.
