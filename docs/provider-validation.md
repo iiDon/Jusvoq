@@ -21,6 +21,8 @@ Run `./gradlew :app:testDebugUnitTest` from the repository root. ProviderParityT
 
 `PlannerProviderTest` covers the shared OpenAI-compatible decoder used for OpenAI, Kimi, Qwen and custom HTTPS. A nonempty refusal invalidates a response even when it contains executable text or a tool call. The decoder accepts an omitted choice index or integer zero. Claude uses a separate content-block format.
 
+OpenAI-compatible endpoints must return `finish_reason: "tool_calls"` for a nonempty tool list. Claude must return `stop_reason: "tool_use"` for tool blocks. A mismatch in either direction rejects the whole response, including any text alongside the calls. This also applies to custom endpoints that return `stop` with a tool call. Gemini has its own completion rules.
+
 The [bilingual evaluation](../tools/evaluation/README.md) measures model decisions separately. Its offline tests check scoring against scripted responses. They do not measure a model's actual success rate.
 
 ProviderHttpTest covers the complete JSON transport for OpenAI, Claude, Kimi, Qwen Singapore and custom HTTPS. Synthetic 429, 503 and 307 responses fail after one attempt without exposing the body. Cancelling during a blocked read cancels the HTTP call and closes the response. A read failure after an otherwise valid tool payload cannot deliver a tool or trigger a retry. These local interceptors do not exercise TLS, server behavior or account limits.
