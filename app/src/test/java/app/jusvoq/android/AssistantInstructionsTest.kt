@@ -22,6 +22,7 @@ class AssistantInstructionsTest {
                 fun present(text: String, expected: Boolean) =
                     assertEquals("$label: $text", expected, text in prompt)
                 present("settings about", !mode.guide)
+                present("settings [${Lines.SETTINGS.joinToString("|")}]", !mode.guide)
                 present("click #N", !mode.guide)
                 present("circle #N", mode.drawing)
                 present("mark=circle", mode.drawing && !planner)

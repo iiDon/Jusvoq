@@ -318,6 +318,8 @@ class PhoneControl : AccessibilityService() {
             "language" -> android.provider.Settings.ACTION_LOCALE_SETTINGS
             "notifications" -> "android.settings.NOTIFICATION_SETTINGS"
             "accessibility" -> android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS
+            "storage" -> android.provider.Settings.ACTION_INTERNAL_STORAGE_SETTINGS
+            "date_time" -> android.provider.Settings.ACTION_DATE_SETTINGS
             else -> throw ActionFailed("Unknown settings page")
         }
         return SettingsNavigation.request(page) { destination ->

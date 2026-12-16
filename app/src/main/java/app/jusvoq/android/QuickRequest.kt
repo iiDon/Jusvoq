@@ -77,6 +77,9 @@ internal object QuickRequest {
             "sound settings", "اعدادات الصوت" -> "settings sound"
             "wifi settings", "wi‑fi settings", "اعدادات wifi", "اعدادات wi-fi", "اعدادات wi‑fi", "wi-fi settings", "اعدادات الواي فاي" -> "settings wifi"
             "accessibility settings", "اعدادات امكانية الوصول" -> "settings accessibility"
+            "storage settings", "phone storage settings", "اعدادات التخزين", "اعدادات مساحة التخزين" -> "settings storage"
+            "date and time settings", "date & time settings", "اعدادات التاريخ والوقت", "اعدادات الوقت والتاريخ" ->
+                "settings date_time"
             else -> null
         }
     }
