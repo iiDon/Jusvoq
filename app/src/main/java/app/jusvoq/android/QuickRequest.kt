@@ -31,8 +31,11 @@ internal object QuickRequest {
         """(?:^|[ .,،—-])(?:(?:(?:actually|no)[,،]? )?i meant?|(?:لا[,،]? )?(?:قصدي|اقصد))$"""
     )
 
-    private fun pausedShortcut(text: String): Boolean {
-        if (text in repeats || commandFor(text) != null) return true
+    private fun unfinishedCorrection(text: String): Boolean {
+        // Most recognition updates are unrelated. Avoid scanning them with the full pattern.
+        if (!text.endsWith("mean") && !text.endsWith("meant") &&
+            !text.endsWith("قصدي") && !text.endsWith("اقصد")
+        ) return false
         // Only a standalone cue or a complete shortcut followed by one. Leave prose to the model.
         val cue = correction.find(text) ?: return false
         val original = text.take(cue.range.first).trimEnd(' ', '.', ',', '،', '—', '-')
@@ -44,8 +47,10 @@ internal object QuickRequest {
         private val stem get() = key.trimEnd('.', '…').trimEnd()
         val stop get() = stem in stops
         val unfinished: Boolean get() {
-            if (!key.endsWith("..") && !key.endsWith('…')) return false
-            return pausedShortcut(stem)
+            val text = stem
+            // Speech recognizers may omit punctuation even after an explicit correction cue.
+            if (unfinishedCorrection(text)) return true
+            return (key.endsWith("..") || key.endsWith('…')) && (text in repeats || commandFor(text) != null)
         }
         val repeat get() = key in repeats
         val command get() = commandFor(key)
