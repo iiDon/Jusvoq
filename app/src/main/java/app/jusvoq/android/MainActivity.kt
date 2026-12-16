@@ -11,6 +11,7 @@ import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -166,10 +167,18 @@ internal fun Context.appInfo() = startActivity(
 private fun Home(state: CallState, server: String?, resumes: Int, p: Prefs, language: () -> Unit, settings: () -> Unit) {
     val ctx = LocalContext.current
     var refresh by remember { mutableIntStateOf(0) }
-    val request = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { refresh++ }
+    val activity = LocalActivity.current
+    var unsuccessfulRequests by rememberSaveable { mutableIntStateOf(0) }
+    val requestMic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        unsuccessfulRequests = if (granted) 0 else unsuccessfulRequests + 1
+        refresh++
+    }
     val mic = remember(resumes, refresh) {
         ctx.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
     }
+    LaunchedEffect(mic) { if (mic) unsuccessfulRequests = 0 }
+    val micSettings = needsPermissionSettings(mic, unsuccessfulRequests,
+        activity?.shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO))
     val restrictedPackage = p.restrictedPackage
     val preview = p.preview
     val readOnly = preview || restrictedPackage != null
@@ -196,7 +205,14 @@ private fun Home(state: CallState, server: String?, resumes: Int, p: Prefs, lang
     )
     if (privacy) AlertDialog(onDismissRequest = { privacy = false },
         title = { Text(tr("Privacy & controls", "الخصوصية والتحكّم")) },
-        text = { Text("$disclosure\n\n$stop") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(disclosure)
+                Text(stop)
+                HorizontalDivider()
+                CallNotifications(resumes)
+            }
+        },
         dismissButton = { TextButton({ ctx.appInfo() }) { Text(tr("App info", "معلومات التطبيق")) } },
         confirmButton = { TextButton({ privacy = false }) { Text(tr("Done", "تم")) } })
 
@@ -246,12 +262,13 @@ private fun Home(state: CallState, server: String?, resumes: Int, p: Prefs, lang
                 }
                 Surface(shape = RoundedCornerShape(28.dp), color = colors.surface) {
                     Column(Modifier.padding(vertical = 4.dp)) {
-                        Step(Glyph.Key, tr("Connect a model", "ربط النموذج"), tr("Your key is encrypted here.", "مفتاحك مشفّر على جهازك."), key, settings)
-                        Step(Glyph.Mic, tr("Microphone", "الميكروفون"), tr("For voice requests.", "لسماع طلباتك أثناء المكالمة."), mic) {
-                            request.launch(buildList {
-                                add(Manifest.permission.RECORD_AUDIO)
-                                if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS)
-                            }.toTypedArray())
+                        Step(Glyph.Key, tr("Connect a model", "ربط النموذج"), tr("Your key is encrypted here.", "مفتاحك مشفّر على جهازك."), key, click = settings)
+                        Step(Glyph.Mic, tr("Microphone", "الميكروفون"),
+                            if (micSettings) tr("Allow microphone access in App info → Permissions.",
+                                "فعّل الميكروفون من معلومات التطبيق ← الأذونات.")
+                            else tr("For voice requests.", "لسماع طلباتك أثناء المكالمة."), mic,
+                            action = if (micSettings) tr("Settings", "الإعدادات") else null) {
+                            if (micSettings) ctx.appInfo() else requestMic.launch(Manifest.permission.RECORD_AUDIO)
                         }
                         Step(Glyph.Screen, tr("Screen access", "الوصول للشاشة"), tr("Control via Accessibility.", "للتحكّم عبر إمكانية الوصول."), state.controlReady) {
                             permissionDetails = true
@@ -287,7 +304,10 @@ private fun Home(state: CallState, server: String?, resumes: Int, p: Prefs, lang
             }
             if (ready) {
                 Spacer(Modifier.height(14.dp))
-                Surface({ if (!Call.active) CallService.start(ctx, server) }, shape = CircleShape, color = Color(0xff1254df)) {
+                Surface({
+                    if (ctx.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) refresh++
+                    else if (!Call.active) CallService.start(ctx, server)
+                }, shape = CircleShape, color = Color(0xff1254df)) {
                     Row(Modifier.fillMaxWidth().background(Brush.linearGradient(listOf(Color(0xff246bfa), Color(0xff104dd2))))
                         .heightIn(min = 68.dp).padding(12.dp), verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally)) {
@@ -330,7 +350,7 @@ internal fun Note(label: String) {
 }
 
 @Composable
-private fun Step(icon: Glyph, name: String, why: String, done: Boolean, click: () -> Unit) {
+private fun Step(icon: Glyph, name: String, why: String, done: Boolean, action: String? = null, click: () -> Unit) {
     Surface(onClick = click, enabled = !done, modifier = Modifier.fillMaxWidth()) {
         Row(Modifier.padding(horizontal = 15.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -342,7 +362,7 @@ private fun Step(icon: Glyph, name: String, why: String, done: Boolean, click: (
                 Note(why)
             }
             if (done) SessionGlyph(Glyph.Check, tint = colors.primary, label = tr("Ready", "جاهز"))
-            else Text(tr("Set up", "إعداد"), color = colors.primary, style = MaterialTheme.typography.labelLarge)
+            else Text(action ?: tr("Set up", "إعداد"), color = colors.primary, style = MaterialTheme.typography.labelLarge)
         }
     }
 }
