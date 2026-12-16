@@ -111,17 +111,31 @@ class Island(context: Context, private val wm: WindowManager, private val onOuts
     private val smallW get() = minOf(190 * d, screenWidth * 0.46f)
     private val bigW get() = minOf(screenWidth - 20 * d, 400 * d)
 
-    fun show() {
+    private var sessionVisible = false
+
+    fun show(inSession: Boolean) {
         measureCamera()
-        fit(true)
+        setSessionVisible(inSession)
         wm.addView(this, params)
-        born.goal = 1f
-        // Say hello with the buttons, so the user learns where they are.
-        postDelayed({ if (gone == null && state.phase != Phase.Acting) set(true) }, 180)
+    }
+
+    fun setSessionVisible(visible: Boolean) {
+        sessionVisible = visible
+        importantForAccessibility = if (visible) IMPORTANT_FOR_ACCESSIBILITY_NO else IMPORTANT_FOR_ACCESSIBILITY_YES
+        removeCallbacks(later)
+        set(false)
+        open.step(0f, animate = false)
+        born.goal = if (visible) 0f else 1f
+        if (visible) born.step(0f, animate = false)
+        fit(false)
     }
 
     /** Slips back behind the camera, then leaves. */
     fun hide(done: () -> Unit) {
+        if (sessionVisible) {
+            done()
+            return
+        }
         removeCallbacks(close)
         open.goal = 0f
         born.goal = 0f
@@ -164,8 +178,15 @@ class Island(context: Context, private val wm: WindowManager, private val onOuts
     /** The window is only as large as the island, so the app around it stays touchable. */
     private fun fit(large: Boolean) {
         big = large
-        params.width = ((if (large) bigW else smallW) + 16 * d).toInt()
-        params.height = (camera + (if (large) BIG_H - SMALL_H / 2 + 16 else SMALL_H / 2 + 6) * d).toInt()
+        // Keep WATCH_OUTSIDE_TOUCH alive for takeover with a single transparent
+        // pixel in the status bar while the session owns the controls.
+        if (sessionVisible) {
+            params.width = 1
+            params.height = 1
+        } else {
+            params.width = ((if (large) bigW else smallW) + 16 * d).toInt()
+            params.height = (camera + (if (large) BIG_H - SMALL_H / 2 + 16 else SMALL_H / 2 + 6) * d).toInt()
+        }
         if (isAttachedToWindow) wm.updateViewLayout(this, params)
     }
 
@@ -194,7 +215,7 @@ class Island(context: Context, private val wm: WindowManager, private val onOuts
                 onOutside(e)
             }
             MotionEvent.ACTION_UP -> {
-                if (!body.contains(e.x, e.y)) return true
+                if (sessionVisible || !body.contains(e.x, e.y)) return true
                 performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
                 when {
                     open.goal == 0f -> performClick()
@@ -215,6 +236,7 @@ class Island(context: Context, private val wm: WindowManager, private val onOuts
     private fun loudX() = muteX() - direction * 57 * d
 
     override fun onDraw(c: Canvas) {
+        if (sessionVisible) return
         val now = SystemClock.uptimeMillis()
         val dt = ((now - lastFrame) / 1000f).coerceIn(0f, 0.032f)
         lastFrame = now

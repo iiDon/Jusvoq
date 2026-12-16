@@ -76,6 +76,24 @@ class MainActivity : ComponentActivity() {
         readTestServer(intent)
     }
 
+    companion object {
+        // This single-task activity always shows Session during a call.
+        internal var visible = false
+            private set
+    }
+
+    override fun onStart() {
+        super.onStart()
+        visible = true
+        PhoneControl.instance?.overlay?.syncVisibility()
+    }
+
+    override fun onStop() {
+        visible = false
+        PhoneControl.instance?.overlay?.syncVisibility()
+        super.onStop()
+    }
+
     override fun onResume() {
         super.onResume()
         resumes++
@@ -338,6 +356,7 @@ private fun Session(s: CallState, p: Prefs) {
     }
     LaunchedEffect(Unit) { while (true) { now = System.currentTimeMillis(); delay(500) } }
     val sec = ((now - s.startedAt) / 1000).coerceAtLeast(0)
+    val elapsed = "${sec / 60}:${(sec % 60).toString().padStart(2, '0')}"
     val status = when (s.phase) {
         Phase.Connecting -> tr("Connecting…", "جارٍ الاتصال…")
         Phase.Speaking -> tr("Responding", "يرد عليك")
@@ -354,9 +373,15 @@ private fun Session(s: CallState, p: Prefs) {
             val centered = lines.isEmpty() && !compact
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 if (!centered) Beacon(48.dp, active = true)
-                Text(if (centered) "Jusvoq" else status, Modifier.weight(1f).padding(horizontal = 8.dp),
-                    fontSize = 21.sp, fontWeight = FontWeight.Bold,
-                    fontFamily = if (centered) wordmark else LocalTextStyle.current.fontFamily)
+                Column(Modifier.weight(1f).padding(horizontal = 8.dp)) {
+                    Text(if (centered) "Jusvoq" else status,
+                        fontSize = 21.sp, fontWeight = FontWeight.Bold,
+                        fontFamily = if (centered) wordmark else LocalTextStyle.current.fontFamily)
+                    if (s.phase == Phase.Acting) {
+                        Text(elapsed, color = colors.onSurfaceVariant, fontFamily = wordmark,
+                            style = MaterialTheme.typography.labelMedium)
+                    }
+                }
                 if (s.phase == Phase.Acting) {
                     FilledTonalButton(onClick = { CallService.userTouched() },
                         modifier = Modifier.heightIn(min = 48.dp),
@@ -366,7 +391,7 @@ private fun Session(s: CallState, p: Prefs) {
                         Text(tr("Stop task", "أوقف المهمة"))
                     }
                 } else Surface(color = colors.secondaryContainer, shape = CircleShape) {
-                    Text("${sec / 60}:${(sec % 60).toString().padStart(2, '0')}",
+                    Text(elapsed,
                         Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
                         color = colors.onSecondaryContainer, fontFamily = wordmark)
                 }

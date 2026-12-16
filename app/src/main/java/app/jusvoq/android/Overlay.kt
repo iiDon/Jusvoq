@@ -74,8 +74,12 @@ class Overlay(private val context: Context) {
                     // Wait a moment: our own cards report their touches separately, in any order.
                     main.postDelayed({ if (asking == 0 && ownTouch < at) CallService.userTouched() }, 100)
                 }
-            }.also { it.show(); it.render(Call.state.value) }
+            }.also { it.show(MainActivity.visible); it.render(Call.state.value) }
         }
+    }
+
+    fun syncVisibility() {
+        island?.setSessionVisible(MainActivity.visible)
     }
 
     fun hide() {
