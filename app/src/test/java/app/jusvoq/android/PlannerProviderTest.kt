@@ -97,6 +97,66 @@ class PlannerProviderTest {
         }
     }
 
+    private val openText = """{"finish_reason":"stop","message":{"content":"press home\n"}}"""
+    private val claudeText = """{"type":"text","text":"press home\n"}"""
+    private val openTool = """{"id":"a","function":{"name":"screen","arguments":"{}"}}"""
+    private val claudeTool = """{"type":"tool_use","id":"a","name":"screen","input":{}}"""
+
+    private fun assertRejected(provider: PlannerProvider, body: String, allowTools: Boolean = true) {
+        assertThrows(ActionFailed::class.java) { provider.decodeBody(body, allowTools) }
+    }
+
+    @Test fun malformedSiblingCannotReleasePlannerText() {
+        for (bad in listOf("null", "42", """{"type":"unknown"}""", """{"type":"text","text":false}""")) {
+            assertRejected(claude, """{"stop_reason":"end_turn","content":[$claudeText,$bad]}""")
+            assertRejected(openAI(), """{"choices":[$openText,$bad]}""")
+        }
+        assertRejected(openAI(), """{"choices":[$openText],"error":{"code":429}}""")
+        assertRejected(openAI(), """{"choices":[{"finish_reason":"stop","message":{"content":"press home\n","tool_calls":false}}]}""")
+        assertRejected(claude, """{"stop_reason":"tool_use","content":[$claudeText]}""")
+        assertRejected(openAI(), """{"choices":[$openText]}""".replace("stop", "tool_calls"))
+    }
+
+    @Test fun completeLookingPrefixCannotHideTrailingData() {
+        for ((provider, body) in listOf(
+            openAI() to """{"choices":[$openText]}""",
+            claude to """{"stop_reason":"end_turn","content":[$claudeText]}""",
+        )) {
+            for (tail in listOf("{}", "\n{", "\u0000", "extra")) assertRejected(provider, body + tail)
+            val parts = provider.decodeBody(body + "\r\n ", allowTools = false).getJSONArray("parts")
+            assertEquals("press home\n", parts.getJSONObject(0).getString("text"))
+        }
+    }
+
+    @Test fun malformedToolCannotReleaseAnEarlierValidCall() {
+        val second = openTool.replace("\"a\"", "\"b\"")
+        for (bad in listOf("null", second.replace("{}", "{}{}"), second.replace("\"{}\"", "{}"),
+            second.replace("\"b\"", "12"), second.replace("\"screen\"", "false"))) {
+            assertRejected(openAI(), """{"choices":[{"finish_reason":"tool_calls","message":{"tool_calls":[$openTool,$bad]}}]}""")
+        }
+        for (bad in listOf("null", """{"type":"tool_use","id":"b","name":"screen","input":42}""")) {
+            assertRejected(claude, """{"stop_reason":"tool_use","content":[$claudeTool,$bad]}""")
+        }
+    }
+
+    @Test fun textOnlyPlannerCannotConsumeTextBesideAnUnrequestedTool() {
+        val message = """{"content":"press home\n","tool_calls":[$openTool]}"""
+        val open = """{"choices":[{"finish_reason":"tool_calls","message":$message}]}"""
+        val anthropic = """{"stop_reason":"tool_use","content":[$claudeText,$claudeTool]}"""
+        for ((provider, body) in listOf(openAI() to open, claude to anthropic)) {
+            assertRejected(provider, body, allowTools = false)
+            assertEquals(2, provider.decodeBody(body, allowTools = true).getJSONArray("parts").length())
+        }
+    }
+
+    @Test fun privateThinkingNeverBecomesAPlannerLine() {
+        val thinking = """{"type":"thinking","thinking":"private"},{"type":"redacted_thinking","data":"hidden"}"""
+        val body = """{"stop_reason":"end_turn","content":[$thinking,$claudeText]}"""
+        val parts = claude.decodeBody(body, allowTools = false).getJSONArray("parts")
+        assertEquals(1, parts.length())
+        assertEquals("press home\n", parts.getJSONObject(0).getString("text"))
+    }
+
     @Test fun rejectsTruncatedCalls() {
         assertThrows(ActionFailed::class.java) {
             claude.decode(JSONObject("""{"stop_reason":"max_tokens","content":[{"type":"tool_use","id":"c1","name":"act","input":{}}]}"""))
