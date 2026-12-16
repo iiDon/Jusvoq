@@ -35,7 +35,9 @@ Keep both runs on the same emulator boot with the same installed APKs. Save the 
 
 Select the disposable English `Jusvoq_QA` API 37 emulator with `ANDROID_SERIAL`. Install matching debug and SideTest builds, leave SideTest notifications denied, enable Jusvoq accessibility and select control mode with guidance off. Leave provider credentials empty. Run `python tools/speech_replay.py --smoke` for a quick check or omit the flag for 100 trials. The harness force-stops the debug app on exit. Android may require re-enabling accessibility before another run.
 
-Two warmups check that unchanged English and Arabic drafts are reused. Each of 25 rounds then tests both languages. An interrupted About phone draft must reject a late completion. A second draft changes to Display settings at final input. The fixture checks foreground windows, draft reuse, the dispatch count, SideTest notification permission, loopback traffic and persistent session files. It aborts on the first failure. No permission prompt is generated.
+Before timing starts, the fixture prepares Display settings in each language. It checks that both a trailing pause and an unfinished correction (“no, I meant…” or “لا، قصدي…”) leave the fixture in front without dispatching an action or contacting a provider. It then verifies reuse of an unchanged draft. These checks depend on explicit punctuation in the synthetic final transcript.
+
+Each of 25 rounds then tests both languages. An interrupted About phone draft must reject a late completion. A second draft changes to Display settings at final input. The fixture checks foreground windows, draft reuse, the dispatch count, SideTest notification permission, loopback traffic and persistent session files. It aborts on the first failure. No permission prompt is generated.
 
 The timer starts at final transcript processing and stops inside the action lock before executing the first tool. The harness verifies the destination separately. This measures local routing on synthetic text. Microphone capture, recognition, provider inference and visible rendering are outside the timer.
 

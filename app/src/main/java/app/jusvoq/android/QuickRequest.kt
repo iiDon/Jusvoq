@@ -27,14 +27,25 @@ internal object QuickRequest {
         "توقف", "وقف", "وقف التنفيذ", "الغ التنفيذ", "stop", "stop now", "cancel task"
     )
 
+    private val correction = Regex(
+        """(?:^|[ .,،—-])(?:(?:(?:actually|no)[,،]? )?i meant?|(?:لا[,،]? )?(?:قصدي|اقصد))$"""
+    )
+
+    private fun pausedShortcut(text: String): Boolean {
+        if (text in repeats || commandFor(text) != null) return true
+        // Only a standalone cue or a complete shortcut followed by one. Leave prose to the model.
+        val cue = correction.find(text) ?: return false
+        val original = text.take(cue.range.first).trimEnd(' ', '.', ',', '،', '—', '-')
+        return original.isEmpty() || original in repeats || commandFor(original) != null
+    }
+
     @JvmInline
     value class Match private constructor(private val key: String) {
         private val stem get() = key.trimEnd('.', '…').trimEnd()
         val stop get() = stem in stops
         val unfinished: Boolean get() {
             if (!key.endsWith("..") && !key.endsWith('…')) return false
-            val prefix = stem
-            return prefix in repeats || commandFor(prefix) != null
+            return pausedShortcut(stem)
         }
         val repeat get() = key in repeats
         val command get() = commandFor(key)
