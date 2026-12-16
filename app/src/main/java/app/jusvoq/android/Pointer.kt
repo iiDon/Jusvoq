@@ -40,7 +40,7 @@ class Pointer(private val d: Float) {
     private var landed = 0L // when the last ripple began
     private var ripple = false // one is due on landing
     private var last = 0L // last time it had something to do
-    private var rest = REST // how long it stays after that
+    private var drawing = false
     private var shown = 0L // when it last became visible
     private var away = true // faded out, but still remembers its place
 
@@ -109,7 +109,7 @@ class Pointer(private val d: Float) {
         y += (ty - y) * 0.6f
         time = 0
         ripple = false
-        rest = 120 // a finished drawing should be seen, not covered
+        drawing = true
         wake(SystemClock.uptimeMillis())
     }
 
@@ -125,7 +125,7 @@ class Pointer(private val d: Float) {
         ey = ty
         start = now
         wake(now)
-        rest = REST
+        drawing = false
     }
 
     /** Leaves fast and settles softly. */
@@ -165,12 +165,15 @@ class Pointer(private val d: Float) {
             if (r < 0.35f) grow *= 1 - 0.16f * sin(Math.PI * r / 0.35f).toFloat() // a small push
         }
         val idle = now - last
+        val rest = if (drawing) DRAW_REST else REST
         if (idle > rest + FADE) { away = true; return -1 }
         val show = if (idle > rest) 1 - (idle - rest) / FADE.toFloat() else ((now - shown) / 160f).coerceIn(0.05f, 1f)
         val layer = if (show < 1) c.saveLayerAlpha(x - 60 * d, y - 60 * d, x + 60 * d, y + 60 * d, (show * 255).toInt()) else c.save()
         c.translate(x, y)
         c.rotate(tilt)
-        c.scale(d * grow * 1.15f, d * grow * 1.15f)
+        // Keep the tip anchored and leave more room for ink while drawing.
+        val scale = d * grow * if (drawing) 1.15f else 1.38f
+        c.scale(scale, scale)
         c.drawPath(shape, aura)
         c.save()
         c.translate(0.5f, 2.5f)
@@ -193,8 +196,8 @@ class Pointer(private val d: Float) {
             if (b <= 0 || a >= 1) continue
             val k = (i + 1f) / n
             ribbon.color = blend(PINK, if (k < 0.5f) VIOLET else BLUE, if (k < 0.5f) k * 2 else 1f)
-            ribbon.alpha = (200 * k * k).toInt()
-            ribbon.strokeWidth = (1 + 6 * k) * d
+            ribbon.alpha = (235 * k * k).toInt()
+            ribbon.strokeWidth = (1 + 8 * k) * d
             c.drawLine(px(a.coerceIn(0f, 1f)) + 5 * d, py(a.coerceIn(0f, 1f)) + 7 * d, px(b.coerceIn(0f, 1f)) + 5 * d, py(b.coerceIn(0f, 1f)) + 7 * d, ribbon)
         }
     }
@@ -221,6 +224,7 @@ class Pointer(private val d: Float) {
 
     private companion object {
         const val REST = 20_000L
+        const val DRAW_REST = 120L
         const val FADE = 300L
         const val JOIN = 0.35f
         const val TAIL = 0.45f // ribbon length, as a share of the flight
