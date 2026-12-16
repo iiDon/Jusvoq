@@ -191,8 +191,12 @@ class Board(context: Context) : View(context) {
             }
         }
         invalidate()
+        rescheduleCheck()
+    }
+
+    private fun rescheduleCheck() {
         removeCallbacks(tick)
-        post(tick)
+        if (marks.isNotEmpty()) post(tick)
     }
 
     /** How many drawings touch this part of the screen (0..1), so the answer card can keep clear of them. */
@@ -247,8 +251,13 @@ class Board(context: Context) : View(context) {
         val now = SystemClock.uptimeMillis()
         val animate = ValueAnimator.areAnimatorsEnabled()
         var moving = false
+        var expiryChanged = false
         for (m in marks) {
-            if (!animate) m.animate = false
+            if (!animate && m.animate) {
+                m.animate = false
+                // A pending expiry can still include seconds of skipped drawing time.
+                if (!m.ink.keep) expiryChanged = true
+            }
             val left = if (m.ink.keep || !m.animate) 1f else ((LIFE_MS + drawTime(m) - (now - m.born)) / FADE_MS.toFloat()).coerceIn(0f, 1f)
             if (left < 1f) moving = true
             val layer = if (left < 1f) c.saveLayerAlpha(0f, 0f, width.toFloat(), height.toFloat(), (left * 255).toInt()) else -1
@@ -264,6 +273,7 @@ class Board(context: Context) : View(context) {
             current = null
             if (layer >= 0) c.restoreToCount(layer)
         }
+        if (expiryChanged) rescheduleCheck()
         val next = pointer.draw(c, now, animate)
         if (next == 0L) moving = true else if (next > 0) { removeCallbacks(later); postDelayed(later, next) }
         if (caption.isNotBlank()) {
