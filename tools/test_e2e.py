@@ -7,6 +7,52 @@ from unittest.mock import AsyncMock, Mock, call, patch
 import e2e
 
 
+class ChainBenchmarkTest(unittest.IsolatedAsyncioTestCase):
+    def test_focus_is_allowlisted(self):
+        self.assertFalse(e2e.options([]).bench_chain)
+        self.assertTrue(e2e.options(["--bench-chain"]).bench_chain)
+        for component, expected in [
+            (b"com.android.settings/.Settings", "settings-root"),
+            (b"com.android.settings/com.android.settings.SubSettings", "settings-subpage"),
+            (b"com.android.settings/.Sensitive", "settings-other"),
+            (b"com.android.settings.fake/.Settings", "other"),
+            (b"", "unknown"),
+        ]:
+            with patch.object(e2e, "adb", return_value=b"mCurrentFocus=Window{abc u0 " + component + b"}"):
+                self.assertEqual(expected, e2e.chain_foreground())
+
+    async def test_each_attempt_starts_from_root_and_needs_both_markers_together(self):
+        root = "Network & internet\nConnected devices"
+        responses = iter([[root], ["Network preferences\nPRIVATE", "Add network\nPRIVATE"],
+                          [root], ["Network preferences\nAdd network"], ["Network & internet"]])
+
+        async def wait(predicate, timeout):
+            return any(predicate(view) for view in next(responses))
+
+        start = AsyncMock(return_value={"ok": True, "done": ["PRIVATE", "PRIVATE"], "error": "PRIVATE"})
+        verify = AsyncMock(side_effect=wait)
+        with patch.object(e2e, "report") as report, patch.object(e2e, "chain_foreground", return_value="other"):
+            await e2e.benchmark_chain(start, verify, runs=3)
+        home = call("settings", target="home")
+        chain = call("act", lines=['click @"Network & internet"', 'click @"Internet"'])
+        self.assertEqual([home, chain, home, chain, home], start.await_args_list)
+        self.assertEqual([8, 12, 8, 12, 8], [c.args[1] for c in verify.await_args_list])
+        self.assertEqual([False, True, False], [c.args[0] for c in report.call_args_list])
+        self.assertIn("preferences=False add=True", report.call_args_list[0].args[2])
+        self.assertNotIn("PRIVATE", str(report.call_args_list))
+
+    async def test_bad_receipts_fail_even_if_screen_matches(self):
+        for accepted, done in [(False, ["x", "y"]), (True, ["x"]), (True, "xy")]:
+            start = AsyncMock(return_value={"ok": accepted, "done": done, "error": "PRIVATE",
+                                            "screen": "Network preferences\nAdd network\nPRIVATE"})
+            verify = AsyncMock(return_value=True)
+            with patch.object(e2e, "report") as report, patch.object(e2e, "chain_foreground", return_value="other"):
+                await e2e.check_internet_chain(start, verify, "fixture")
+            verify.assert_not_awaited()
+            self.assertFalse(report.call_args.args[0])
+            self.assertNotIn("PRIVATE", str(report.call_args))
+
+
 class PlannerBenchmarkTest(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.calls = []
