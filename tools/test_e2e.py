@@ -6,6 +6,12 @@ import e2e
 
 
 class ConfirmationTest(unittest.TestCase):
+    def test_internet_screen_does_not_depend_on_an_ssid(self):
+        self.assertTrue(e2e.internet_controls("Internet\nAndroidWifi\nAdd network\nNetwork preferences"))
+        self.assertTrue(e2e.internet_controls("Internet\nSearching...\nAdd network\nNetwork preferences"))
+        self.assertFalse(e2e.internet_controls("Network & internet\nInternet\nAndroidWifi"))
+        self.assertFalse(e2e.internet_controls("Network preferences"))
+
     def test_english_default_and_arabic_mirror(self):
         self.assertFalse(e2e.options([]).rtl)
         args = e2e.options(["shots", "--rtl"])
