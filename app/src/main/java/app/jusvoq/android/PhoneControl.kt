@@ -344,17 +344,11 @@ class PhoneControl : AccessibilityService() {
     }
 
     private suspend fun openApp(name: String): String {
-        val apps = launcherApps()
-        val i = apps.indexOfFirst { it.second == name }.takeIf { it >= 0 } ?: Rules.pick(name, apps.map { it.first })
-        if (i == null) throw ActionFailed("several apps match '$name': use the exact name")
-        if (i < 0) throw ActionFailed("no installed app called '$name'")
-        val intent = packageManager.getLaunchIntentForPackage(apps[i].second)
-            ?: throw ActionFailed("${apps[i].first} cannot be opened")
-        val (label, target) = apps[i]
-        val watch = prefs.autoAllowNotifications && target != packageName && notificationPending(target) && run {
-            val expected = label.withoutBidiMarks()
-            apps.none { it.second != target && it.first.withoutBidiMarks() == expected }
-        }
+        val (label, target, watch) = resolveLaunch(
+            name, launcherEntries(), { it.activityInfo.packageName }, { it.loadLabel(packageManager).toString() },
+        ) { prefs.autoAllowNotifications && it != packageName && notificationPending(it) }
+        val intent = packageManager.getLaunchIntentForPackage(target)
+            ?: throw ActionFailed("$label cannot be opened")
         val benchmark = BuildConfig.DEBUG && Build.HARDWARE == "ranchu" && target == "app.jusvoq.fixture"
         if (benchmark) {
             android.util.Log.d("JusvoqLaunch", "dispatch ${SystemClock.elapsedRealtimeNanos()}")
@@ -398,13 +392,15 @@ class PhoneControl : AccessibilityService() {
         }
         if (isController(rootInActiveWindow?.packageName))
             throw ActionFailed("Permission request pending. Ask the user to respond, then inspect the screen.")
-        if (rootInActiveWindow?.packageName != apps[i].second && reader.read().app != apps[i].second)
-            throw ActionFailed("Started ${apps[i].first}, but it did not come to the foreground. Inspect the screen.")
-        return "opened ${apps[i].first}"
+        if (rootInActiveWindow?.packageName != target && reader.read().app != target)
+            throw ActionFailed("Started $label, but it did not come to the foreground. Inspect the screen.")
+        return "opened $label"
     }
 
-    fun launcherApps(): List<Pair<String, String>> = if (Call.active && Call.access.readOnly) emptyList() else packageManager
+    private fun launcherEntries() = if (Call.active && Call.access.readOnly) emptyList() else packageManager
         .queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
+
+    fun launcherApps() = launcherEntries()
         .map { it.loadLabel(packageManager).toString() to it.activityInfo.packageName }
         .distinct().sortedBy { it.first }
 
