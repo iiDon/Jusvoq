@@ -136,10 +136,10 @@ async def session(ws):
     task.add_done_callback(lambda result: None if result.cancelled() else result.exception())
     n = 0
 
-    def start(name, **args):
+    def start(name, *, request_id=None, **args):
         nonlocal n
         n += 1
-        key = f"{first}-{n}"
+        key = request_id or f"{first}-{n}"
         fut = waiting[key] = asyncio.get_running_loop().create_future()
         msg = {"toolCall": {"functionCalls": [{"id": key, "name": name, "args": args}]}}
         return asyncio.create_task(wait(ws.send(json.dumps(msg)), fut))
@@ -160,6 +160,12 @@ async def session(ws):
     ok = lambda r: r.get("ok") is True
     if not first:
         report(setup["sessionResumption"].get("handle") == "h1", "same conversation after goAway")
+        replay = await start("settings", request_id="before-drop", target="battery")
+        report(replay.get("ok") is False and "Duplicate" in replay.get("error", ""),
+               "completed request blocked after reconnect")
+        cancelled = await start("settings", request_id="cancelled-before-drop", target="battery")
+        report(cancelled.get("ok") is False and "Duplicate" in cancelled.get("error", ""),
+               "cancelled request blocked after reconnect")
         await step("screen after reconnect", ok, "screen")
         await ws.send(json.dumps({"toolCall": {"functionCalls": [{"id": "end", "name": "end_call", "args": {}}]}}))
         await asyncio.wait([task], timeout=12)
@@ -297,6 +303,9 @@ async def session(ws):
                         ("battery", "Battery usage")]:
         result = await start("settings", target=page)
         report(ok(result) and await wait_for_screen(label, 10), f"{page} overview shows {label}")
+    baseline = await start("settings", request_id="before-drop", target="battery")
+    report(ok(baseline), "original request runs before reconnect")
+    await ws.send(json.dumps({"toolCallCancellation": {"ids": ["cancelled-before-drop"]}}))
     await content(interrupted=True)
     await ws.send(json.dumps({"sessionResumptionUpdate": {"newHandle": "h1", "resumable": True}}))
     await asyncio.sleep(0.3)
