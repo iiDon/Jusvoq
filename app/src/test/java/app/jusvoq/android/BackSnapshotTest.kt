@@ -5,6 +5,21 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class BackSnapshotTest {
+    @Test fun hiddenSnapshotsDiscardCollectedTextAndNeverReadRows() {
+        val rows = object : AbstractList<Element>() {
+            override val size = 1
+            override fun get(index: Int): Element = error("Hidden row accessed")
+        }
+        for (owner in listOf("", "   ")) {
+            val snapshot = Snapshot(owner, rows, "sensitive fixture", "")
+            assertTrue(snapshot.hidden)
+            assertTrue(snapshot.app.isEmpty())
+            assertTrue(snapshot.texts.isEmpty())
+            assertTrue(snapshot.elements.isEmpty())
+            assertTrue(snapshot.describe().startsWith("app: \n(Private or hidden screen."))
+        }
+    }
+
     @Test fun transientRootOnlyWaitsAfterBack() {
         val missing = Snapshot("", emptyList(), "", "", missingRoot = true)
         assertFalse(missing.readyForResponse(afterBack = true))
