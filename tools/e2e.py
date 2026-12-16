@@ -555,6 +555,10 @@ def chain_press(receipt):
     return {"Network & internet": "network", "Internet": "internet"}.get(title, "other")
 
 
+def visible_settings(screen):
+    return screen.startswith("app: com.android.settings\n") and "(Private or hidden screen." not in screen
+
+
 def hidden_category(screen):
     # Snapshot.describe emits a fixed note after the empty app header. Never log the note.
     if not screen.startswith("app: \n"):
@@ -590,7 +594,7 @@ async def check_internet_chain(start, wait_for_screen, label):
                     add="Add network" in screen)
         if internet_controls(screen):
             markers["both"] += 1
-            return True
+            return visible_settings(screen)
         if last["preferences"]:
             markers["preferences_only"] += 1
         elif last["add"]:
@@ -628,7 +632,7 @@ async def check_back_twice(start, label):
     done = result.get("done")
     complete = isinstance(done, list) and len(done) == 2
     screen = result.get("screen") or ""
-    if accepted and complete and "Connected devices" in screen:
+    if accepted and complete and visible_settings(screen) and "Connected devices" in screen:
         report(True, label, f"elapsed_ms={elapsed}")
         return
 
@@ -651,7 +655,8 @@ async def benchmark_chain(start, wait_for_screen, runs=30):
         label = f"Internet chain {index}/{runs}"
         home = await start("settings", target="home")
         if home.get("ok") is not True or not await wait_for_screen(
-                lambda screen: "Network & internet" in screen and "Connected devices" in screen, 8):
+                lambda screen: visible_settings(screen) and "Network & internet" in screen
+                and "Connected devices" in screen, 8):
             report(False, label, f"foreground={chain_foreground()} ready=False")
             continue
         if await check_internet_chain(start, wait_for_screen, label):
