@@ -49,6 +49,7 @@ class CallService : Service() {
     private fun local(en: String, ar: String) = if (prefs.english) en else ar
     private val http = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false).pingInterval(15, TimeUnit.SECONDS).readTimeout(0, TimeUnit.SECONDS).build()
     private lateinit var prefs: Prefs
+    private lateinit var access: SessionAccess
     private lateinit var agent: Agent
     private var audio: CallAudio? = null
     private var chat: Chat? = null // set when the agent answers in writing
@@ -77,14 +78,16 @@ class CallService : Service() {
             return START_NOT_STICKY
         }
         val rest = if (test != null) "http://127.0.0.1:8766" else Brain.URL
-        memory = Memory(this)
+        access = SessionAccess(prefs.preview, prefs.restrictedPackage)
+        Call.access = access
+        memory = Memory(this, transient = access.readOnly)
         val brain = Brain(http, prefs, rest, ::trace)
         agent = Agent(this, prefs, brain, scope, memory) { socket?.send(LiveProtocol.text(it)) }
         PhoneControl.instance?.judgeRisk = agent::risky
         running = this
         val own = (prefs.textMode || prefs.provider != "gemini") && test == null
-        val written = own || ((prefs.quiet || prefs.silent) && test == null)
-        Call.update { CallState(phase = Phase.Connecting, written = written, silent = prefs.silent, controlReady = it.controlReady, startedAt = System.currentTimeMillis()) }
+        val written = own || ((prefs.quiet || prefs.silent) && test == null) || (access.readOnly && prefs.silent)
+        Call.update { CallState(phase = Phase.Connecting, written = written, silent = prefs.silent && !access.readOnly, controlReady = it.controlReady, startedAt = System.currentTimeMillis()) }
         if (PhoneControl.instance?.overlay?.show() != true) {
             overlayUnavailable()
             return START_NOT_STICKY
@@ -107,7 +110,7 @@ class CallService : Service() {
         }
         val url = test ?: LiveProtocol.URL
         scope.launch { connection(url) }
-        if (prefs.vision) scope.launch { pictures() }
+        if (!access.readOnly && prefs.vision) scope.launch { pictures() }
         return START_NOT_STICKY
     }
 
@@ -237,12 +240,12 @@ class CallService : Service() {
             stopActions()
         }
         if (m.userText.isNotEmpty()) Call.transcript(true, m.userText)
-        if (!prefs.silent && m.agentText.isNotEmpty()) Call.transcript(false, m.agentText)
+        if (!Call.state.value.silent && m.agentText.isNotEmpty()) Call.transcript(false, m.agentText)
         if (m.turnDone || m.interrupted) {
             Call.state.value.lines.lastOrNull()?.takeIf { !it.fromUser && !it.closed }?.let {
                 trace("said: ${it.text}")
                 val words = Call.plain(it.text)
-                if (prefs.drawing && !prefs.silent && Call.state.value.written && words.length > 110) scope.launch { runCatching { agent.write(words) } }
+                if (!access.readOnly && prefs.drawing && !prefs.silent && Call.state.value.written && words.length > 110) scope.launch { runCatching { agent.write(words) } }
             }
             Call.endLine()
         }
@@ -387,7 +390,7 @@ class CallService : Service() {
         synchronized(this) { stopped = true }
         speech?.close()
         speech = null
-        if (chat == null && ::memory.isInitialized) memory.add(Call.state.value.lines.takeLast(20))
+        if (chat == null && ::memory.isInitialized && !access.readOnly) memory.add(Call.state.value.lines.takeLast(20))
         Call.update { CallState(controlReady = it.controlReady, error = error) }
         scope.cancel()
         socket?.close(1000, null)
