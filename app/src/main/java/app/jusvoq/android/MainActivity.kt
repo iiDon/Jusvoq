@@ -106,8 +106,8 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun readTestServer(i: Intent) {
-        if (BuildConfig.DEBUG && Build.HARDWARE in setOf("ranchu", "goldfish")) {
-            testServer = i.getStringExtra("ws")?.takeIf { it == "ws://127.0.0.1:8765" }
+        if (BuildConfig.DEBUG && Build.HARDWARE == "ranchu") {
+            testServer = i.getStringExtra("ws")?.takeIf { it == "ws://127.0.0.1:8765" || it == CallService.CHAT_FIXTURE }
         }
     }
 }
