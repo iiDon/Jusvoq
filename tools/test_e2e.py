@@ -108,6 +108,23 @@ class ChainBenchmarkTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("last[root=False", details)
         self.assertNotIn("PRIVATE", details)
 
+    async def test_hidden_observations_report_only_fixed_reasons(self):
+        hidden = "(Private or hidden screen. PRIVATE)"
+        start = AsyncMock(return_value={"ok": True, "done": ["a", "b"], "screen": "app: \n" + hidden})
+
+        async def poll(observed, timeout):
+            for note in ("Locked", "Jusvoq is open. Open the requested app first.", "Session changed",
+                         "keyboard is open", "PRIVATE", "PRIVATE"):
+                self.assertFalse(observed("app: \n" + note + "\n" + hidden))
+            return False
+
+        with patch.object(e2e, "report") as report, patch.object(e2e, "chain_foreground", return_value="other"):
+            self.assertFalse(await e2e.check_internet_chain(start, poll, "fixture"))
+        details = report.call_args.args[2]
+        self.assertIn("hidden=7", details)
+        self.assertIn("no_root=1 locked=1 own_app=1 changed=1 keyboard=1 other_hidden=2", details)
+        self.assertNotIn("PRIVATE", details)
+
     async def test_initial_markers_cannot_hide_failed_recheck_or_foreign_package(self):
         start = AsyncMock(return_value={"ok": True, "done": ['pressed "Internet"', 'pressed "PRIVATE"'],
                                         "screen": "app: com.android.settings.fake\nNetwork preferences\nAdd network"})

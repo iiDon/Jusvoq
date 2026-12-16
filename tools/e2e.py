@@ -555,16 +555,34 @@ def chain_press(receipt):
     return {"Network & internet": "network", "Internet": "internet"}.get(title, "other")
 
 
+def hidden_category(screen):
+    # Snapshot.describe emits a fixed note after the empty app header. Never log the note.
+    if not screen.startswith("app: \n"):
+        return "other_hidden"
+    note = screen.removeprefix("app: \n").partition("\n")[0]
+    if note.startswith("(Private or hidden screen."):
+        return "no_root"
+    return {
+        "Locked": "locked",
+        "Jusvoq is open. Open the requested app first.": "own_app",
+        "Session changed": "changed",
+        "keyboard is open": "keyboard",
+    }.get(note, "other_hidden")
+
+
 async def check_internet_chain(start, wait_for_screen, label):
     last = {}
     samples = hidden = empty = missing = settings = 0
     markers = {"preferences_only": 0, "add_only": 0, "both": 0, "neither": 0}
+    reasons = dict.fromkeys(("no_root", "locked", "own_app", "changed", "keyboard", "other_hidden"), 0)
 
     def observed(screen):
         nonlocal samples, hidden, empty, missing, settings
         samples += 1
         settings += screen.startswith("app: com.android.settings\n")
-        hidden += "(Private or hidden screen." in screen
+        if "(Private or hidden screen." in screen:
+            hidden += 1
+            reasons[hidden_category(screen)] += 1
         empty += "(no readable elements:" in screen
         missing += not screen
         last.update(root="Connected devices" in screen, network="Network & internet" in screen,
@@ -594,7 +612,7 @@ async def check_internet_chain(start, wait_for_screen, label):
     if accepted and complete and await wait_for_screen(observed, 12):
         report(True, label, f"presses={presses}")
         return True
-    counts = " ".join(f"{key}={value}" for key, value in markers.items())
+    counts = " ".join(f"{key}={value}" for key, value in (markers | reasons).items())
     report(False, label, f"foreground={chain_foreground()} accepted={accepted} complete={complete} "
            f"samples={samples} hidden={hidden} empty={empty} missing={missing} settings={settings} "
            f"presses={presses} {counts} initial[{initial}] last[{flags()}]")
