@@ -8,6 +8,8 @@ and manual takeover without the timeout drill.
 Use --bench-find with vision enabled to compare 30 matched pairs of missing-label
 searches on SideTest. Times include the local WebSocket and fake HTTP server.
 Use --bench-launch on API 33+ with the notification shortcut off and again on.
+Install matching debug and fixture builds. Dispatch-to-frame uses elapsed realtime
+on the emulator and measures buffer submission, not physical display or speech.
 The fixture declares notification access but never requests it. Start with it denied.
 Use --rtl when Jusvoq is in Arabic. Keep the emulator system language English.
 
@@ -214,6 +216,18 @@ async def takeover(start, *, fixture=False):
     report("stopped" in (r.get("error") or ""), "a touch stops the agent", r.get("error"))
 
 
+def launch_events():
+    log = adb("logcat", "-d", "-v", "raw", "-s", "JusvoqLaunch:D")
+    return [(kind, int(t)) for kind, t in re.findall(rb"(?m)^(dispatch|commit) (\d+)\r?$", log)]
+
+
+def frame_delay(events, after):
+    fresh = [(kind, t) for kind, t in events if t > after]
+    if [kind for kind, _ in fresh] != [b"dispatch", b"commit"] or fresh[1][1] <= fresh[0][1]:
+        raise RuntimeError("Missing or ambiguous launch frame evidence")
+    return (fresh[1][1] - fresh[0][1]) / 1_000_000
+
+
 async def benchmark_launch(start):
     import xml.etree.ElementTree as ET
     fixture = "app.jusvoq.fixture"
@@ -237,7 +251,7 @@ async def benchmark_launch(start):
     if sdk < 33 or not pending() or not version:
         raise RuntimeError("Expected API 33+, a debug build and pending notification permission")
     pid = adb("shell", "pidof", fixture).strip()
-    times = []
+    times, frames = [], []
     for i in range(31):
         adb("shell", "input", "keyevent", "KEYCODE_HOME")
         await asyncio.sleep(.6)
@@ -245,6 +259,7 @@ async def benchmark_launch(start):
             raise RuntimeError("Fixture process restarted")
         if not re.search(rb"mCurrentFocus=.*[Ll]auncher", adb("shell", "dumpsys", "window")):
             raise RuntimeError("Expected the emulator launcher before opening the fixture")
+        previous = max((t for _, t in launch_events()), default=0)
         began = time.perf_counter()
         response = await start("act", lines=['open "Jusvoq fixture"'])
         elapsed = (time.perf_counter() - began) * 1000
@@ -259,10 +274,14 @@ async def benchmark_launch(start):
             raise RuntimeError("Cold start during measured launch")
         if i:
             times.append(elapsed)
+            frames.append(frame_delay(launch_events(), previous))
+    frames.sort()
     times.sort()
     stats = f"API={sdk} build={version[1].decode()} watch={watch} n={len(times)} failures={30-len(times)}"
     if times:
         stats += f" p50={times[math.ceil(len(times)*.5)-1]:.1f}ms p95={times[math.ceil(len(times)*.95)-1]:.1f}ms"
+        stats += (f" dispatch_to_frame_p50={frames[math.ceil(len(frames)*.5)-1]:.1f}ms"
+                  f" dispatch_to_frame_p95={frames[math.ceil(len(frames)*.95)-1]:.1f}ms")
     report(len(times) == 30, "warm launch tool round trip", stats)
 
 
@@ -379,6 +398,8 @@ async def session(ws):
 
     ok = lambda r: r.get("ok") is True
     if BENCH_LAUNCH:
+        if not first:
+            raise RuntimeError("Reconnect invalidated launch benchmark")
         await open_fixture(wait_for_screen)
         await benchmark_launch(start)
         await finish_call()

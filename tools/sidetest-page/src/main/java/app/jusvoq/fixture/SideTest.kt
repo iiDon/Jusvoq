@@ -17,6 +17,16 @@ import androidx.compose.ui.unit.*
 class SideTest : ComponentActivity() {
     private var resized by mutableStateOf(false)
 
+    override fun onResume() {
+        super.onResume()
+        // Same device clock as debug dispatch. Submission precedes physical display.
+        val view = window.decorView
+        view.viewTreeObserver.registerFrameCommitCallback {
+            android.util.Log.d("JusvoqLaunch", "commit ${android.os.SystemClock.elapsedRealtimeNanos()}")
+        }
+        view.invalidate()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         resized = intent.getBooleanExtra("resize", false)
