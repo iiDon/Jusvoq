@@ -58,17 +58,21 @@ class Rest(BaseHTTPRequestHandler):
         self.send_header("content-type", "text/event-stream")
         self.end_headers()
 
-        def send(t):
-            chunk = {"candidates": [{"content": {"parts": [{"text": t}]}}]}
+        def send(t, *, final=False):
+            candidate = {"content": {"role": "model", "parts": [{"text": t}]}, "index": 0}
+            if final:
+                candidate["finishReason"] = "STOP"
+            chunk = {"candidates": [candidate]}
             self.wfile.write(f"data: {json.dumps(chunk)}\r\n\r\n".encode())
             self.wfile.flush()
 
         try:
             if "flash-lite" in self.path:
-                send('{"yes": true, "why": "fake"}')
+                send('{"yes": true, "why": "fake"}', final=True)
                 return
             planner_seen.append(text)
             if "endless" in text:
+                # Intentionally interrupted. Never signal a successful finish.
                 for _ in range(20):
                     send("wait 800\n")
                     time.sleep(0.8)
@@ -77,9 +81,9 @@ class Rest(BaseHTTPRequestHandler):
                 time.sleep(0.4)
                 send('ings"\nnote "first line ran while I was writing"\n')
                 time.sleep(2.5)  # the first line must run during this pause
-                send('click @"no such button"\npress home\n')
+                send('click @"no such button"\npress home\n', final=True)
             else:
-                send('done "battery page checked"')
+                send('done "battery page checked"', final=True)
         except OSError:
             pass
 

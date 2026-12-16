@@ -33,7 +33,7 @@ class Brain(http: OkHttpClient, private val prefs: Prefs, private val base: Stri
 
     private fun body(system: String, text: String, jpeg: String?, thinking: String, json: Boolean): String {
         val parts = JSONArray()
-        if (jpeg != null && (adapter == null || prefs.vision)) parts.put(JSONObject().put("inline_data", JSONObject().put("mime_type", "image/jpeg").put("data", jpeg)))
+        if (jpeg != null && prefs.vision) parts.put(JSONObject().put("inline_data", JSONObject().put("mime_type", "image/jpeg").put("data", jpeg)))
         parts.put(JSONObject().put("text", text))
         val gen = JSONObject().put("maxOutputTokens", if (json) 200 else 1500)
             .put("thinkingConfig", JSONObject().put("thinkingLevel", thinking))
@@ -58,41 +58,10 @@ class Brain(http: OkHttpClient, private val prefs: Prefs, private val base: Stri
             return
         }
         val other = if (model == prefs.fastModel) prefs.plannerModel else prefs.fastModel
-        try {
-            send(model, body, onText)
-        } catch (first: Busy) {
-            try { send(other, body, onText) } catch (_: Busy) { throw ActionFailed(first.message!!) }
-        }
-    }
-
-    private suspend fun send(model: String, body: String, onText: (String) -> Unit) = withContext(Dispatchers.IO) {
-        val call = http.newCall(
-            Request.Builder().url("$base/models/$model:streamGenerateContent?alt=sse")
+        geminiStream(http, model, other, request = { id ->
+            Request.Builder().url("$base/models/$id:streamGenerateContent?alt=sse")
                 .header("x-goog-api-key", geminiKey()).post(body.toRequestBody("application/json".toMediaType())).build()
-        )
-        val watcher = launch(start = CoroutineStart.UNDISPATCHED) { try { kotlinx.coroutines.awaitCancellation() } finally { call.cancel() } }
-        try {
-            call.execute().use { r ->
-                if (r.code in setOf(429, 500, 502, 503, 504)) throw Busy("model $model answered HTTP ${r.code} (busy, or the key's limit is used up)")
-                if (!r.isSuccessful) throw ActionFailed("model $model answered HTTP ${r.code}")
-                val source = r.body.source()
-                while (true) {
-                    val line = source.readUtf8Line() ?: break
-                    if (!line.startsWith("data:")) continue
-                    val parts = JSONObject(line.drop(5)).optJSONArray("candidates")?.optJSONObject(0)
-                        ?.optJSONObject("content")?.optJSONArray("parts") ?: continue
-                    for (i in 0 until parts.length()) {
-                        val p = parts.getJSONObject(i)
-                        if (!p.optBoolean("thought")) p.optString("text").takeIf(String::isNotEmpty)?.let(onText)
-                    }
-                }
-            }
-        } catch (_: IOException) {
-            ensureActive() // cancelled on purpose
-            throw ActionFailed("no connection to $model")
-        } finally {
-            watcher.cancel()
-        }
+        }, onText = onText)
     }
 
     private suspend fun once(model: String, body: String): JSONObject = withContext(Dispatchers.IO) {
@@ -108,7 +77,7 @@ class Brain(http: OkHttpClient, private val prefs: Prefs, private val base: Stri
                 if (!r.isSuccessful) {
                     throw ActionFailed("model $model answered HTTP ${r.code}")
                 }
-                JSONObject(text).optJSONArray("candidates")?.optJSONObject(0)?.optJSONObject("content") ?: throw Busy("model $model gave no answer")
+                geminiContent(JSONObject(text)) ?: throw Busy("model $model gave no answer")
             }
         } catch (_: IOException) {
             ensureActive()
@@ -150,31 +119,7 @@ class Brain(http: OkHttpClient, private val prefs: Prefs, private val base: Stri
     }
 
     private fun request(system: String, turns: List<Turn>, tools: JSONArray, jpeg: String?, model: String): String {
-        val contents = JSONArray()
-        turns.forEachIndexed { i, t ->
-            val c = JSONObject(t.content.toString())
-            val parts = c.optJSONArray("parts") ?: return@forEachIndexed
-            for (k in 0 until parts.length()) {
-                val p = parts.getJSONObject(k)
-                if (i < turns.lastIndex) p.optJSONObject("functionResponse")?.optJSONObject("response")?.let {
-                    if (it.has("screen")) it.put("screen", "(old screen, gone)")
-                }
-                // A signature belongs to the model that wrote it; another model gets the documented stand-in.
-                if (t.model != null && t.model != model && p.has("thoughtSignature")) p.put("thoughtSignature", "skip_thought_signature_validator")
-            }
-            if (i == turns.lastIndex && jpeg != null) {
-                parts.put(JSONObject().put("text", "[picture of the screen now]"))
-                parts.put(JSONObject().put("inline_data", JSONObject().put("mime_type", "image/jpeg").put("data", jpeg)))
-            }
-            contents.put(c)
-        }
-        return JSONObject()
-            .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", system))))
-            .put("contents", contents)
-            .put("tools", JSONArray().put(JSONObject().put("functionDeclarations", tools)))
-            .put("generationConfig", JSONObject().put("maxOutputTokens", 4000)
-                .put("thinkingConfig", JSONObject().put("thinkingLevel", if (prefs.deepThinking || model == prefs.fastModel) "medium" else "low")))
-            .toString()
+        return geminiRequest(system, turns, tools, jpeg, model, prefs.vision, prefs.deepThinking || model == prefs.fastModel)
     }
 
     /** What the user said, in their own words. Empty for noise. */
@@ -262,18 +207,10 @@ class Brain(http: OkHttpClient, private val prefs: Prefs, private val base: Stri
             coroutineScope {
                 val lines = Channel<String>(Channel.UNLIMITED)
                 val writer = launch {
-                    val buffer = StringBuilder()
+                    val commands = PlannerLines { lines.trySend(it) }
                     try {
-                        stream(prefs.plannerModel, body(plannerPrompt(), context, jpeg, "low", json = false)) { piece ->
-                            buffer.append(piece)
-                            while (true) {
-                                val nl = buffer.indexOf("\n")
-                                if (nl < 0) break
-                                lines.trySend(buffer.substring(0, nl))
-                                buffer.delete(0, nl + 1)
-                            }
-                        }
-                        if (buffer.isNotBlank()) lines.trySend(buffer.toString())
+                        stream(prefs.plannerModel, body(plannerPrompt(), context, jpeg, "low", json = false), commands::append)
+                        commands.finish()
                         lines.close()
                     } catch (e: ActionFailed) {
                         lines.close(e)
