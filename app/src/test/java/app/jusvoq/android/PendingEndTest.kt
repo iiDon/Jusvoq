@@ -1,0 +1,66 @@
+package app.jusvoq.android
+
+import org.junit.Assert.*
+import org.junit.Test
+
+class PendingEndTest {
+    private val end = PendingEnd()
+
+    @Test fun localCorrectionRepliesOnceAndServerCancellationDoesNotReply() {
+        var replies = 0
+        end.schedule(end.snapshot(), "cancelled") { replies++ }
+        end.cancel("cancelled")
+        end.correct()
+        assertEquals(0, replies)
+        end.schedule(end.snapshot(), "active") { replies++ }
+        end.correct()
+        end.correct()
+        assertEquals(1, replies)
+    }
+
+    @Test fun hangUpCapacityDoesNotAllowReplayingCancelledRequests() {
+        val ids = LiveRequestIds(1)
+        assertTrue(ids.claim("normal"))
+        assertFalse(ids.claim("overflow"))
+        assertTrue(ids.claim("cancelled", priority = true))
+        assertFalse(ids.claim("cancelled", priority = true))
+        assertTrue(ids.claim("end", priority = true))
+    }
+
+    @Test fun correctionDuringInferenceRejectsLateDecision() {
+        val old = end.snapshot()
+        end.invalidate()
+        assertNull(end.schedule(old, null))
+    }
+
+    @Test fun takeoverAfterPostingInvalidatesChatAndLive() {
+        for (id in listOf(null, "live")) {
+            val pending = end.schedule(end.snapshot(), id)!!
+            end.invalidate()
+            assertFalse(end.consume(pending))
+        }
+    }
+
+    @Test fun replacementCannotConsumeOldTicket() {
+        val old = end.schedule(end.snapshot(), "old")!!
+        end.invalidate()
+        val fresh = end.schedule(end.snapshot(), "new")!!
+        assertFalse(end.consume(old))
+        assertFalse(PendingEnd().consume(fresh))
+        assertTrue(end.consume(fresh))
+        assertFalse(end.consume(fresh))
+    }
+
+    @Test fun onlyMatchingCancellationWithdrawsEnd() {
+        val first = end.schedule(end.snapshot(), "first")!!
+        assertTrue(end.owns("first"))
+        assertFalse(end.owns("other"))
+        end.cancel("other")
+        assertNull(end.schedule(end.snapshot(), "duplicate"))
+        assertTrue(end.consume(first))
+        assertFalse(end.owns("first"))
+        val next = end.schedule(end.snapshot(), "next")!!
+        end.cancel("next")
+        assertFalse(end.consume(next))
+    }
+}

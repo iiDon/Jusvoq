@@ -7,6 +7,7 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -20,7 +21,7 @@ class Turn(val content: JSONObject, val model: String?)
  * The call without a voice: the user talks, a stronger text model hears the recording itself, works, and writes back.
  * The conversation is kept here word for word. Only old screens are thrown away, so it does not forget what was said.
  */
-class Chat(
+internal class Chat(
     private val scope: CoroutineScope,
     private val brain: Brain,
     private val agent: Agent,
@@ -28,7 +29,8 @@ class Chat(
     private val prefs: Prefs,
     private val speak: (String) -> Unit,
     private val trace: (String) -> Unit,
-    private val hangUp: () -> Unit,
+    private val pendingEnd: PendingEnd,
+    private val hangUp: (PendingEnd.Ticket) -> Unit,
 ) {
     private class Said(
         val parts: JSONArray,
@@ -51,6 +53,7 @@ class Chat(
 
     @Synchronized
     fun hear(pcm: ByteArray) {
+        pendingEnd.invalidate()
         scrolls.clear()
         val sound = Base64.encodeToString(Ears.wav(pcm), Base64.NO_WRAP)
         val part = JSONObject().put("inline_data", JSONObject().put("mime_type", "audio/wav").put("data", sound))
@@ -67,6 +70,7 @@ class Chat(
 
     @Synchronized
     private fun accept(request: SpeechDraft.Prepared, speech: SpeechDraft.Final?) {
+        pendingEnd.invalidate()
         val text = request.text
         show(text)
         if (request.stop) {
@@ -118,6 +122,7 @@ class Chat(
 
     @Synchronized
     fun stop() {
+        pendingEnd.invalidate()
         scrolls.clear()
         waiting.clear()
         work?.cancel()
@@ -189,6 +194,7 @@ class Chat(
         val tools = agent.tools(text = true)
         val before = if (readOnly) emptyList() else history()
         for (step in 1..40) {
+            val revision = pendingEnd.snapshot()
             val out = brain.chat(system, before + now, tools, agent.picture())
             // A correction during inference supersedes every pending tool, including hang-up.
             if (corrected()) {
@@ -205,7 +211,8 @@ class Chat(
             val text = all.filter { !it.optBoolean("thought") }.joinToString("") { it.optString("text") }.trim()
             val back = JSONArray()
             if (calls.any { it.optString("name") == "end_call" }) {
-                hangUp()
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                pendingEnd.schedule(revision, null)?.let(hangUp)
                 return text
             }
             for ((index, c) in calls.withIndex()) {

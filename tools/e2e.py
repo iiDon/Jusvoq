@@ -122,6 +122,8 @@ class Rest(BaseHTTPRequestHandler):
 async def session(ws):
     first = not hasattr(session, "seen")
     session.seen = True
+    if first:
+        session.resumed = asyncio.Event()
     setup = json.loads(await ws.recv())["setup"]
     await ws.send(json.dumps({"setupComplete": {}}).encode())  # the real server also uses binary frames
     waiting, notes, count = {}, asyncio.Queue(), {"audio": 0, "video": 0}
@@ -162,9 +164,41 @@ async def session(ws):
     async def content(**kw):
         await ws.send(json.dumps({"serverContent": kw}))
 
+    async def request_end(key):
+        # Hang-up normally closes the socket without a response. A replay may
+        # instead receive an explicit rejection, so register its ID either way.
+        waiting[key] = asyncio.get_running_loop().create_future()
+        call = {"id": key, "name": "end_call", "args": {}}
+        await ws.send(json.dumps({"toolCall": {"functionCalls": [call]}}))
+
+    async def still_active(label):
+        # Wait beyond the hang-up grace period before probing. An immediate
+        # screen request could itself supersede a pending hang-up.
+        await asyncio.sleep(0.9)
+        if task.done():
+            raise RuntimeError(f"socket closed during {label}")
+        result = await asyncio.wait_for(start("screen"), 8)
+        report(ok(result), label, result.get("error"))
+
     ok = lambda r: r.get("ok") is True
     if not first:
+        session.resumed.set()
         report(setup["sessionResumption"].get("handle") == "h1", "same conversation after goAway")
+        await still_active("pending hang-up invalidated by reconnect")
+        await request_end("end-before-drop")
+        await still_active("replayed hang-up ignored after reconnect")
+        await request_end("cancelled-end")
+        await asyncio.sleep(0.1)
+        await ws.send(json.dumps({"toolCallCancellation": {"ids": ["cancelled-end"]}}))
+        await still_active("cancelled hang-up keeps call active")
+        await request_end("corrected-end")
+        await asyncio.sleep(0.1)
+        response = waiting["corrected-end"]
+        await content(inputTranscription={"text": "لا، خلك معي"})
+        # The request is blocking, so correction must also release the model.
+        reply = await asyncio.wait_for(response, 4)
+        report(reply.get("ok") is False, "withdrawn hang-up gets a stopped response")
+        await still_active("spoken correction cancels pending hang-up")
         replay = await start("settings", request_id="before-drop", target="battery")
         report(replay.get("ok") is False and "Duplicate" in replay.get("error", ""),
                "completed request blocked after reconnect")
@@ -172,9 +206,19 @@ async def session(ws):
         report(cancelled.get("ok") is False and "Duplicate" in cancelled.get("error", ""),
                "cancelled request blocked after reconnect")
         await step("screen after reconnect", ok, "screen")
-        await ws.send(json.dumps({"toolCall": {"functionCalls": [{"id": "end", "name": "end_call", "args": {}}]}}))
+        def service_running():
+            return b".CallService" in adb("shell", "dumpsys", "activity", "services", "app.jusvoq.android.debug")
+
+        active_before = service_running()
+        await request_end("end")
         await asyncio.wait([task], timeout=12)
-        report(task.done(), "end_call hangs up")
+        # Android may tear the transport down before a WebSocket close handshake.
+        # A disconnect alone must not count as ending the foreground call.
+        for _ in range(20):
+            if not service_running():
+                break
+            await asyncio.sleep(.1)
+        report(active_before and task.done() and not service_running(), "end_call hangs up")
         DONE.set()
         return
 
@@ -315,8 +359,10 @@ async def session(ws):
     await content(interrupted=True)
     await ws.send(json.dumps({"sessionResumptionUpdate": {"newHandle": "h1", "resumable": True}}))
     await asyncio.sleep(0.3)
+    await request_end("end-before-drop")
     await ws.send(json.dumps({"goAway": {"timeLeft": "1s"}}))
     await asyncio.wait([task], timeout=10)
+    await asyncio.wait_for(session.resumed.wait(), 15)
 
 
 async def guarded(ws):

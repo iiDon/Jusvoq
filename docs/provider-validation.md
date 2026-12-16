@@ -17,7 +17,7 @@ A synthetic stream emits a complete scroll command and an unfinished tail before
 
 ProviderHttpTest covers the complete JSON transport for OpenAI, Claude, Kimi, Qwen Singapore and custom HTTPS. Synthetic 429, 503 and 307 responses fail after one attempt without exposing the body. Cancelling during a blocked read cancels the HTTP call and closes the response. A read failure after an otherwise valid tool payload cannot deliver a tool or trigger a retry. These local interceptors do not exercise TLS, server behavior or account limits.
 
-The Live emulator fixture sends a settings request, cancels another ID, resumes the socket and reuses both IDs. The client must reject both and accept a fresh screen request. Each call remembers up to 4,096 request IDs in memory, including cancellations. Missing IDs, IDs longer than 256 characters and requests beyond the limit are rejected. Stop and hang-up remain available. This protects against delivery of the same ID twice. A new ID for the same user intent still requires a fresh screen check by the model.
+The Live emulator fixture sends a settings request, cancels another ID, resumes the socket and reuses both IDs. The client must reject both and accept a fresh screen request. Each call remembers up to 4,096 request IDs, with 64 additional slots reserved for cancellation and hang-up IDs. Missing, oversized (over 256 characters), duplicate and over-limit IDs cannot trigger a model hang-up. Manual stop remains immediate. The fixture checks reconnect, replay, cancellation and a spoken correction during a delayed hang-up. This protects against delivery of the same ID twice. A new ID for the same user intent still requires a fresh screen check by the model.
 
 ## Live validation record
 
