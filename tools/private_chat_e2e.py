@@ -1,4 +1,4 @@
-"""Delayed Gemini chat exercise on an English disposable Android emulator.
+"""Delayed Gemini chat exercise on the English Jusvoq_QA emulator with no secure lock.
 
 Install the matching debug APK and SideTest. Select Android Settings as the
 only allowed app. Use python tools/private_chat_e2e.py with no credentials.
@@ -25,7 +25,8 @@ class Chat(BaseHTTPRequestHandler):
         # Hand the request to the verifier before releasing the delayed response.
         payload = json.loads(self.rfile.read(int(self.headers["content-length"])))
         release = queue.Queue(maxsize=1)
-        self.server.calls.put((payload, release))
+        sent = threading.Event()
+        self.server.calls.put((payload, release, sent))
         try:
             status = release.get(timeout=20)
         except queue.Empty:
@@ -37,6 +38,8 @@ class Chat(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
+        self.wfile.flush()
+        sent.set()
 
 
 def settings():
@@ -77,7 +80,7 @@ def shade_boundary(server, pid):
     def probe(text, visible):
         adb("shell", "am", "broadcast", "-a", "app.jusvoq.android.ASK", "-p", APP,
             "--es", "text", text)
-        payload, release = server.calls.get(timeout=12)
+        payload, release, _ = server.calls.get(timeout=12)
         try:
             inspect(payload, visible)
             if not visible:
@@ -104,6 +107,70 @@ def shade_boundary(server, pid):
     assert replies(pid) == count + 2, "missing restored-screen reply"
 
 
+def require_qa():
+    if (adb("shell", "getprop", "ro.hardware").strip() != b"ranchu"
+            or adb("emu", "avd", "name").splitlines()[:1] != [b"Jusvoq_QA"]):
+        raise RuntimeError("Select the disposable Jusvoq_QA emulator")
+
+
+def require_nonsecure():
+    require_qa()
+    # API 37 no longer includes secure=false in the window policy dump.
+    user = adb("shell", "am", "get-current-user", timeout=3).strip()
+    types = adb("shell", "dumpsys lock_settings | grep CredentialType", timeout=3)
+    if user != b"0" or types.strip() != b"CredentialType: NONE":
+        raise RuntimeError("A verified nonsecure QA lock is required")
+
+
+def wait_for_power(state):
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        power = adb("shell", "dumpsys", "power", timeout=3)
+        if any(line.strip() == b"mWakefulness=" + state for line in power.splitlines()):
+            return
+        time.sleep(.2)
+    raise AssertionError("expected QA power state unavailable")
+
+
+def sleep_boundary(server, pid):
+    require_nonsecure()
+    wait_for_focus(b"com.android.settings")
+    count = replies(pid)
+    adb("shell", "am", "broadcast", "-a", "app.jusvoq.android.ASK", "-p", APP,
+        "--es", "text", "fixtureSleep")
+    payload, release, sent = server.calls.get(timeout=12)
+    try:
+        try:
+            inspect(payload, visible=True)
+            adb("shell", "input", "keyevent", "KEYCODE_SLEEP", timeout=3)
+            wait_for_power(b"Asleep")
+        finally:
+            release.put(200)
+        assert sent.wait(4), "delayed response was not sent"
+        time.sleep(1)
+        wait_for_power(b"Asleep")
+        assert replies(pid) == count, "private reply during sleep"
+        assert server.calls.empty(), "unexpected retry during sleep"
+    finally:
+        require_qa()
+        adb("shell", "input", "keyevent", "KEYCODE_WAKEUP", timeout=3)
+        wait_for_power(b"Awake")
+        require_nonsecure()
+        adb("shell", "wm", "dismiss-keyguard", timeout=3)
+    wait_for_focus(b"com.android.settings")
+    assert replies(pid) == count, "stale reply after wake"
+    adb("shell", "am", "broadcast", "-a", "app.jusvoq.android.ASK", "-p", APP,
+        "--es", "text", "fixtureAwake")
+    payload, release, _ = server.calls.get(timeout=12)
+    try:
+        inspect(payload, visible=True)
+        assert "fixtureAwake" in json.dumps(payload["contents"]), "unexpected previous request"
+    finally:
+        release.put(200)
+    time.sleep(1)
+    assert replies(pid) == count + 1 and server.calls.empty(), "unexpected response after wake"
+
+
 def exercise(server):
     adb("shell", "am", "start", "-W", "-n", APP + "/app.jusvoq.android.MainActivity",
         "--es", "ws", "ws://127.0.0.1:8765/chat")
@@ -119,7 +186,7 @@ def exercise(server):
             settings()
         adb("shell", "am", "broadcast", "-a", "app.jusvoq.android.ASK", "-p", APP,
             "--es", "text", "fixture" + str(index))
-        payload, release = server.calls.get(timeout=12)
+        payload, release, _ = server.calls.get(timeout=12)
         try:
             inspect(payload, visible=index != 1)
             if index in (0, 3):
@@ -134,12 +201,14 @@ def exercise(server):
         assert replies(pid) == min(index, 2), f"unexpected reply count at step {index}"
         assert server.calls.empty(), "unexpected retry"
     shade_boundary(server, pid)
+    sleep_boundary(server, pid)
     assert adb("shell", "pidof", APP).decode().strip() == pid
 
 
 def main():
-    if adb("shell", "getprop", "ro.hardware").strip() != b"ranchu":
-        raise RuntimeError("Use a disposable emulator")
+    if not __debug__:
+        raise RuntimeError("Assertions must be enabled")
+    require_nonsecure()
     before = memory_state()
     with ThreadingHTTPServer(("127.0.0.1", 28766), Chat) as server:
         server.calls = queue.Queue()
@@ -152,7 +221,7 @@ def main():
             adb("reverse", "--remove", "tcp:8766")
             server.shutdown()
     assert before == memory_state(), "unexpected persistent write"
-    print("6/6 private chat checks passed")
+    print("8/8 private chat checks passed")
 
 
 if __name__ == "__main__":
