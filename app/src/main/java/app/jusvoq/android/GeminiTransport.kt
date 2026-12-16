@@ -64,6 +64,8 @@ private fun JSONObject.singleCandidate(): JSONObject? {
 
 private fun JSONArray.checkedPart(index: Int): JSONObject {
     val part = optJSONObject(index) ?: throw ActionFailed("Invalid model part")
+    // Tool results come from the client, never from a model candidate.
+    if (part.has("functionResponse")) throw ActionFailed("Unexpected tool response")
     if (part.has("thought") && part.opt("thought") !is Boolean) throw ActionFailed("Invalid model part")
     if (part.has("text") && part.opt("text") !is String) throw ActionFailed("Invalid model part")
     return part
@@ -76,10 +78,15 @@ internal fun geminiContent(reply: JSONObject): JSONObject? {
     if (candidate.optString("finishReason") != "STOP") throw ActionFailed("Incomplete model response")
     val content = candidate.optJSONObject("content") ?: return null
     val parts = content.optJSONArray("parts") ?: throw ActionFailed("Invalid model response")
+    val ids = mutableSetOf<String>()
     for (i in 0 until parts.length()) {
         val part = parts.checkedPart(i)
         if (!part.has("functionCall")) continue
         val call = part.optJSONObject("functionCall") ?: throw ActionFailed("Invalid tool call")
+        if (call.has("id")) {
+            val id = call.opt("id") as? String
+            if (id.isNullOrBlank() || !ids.add(id)) throw ActionFailed("Invalid tool call ID")
+        }
         if (part.optBoolean("thought") || part.has("text") || (call.opt("name") as? String).isNullOrBlank() ||
             (call.has("args") && call.optJSONObject("args") == null)
         ) throw ActionFailed("Invalid tool call")
@@ -130,7 +137,7 @@ internal suspend fun geminiStream(
                     ensureActive()
                     val candidate = source.nextEvent().singleCandidate() ?: continue
                     val reason = candidate.optString("finishReason")
-                    if (reason.isNotEmpty() && reason != "STOP") throw ActionFailed("Incomplete model response")
+                    if (candidate.has("finishReason") && reason != "STOP") throw ActionFailed("Incomplete model response")
                     for (fragment in streamFragments(candidate)) {
                         ensureActive()
                         onText(fragment)

@@ -5,8 +5,8 @@ Run `./gradlew :app:testDebugUnitTest` from the repository root. ProviderParityT
 | Route | Offline evidence | Live checks |
 | --- | --- | --- |
 | Gemini Live | Blocking schema, batch validation, interruption, cancellation, replay and quota messages | Untested |
-| Gemini chat | Action schema, image omission, blocked feedback, ambiguous candidates, thought-tagged calls and trailing data | Untested |
-| Gemini streaming planner | Byte fragments including Arabic UTF-8, thought filtering, quota fallback, cancellation, early EOF, blocked feedback and candidate changes | Untested |
+| Gemini chat | Action schema, image omission, blocked feedback, ambiguous candidates, optional call ID validation, unexpected tool results, thought-tagged calls and trailing data | Untested |
+| Gemini streaming planner | Byte fragments including Arabic UTF-8, thought filtering, quota fallback, cancellation, early EOF, empty finish reasons, unexpected tool results, blocked feedback and candidate changes | Untested |
 | OpenAI | Action schema, tool round trip, text-only request, endpoint, refusal and choice-index checks | Untested |
 | Claude | Action schema, tool round trip, text-only request, endpoint | Untested |
 | Kimi | OpenAI-compatible schema, text-only request and endpoint | Untested |

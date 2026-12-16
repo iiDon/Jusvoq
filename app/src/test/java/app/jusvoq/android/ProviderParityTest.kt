@@ -94,7 +94,20 @@ class ProviderParityTest {
             reply(ok).also { it.getJSONArray("candidates").getJSONObject(0).put("index", 1) },
             reply(ok.replace(call, """$call,{"thought":true,"functionCall":{"name":"end_call"}}""")),
             reply(ok.replace(call, """$call,{"functionCall":{"name":"act","args":[]}}""")),
+            reply(ok.replace(call, """$call,{"functionResponse":{"name":"act","response":{}}}""")),
         )) assertThrows(ActionFailed::class.java) { geminiContent(invalid) }
+    }
+
+    @Test fun chatCallIdsAreOptionalButMustIdentifyOneCallWhenProvided() {
+        fun reply(ids: String) = """{"candidates":[{"finishReason":"STOP","content":{"parts":[$ids]}}]}"""
+        fun call(id: String) = """{"functionCall":{"name":"screen","id":$id}}"""
+        val first = call("\"one\"")
+        val second = call("\"two\"")
+        assertNotNull(geminiContent(reply("$first,$second")))
+        assertNotNull(geminiContent(reply("""$first,{"functionCall":{"name":"screen"}}""")))
+        for (id in listOf("\"one\"", "\" \"", "null", "42", "{}")) {
+            assertThrows(ActionFailed::class.java) { geminiContent(reply("$first," + call(id))) }
+        }
     }
 
     @Test fun blockedFeedbackCannotJoinCommandFragmentsOrTriggerFallback() {
@@ -250,6 +263,7 @@ class ProviderParityTest {
         for (invalid in listOf(
             "null", "42", """{"text":false}""", """{"thought":"false","text":"press home\n"}""",
             """{"functionCall":{"name":"end_call"}}""",
+            """{"functionResponse":null}""", """{"functionResponse":{"name":"act","response":{}}}""",
         )) {
             paths.clear()
             val last = """data: {"candidates":[{"content":{"parts":[{"text":"down\n"},$invalid]},"finishReason":"STOP"}]}""" + "\n\n"
@@ -271,6 +285,7 @@ class ProviderParityTest {
             "null", "{}", "[null]", "[42]", "[$suffix,null]", "[$suffix,$suffix]",
             """[{"index":1,"content":{"parts":[{"text":"down\n"}]}}]""",
             """[{"index":"0"}]""", """[{"index":null}]""",
+            """[{"finishReason":"","content":{"parts":[{"text":"down\n"}]}}]""",
         )) {
             paths.clear()
             val invalid = """data: {"candidates":$candidates}""" + "\n\n"
