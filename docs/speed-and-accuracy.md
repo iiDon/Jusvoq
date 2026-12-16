@@ -1,0 +1,27 @@
+# Speed and task accuracy
+
+[Freefall](https://github.com/walidboulanouar/freefall) separates fast decisions from planning and measures where time goes. On Android, try the least expensive route with enough evidence. All routes must respect the active session, cancellation and confirmation rules.
+
+| Evidence | Route | Check |
+| --- | --- | --- |
+| Complete standalone shortcut from text or final speech in idle control chat | Dispatch locally | No planner request. Check the resulting page or scroll receipt. |
+| Known full UI label | Ask for `find(target="Language", exact=true)` | Match normalized text on each observed screen. A duplicate on that screen needs clarification. No visual lookup. |
+| Visible icon or uncertain label | Use ordinary find with vision if available | Check fresh evidence. A miss on a text search cannot rule out an icon. |
+| Multiple steps or a correction | Plan with current evidence | Stop at a screen change and discard stale targets. Verify the outcome before reporting success. |
+
+## Reproduce the tool benchmark
+
+Use the English API 37 disposable emulator with the debug app, accessibility, vision and SideTest fixture enabled as described in [e2e.py](../tools/e2e.py). Run `python tools/e2e.py --bench-find` with the fake providers. Record the commit, emulator API, device profile, vision state and failures. The fixture contains no matching label. After one warm-up for each mode the harness alternates which mode runs first in 30 pairs. It checks a negative result and fixture identity, then reports nearest-rank percentiles for successful WebSocket tool round trips and counts local HTTP requests.
+
+| API 37 debug, c33cb32 | Successful | HTTP requests | p50 | p95 |
+| --- | ---: | ---: | ---: | ---: |
+| Default find | 30/30 | 30 | 455.4 ms | 840.8 ms |
+| Exact find | 30/30 | 0 | 13.3 ms | 52.9 ms |
+
+This measures the cost of the visual fallback on a miss. A visible match can already avoid inference. Live audio and video transport run separately. Run `python tools/e2e.py` to check successful English and Arabic lookups, subsequent taps and settings content. The settings check exercises the executor directly. Unit tests cover phrase routing.
+
+## Next measurements
+
+- [#75](https://github.com/iiDon/Jusvoq/issues/75) Record final input, dispatch, first visible change and verified completion on the same monotonic clock. Report device and build, cold and warm runs separately, p50, p95, sample count and failures. A dispatch log alone cannot establish visible latency.
+- [#6](https://github.com/iiDon/Jusvoq/issues/6) Replay equivalent Arabic and English goals with identical starting screens for each model. Include an explicit request, a correction, a duplicate label, a missing target and an interruption. Score the final state, unnecessary tool calls and unwanted actions separately.
+- [#10](https://github.com/iiDon/Jusvoq/issues/10) Compare adapters using the same scenarios. Record provider, model and transport. Keep untested combinations explicit. Store aggregate timings only, with no screen contents, audio, credentials or contact names.
