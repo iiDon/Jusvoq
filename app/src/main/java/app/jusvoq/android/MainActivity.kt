@@ -167,6 +167,9 @@ private fun Home(state: CallState, server: String?, resumes: Int, p: Prefs, lang
     val mic = remember(resumes, refresh) {
         ctx.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
     }
+    val restrictedPackage = p.restrictedPackage
+    val preview = p.preview
+    val readOnly = preview || restrictedPackage != null
     val profile = remember(refresh) { Profile.current(p) }
     val key = remember(refresh, server) { server != null || p.providerKey.isNotEmpty() }
     val ready = key && mic && state.controlReady
@@ -224,7 +227,9 @@ private fun Home(state: CallState, server: String?, resumes: Int, p: Prefs, lang
                 letterSpacing = if (p.english) (-1).sp else 0.sp)
             Spacer(Modifier.height(9.dp))
             if (ready) {
-                Text(if (profile.guide) tr("Guidance only. You’re in control.", "إرشاد فقط، والتحكّم بيدك.")
+                Text(if (restrictedPackage != null) tr("Start the call, then open the selected app.", "ابدأ المكالمة ثم افتح التطبيق المحدّد.")
+                    else if (preview) tr("Ask for a plan without taking action.", "اطلب خطة دون تنفيذ الخطوات.")
+                    else if (profile.guide) tr("Guidance only. You’re in control.", "إرشاد فقط، والتحكّم بيدك.")
                     else tr("Try “Show me how to change my wallpaper.”", "جرّب تقول «ورّني كيف أغيّر الخلفية»"),
                     style = MaterialTheme.typography.bodyLarge, color = colors.onSurfaceVariant, textAlign = TextAlign.Center)
             } else {
@@ -265,16 +270,21 @@ private fun Home(state: CallState, server: String?, resumes: Int, p: Prefs, lang
                     SessionGlyph(Glyph.Profile, 24.dp, colors.primary)
                     Column(Modifier.weight(1f)) {
                         Text(profile.title(), maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Bold)
-                        Text(if (profile.guide) tr("Guide only", "إرشاد فقط") else tr("Phone control", "التحكّم بالجوال"),
+                        Text(if (readOnly) modeTitle(preview, restrictedPackage)
+                            else if (profile.guide) tr("Guide only", "إرشاد فقط") else tr("Phone control", "التحكّم بالجوال"),
                             color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
                     }
-                    Text(profile.reply.title(), color = colors.primary, style = MaterialTheme.typography.labelLarge)
+                    Text(if (readOnly && profile.reply == Reply.Silent) Reply.Captions.title() else profile.reply.title(), color = colors.primary, style = MaterialTheme.typography.labelLarge)
                     SessionGlyph(Glyph.Down, 18.dp, colors.onSurfaceVariant)
                 }
             }
+            if (restrictedPackage != null) {
+                Text(displayIdentifier(restrictedPackage), style = MaterialTheme.typography.bodySmall,
+                    color = colors.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp))
+            }
             if (ready) {
                 Spacer(Modifier.height(14.dp))
-                Surface({ CallService.start(ctx, server) }, shape = CircleShape, color = Color(0xff1254df)) {
+                Surface({ if (!Call.active) CallService.start(ctx, server) }, shape = CircleShape, color = Color(0xff1254df)) {
                     Row(Modifier.fillMaxWidth().background(Brush.linearGradient(listOf(Color(0xff246bfa), Color(0xff104dd2))))
                         .heightIn(min = 68.dp).padding(12.dp), verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally)) {
@@ -347,7 +357,7 @@ private fun ErrorPanel(message: String) {
 @Composable
 private fun Session(s: CallState, p: Prefs) {
     val ctx = LocalContext.current
-    val silent = remember { p.silent }
+    val silent = s.silent && !Call.access.readOnly
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var draft by remember { mutableStateOf("") }
     val canSend = draft.isNotBlank() && s.phase != Phase.Connecting
@@ -406,6 +416,8 @@ private fun Session(s: CallState, p: Prefs) {
                   Note(when {
                       s.phase == Phase.Connecting -> tr("Preparing your session…", "نجهّز المكالمة…")
                       s.muted -> tr("Type below or unmute to speak.", "اكتب طلبك أو شغّل الميكروفون.")
+                      Call.restrictedPackage != null -> tr("Open your selected app for guidance.", "افتح التطبيق المحدّد للإرشاد.")
+                      Call.preview -> tr("Describe the task to preview its steps.", "صِف المهمة لمعاينة خطواتها.")
                       p.guide -> tr("Ask where to tap. You stay in control.", "اسأل وين تضغط، والتحكّم بيدك.")
                       else -> tr("Say something or type below.", "تكلّم أو اكتب طلبك بالأسفل.")
                   })
