@@ -117,6 +117,17 @@ class PlannerProviderTest {
         assertRejected(openAI(), """{"choices":[$openText]}""".replace("stop", "tool_calls"))
     }
 
+    @Test fun refusalOrUnexpectedChoiceCannotReleaseActions() {
+        fun reply(index: String, refusal: String) =
+            """{"choices":[{"index":$index,"finish_reason":"tool_calls","message":{"refusal":$refusal,"tool_calls":[$openTool]}}]}"""
+        for (refusal in listOf("\"declined\"", "false", "{}")) assertRejected(openAI(), reply("0", refusal))
+        for (index in listOf("1", "null", "\"0\"")) assertRejected(openAI(), reply(index, "null"))
+        for (refusal in listOf("null", "\"\"")) {
+            assertEquals(1, openAI().decodeBody(reply("0", refusal), true).getJSONArray("parts").length())
+        }
+        assertRejected(openAI(), """{"choices":[{"finish_reason":"stop","message":{"content":"press home","refusal":"blocked"}}]}""", false)
+    }
+
     @Test fun completeLookingPrefixCannotHideTrailingData() {
         for ((provider, body) in listOf(
             openAI() to """{"choices":[$openText]}""",

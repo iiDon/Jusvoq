@@ -218,8 +218,12 @@ internal class PlannerProvider(
             val choices = response.getJSONArray("choices")
             if (choices.length() != 1) throw ActionFailed("Expected one model response")
             val choice = choices.getJSONObject(0)
+            if (choice.has("index") && choice.opt("index") != 0) throw ActionFailed("Unexpected model choice")
             if (choice.optString("finish_reason") !in setOf("stop", "tool_calls")) throw ActionFailed("Incomplete model response")
             val msg = choice.getJSONObject("message")
+            if (!msg.isNull("refusal") && msg.stringField("refusal").isNotEmpty()) {
+                throw ActionFailed("Model declined the request")
+            }
             if (!msg.isNull("content")) parts.put(JSONObject().put("text", msg.stringField("content")))
             (msg.opt("reasoning_content") as? String)?.let { result.put("reasoning_content", it) }
             val calls = if (msg.isNull("tool_calls")) emptyList() else msg.getJSONArray("tool_calls").objects()
