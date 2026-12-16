@@ -8,6 +8,10 @@ internal object QuickRequest {
     private fun normalized(text: String) = text.lowercase().trim().trimEnd('.', '!')
         .replace(marks, "").replace('إ', 'ا').replace('أ', 'ا').replace(spaces, " ").trim()
 
+    fun followUp(text: String) = normalized(text) in setOf(
+        "again", "one more time", "a little more", "مرة ثانية", "مرة اخرى", "شوي زيادة"
+    )
+
     fun stop(text: String) = normalized(text) in setOf(
         "توقف", "وقف", "وقف التنفيذ", "الغ التنفيذ", "stop", "stop now", "cancel task"
     )

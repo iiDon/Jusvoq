@@ -30,8 +30,11 @@ class Chat(
     private val trace: (String) -> Unit,
     private val hangUp: () -> Unit,
 ) {
-    private class Said(val parts: JSONArray, val text: Deferred<String>, val command: String? = null)
+    private class Said(val parts: JSONArray, val text: Deferred<String>, val command: ScrollContext.Attempt? = null)
 
+    private val scrolls = ScrollContext(android.os.SystemClock::elapsedRealtime) {
+        runCatching { PhoneControl.instance?.scrollWindow() }.getOrNull()
+    }
     private val waiting = ArrayDeque<Said>()
     private val log = ArrayList<Line>() // this call so far
     private var work: Job? = null
@@ -40,7 +43,9 @@ class Chat(
 
     private fun words(t: String) = JSONObject().put("text", t)
 
+    @Synchronized
     fun hear(pcm: ByteArray) {
+        scrolls.clear()
         val sound = Base64.encodeToString(Ears.wav(pcm), Base64.NO_WRAP)
         val part = JSONObject().put("inline_data", JSONObject().put("mime_type", "audio/wav").put("data", sound))
         add(Said(JSONArray().put(part), scope.async {
@@ -58,9 +63,17 @@ class Chat(
             agent.stop()
             return
         }
-        val command = if (!busy) QuickRequest.command(text, prefs.guide) else null
+        val command = scrolls.begin(text, prefs.guide, busy)
+        if (command == null && QuickRequest.followUp(text)) {
+            Call.endLine()
+            Call.transcript(false, clarifyScroll())
+            Call.endLine()
+            return
+        }
         add(Said(JSONArray().put(words(text)), scope.async { text }, command))
     }
+
+    private fun clarifyScroll() = if (prefs.english) "Scroll up or down?" else "أمرّر لفوق أو لتحت؟"
 
     private fun show(t: String) {
         trace("heard: $t")
@@ -89,6 +102,7 @@ class Chat(
 
     @Synchronized
     fun stop() {
+        scrolls.clear()
         waiting.clear()
         work?.cancel()
         work = null
@@ -124,16 +138,21 @@ class Chat(
         fun listen(parts: JSONArray) {
             while (true) {
                 val s = next() ?: break
+                // A queued correction supersedes a repeat. Never pass the fragment to the model.
+                if (s.command?.repeat == true && (heard.isNotEmpty() || corrected())) continue
                 heard += s
                 for (i in 0 until s.parts.length()) parts.put(s.parts.get(i))
             }
         }
         val first = JSONArray()
         listen(first)
-        heard.singleOrNull()?.command?.let { line ->
+        heard.singleOrNull()?.command?.let { attempt ->
+            if (attempt.repeat && !scrolls.valid(attempt, prefs.guide)) return clarifyScroll()
+            val line = attempt.line
             val args = JSONObject().put("lines", JSONArray().put(line))
             val result = agent.run(ToolCall("", "act", args))
             val ok = result.optBoolean("ok")
+            scrolls.finish(attempt, ok && !prefs.guide)
             done += "$line: " + if (ok) "performed" else "blocked or unverified"
             return if (ok) SILENT else if (prefs.english) "I couldn't verify that step."
                 else "ما قدرت أتأكد من تنفيذ الخطوة."

@@ -70,9 +70,21 @@ class PhoneControl : AccessibilityService() {
         return super.onUnbind(intent)
     }
 
-    override fun onInterrupt() = Unit
+    @Volatile private var windowEpoch = Any()
+
+    internal fun scrollWindow(): ScrollWindow? {
+        val epoch = windowEpoch
+        if (isLocked()) return null
+        val root = rootInActiveWindow ?: return null
+        val app = root.packageName?.toString() ?: return null
+        if (app.isBlank() || app == packageName || root.windowId < 0 || epoch !== windowEpoch) return null
+        return ScrollWindow(app, root.windowId, epoch)
+    }
+
+    override fun onInterrupt() { windowEpoch = Any() }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
+        if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) windowEpoch = Any()
         if (event.packageName != packageName) lastChange = SystemClock.uptimeMillis()
     }
 

@@ -1,0 +1,49 @@
+package app.jusvoq.android
+
+internal data class ScrollWindow(val app: String, val id: Int, val epoch: Any)
+
+/** Only the most recent uninterrupted local request can arm a follow-up. */
+internal class ScrollContext(private val now: () -> Long, private val window: () -> ScrollWindow?) {
+    class Attempt(val line: String, val window: ScrollWindow?, val expires: Long? = null) {
+        val repeat get() = expires != null
+    }
+
+    private var pending: Attempt? = null
+    private var last: Attempt? = null
+
+    @Synchronized
+    fun clear() {
+        pending = null
+        last = null
+    }
+
+    @Synchronized
+    fun begin(text: String, guide: Boolean, busy: Boolean): Attempt? {
+        val previous = last
+        clear()
+        if (guide || busy) return null
+        if (QuickRequest.followUp(text)) {
+            if (previous == null || !matches(previous)) return null
+            pending = previous
+            return previous
+        }
+        val line = QuickRequest.command(text, false) ?: return null
+        val target = if (line == "scroll up" || line == "scroll down") window() else null
+        return Attempt(line, target).also { pending = it }
+    }
+
+    private fun matches(step: Attempt) =
+        step.window != null && step.window == window() && step.expires != null && now() < step.expires
+
+    @Synchronized
+    fun valid(step: Attempt, guide: Boolean) = !guide && pending === step && matches(step)
+
+    @Synchronized
+    fun finish(step: Attempt, success: Boolean) {
+        if (pending !== step) return
+        pending = null
+        if (success && step.window != null && step.window == window()) {
+            last = Attempt(step.line, step.window, now() + 15_000L)
+        }
+    }
+}
