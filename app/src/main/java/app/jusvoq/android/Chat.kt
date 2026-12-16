@@ -160,7 +160,8 @@ class Chat(
             val args = JSONObject().put("lines", JSONArray().put(line))
             val result = agent.run(ToolCall("", "act", args))
             val ok = result.optBoolean("ok")
-            scrolls.finish(attempt, ok && !prefs.guide)
+            val receipt = result.optJSONArray("done")?.optString(0)
+            scrolls.finish(attempt, ok && !prefs.guide && attempt.verified(receipt))
             done += "$line: " + if (ok) "performed" else "blocked or unverified"
             return if (ok) SILENT else if (prefs.english) "I couldn't verify that step."
                 else "ما قدرت أتأكد من تنفيذ الخطوة."

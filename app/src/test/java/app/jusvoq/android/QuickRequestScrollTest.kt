@@ -29,6 +29,24 @@ class QuickRequestScrollTest {
         }
     }
 
+    @Test fun unobservableSwipesNeverArmRepeats() {
+        val empty = emptyList<String>()
+        val rows = listOf("item")
+        for ((before, after) in listOf(empty to empty, empty to rows, rows to empty, rows to rows)) {
+            for (followUp in listOf("again", "مرة ثانية")) {
+                val step = begin("مرر تحت")!!
+                val receipt = ScrollReceipt.vertical("down", before, after)
+                context.finish(step, step.verified(receipt))
+                assertNull(begin(followUp))
+            }
+        }
+        val step = begin("scroll up")!!
+        assertFalse(step.verified(null))
+        assertFalse(step.verified(ScrollReceipt.confirmed("down")))
+        context.finish(step, step.verified(ScrollReceipt.vertical("up", rows, listOf("other"))))
+        assertEquals("scroll up", begin("مرة ثانية")!!.line)
+    }
+
     @Test fun repeatsOnlyTheLastSuccessfulDirection() {
         scroll()
         val repeat = begin("مرّة ثانية!")!!
