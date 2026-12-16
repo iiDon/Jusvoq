@@ -346,6 +346,7 @@ class CallService : Service() {
             }
             acting = call.id
         }
+        val guard = if (call.name == "screen") agent.readOnlyGuard() else null
         val job = scope.launch(start = CoroutineStart.LAZY) {
             phase(Phase.Acting)
             var result = JSONObject().put("error", "stopped by the user")
@@ -355,7 +356,7 @@ class CallService : Service() {
             } finally {
                 busyAt = SystemClock.elapsedRealtime()
                 // A call the server cancelled was already removed and wants no answer.
-                if (jobs.remove(call.id) != null) reply(call, result, from)
+                if (jobs.remove(call.id) != null) reply(call, result, from, guard)
                 if (Call.state.value.phase == Phase.Acting && jobs.isEmpty()) phase(Phase.Listening)
             }
         }
@@ -379,8 +380,13 @@ class CallService : Service() {
         socket?.send(LiveProtocol.text("[note] The user touched the screen and took over. Your actions were stopped. Wait for what they say."))
     }
 
-    private fun reply(call: ToolCall, result: JSONObject, from: WebSocket?) {
+    private fun reply(call: ToolCall, result: JSONObject, from: WebSocket?, guard: ReadOnlyTurn? = null) {
         val now = socket ?: return
+        if (guard != null) {
+            val observation = guard.liveResult(from, now, result) ?: return
+            now.send(LiveProtocol.toolResult(call, observation))
+            return
+        }
         // After a reconnect the server may not know the old call id, so tell it in words.
         now.send(if (now === from) LiveProtocol.toolResult(call, result) else LiveProtocol.text("[result of ${call.name}] $result"))
     }

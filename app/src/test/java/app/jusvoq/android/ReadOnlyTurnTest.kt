@@ -1,10 +1,38 @@
 package app.jusvoq.android
 
+import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
 
 class ReadOnlyTurnTest {
     private val selected = SessionAccess(restrictedPackage = "fixture.selected")
+
+    @Test fun liveObservationBelongsToTheOriginalSocketAndWindow() {
+        val socket = Any()
+        var epoch = Any()
+        val guard = ReadOnlyTurn(selected, { selected }) { epoch }
+        val original = JSONObject().put("screen", "fixture marker").put("ok", true)
+        assertSame(original, guard.liveResult(socket, socket, original))
+        assertNull(guard.liveResult(socket, Any(), original))
+        assertNull(guard.liveResult(null, socket, original))
+        epoch = Any()
+        val hidden = requireNotNull(guard.liveResult(socket, socket, original))
+        assertEquals(2, hidden.length())
+        assertFalse(hidden.getBoolean("ok"))
+        assertEquals("Screen unavailable", hidden.getString("screen"))
+        assertNull(guard.liveResult(socket, Any(), original))
+    }
+
+    @Test fun previewObservationDoesNotCrossReconnectOrSessionReplacement() {
+        val original = SessionAccess(preview = true)
+        var active = original
+        val guard = ReadOnlyTurn(original, { active }) { error("unexpected window lookup") }
+        val socket = Any()
+        val reply = JSONObject().put("screen", "fixture marker")
+        assertNull(guard.liveResult(socket, Any(), reply))
+        active = original.copy()
+        assertEquals("Screen unavailable", guard.liveResult(socket, socket, reply)?.getString("screen"))
+    }
 
     @Test fun switchingAwayInvalidatesDelayedResultsAndRetries() {
         var epoch = Any()
