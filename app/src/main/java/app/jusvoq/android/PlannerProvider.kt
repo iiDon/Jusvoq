@@ -208,7 +208,9 @@ internal class PlannerProvider(
                     else -> throw ActionFailed("Invalid model response")
                 }
             }
-            if (response.optString("stop_reason") == "tool_use" && ids.isEmpty()) throw ActionFailed("Missing tool call")
+            if ((response.optString("stop_reason") == "tool_use") != ids.isNotEmpty()) {
+                throw ActionFailed("Tool calls disagree with stop reason")
+            }
         } else {
             val choices = response.getJSONArray("choices")
             if (choices.length() != 1) throw ActionFailed("Expected one model response")
@@ -223,7 +225,9 @@ internal class PlannerProvider(
             if (!msg.isNull("content")) parts.put(JSONObject().put("text", msg.stringField("content")))
             (msg.opt("reasoning_content") as? String)?.let { result.put("reasoning_content", it) }
             val calls = if (msg.isNull("tool_calls")) emptyList() else msg.getJSONArray("tool_calls").objects()
-            if (choice.optString("finish_reason") == "tool_calls" && calls.isEmpty()) throw ActionFailed("Missing tool call")
+            if ((choice.optString("finish_reason") == "tool_calls") != calls.isNotEmpty()) {
+                throw ActionFailed("Tool calls disagree with finish reason")
+            }
             for (item in calls) {
                 if (item.has("type") && item.stringField("type") != "function") throw ActionFailed("Invalid tool call")
                 val fn = item.getJSONObject("function")

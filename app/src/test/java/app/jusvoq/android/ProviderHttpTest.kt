@@ -93,6 +93,25 @@ class ProviderHttpTest {
         }
     }
 
+    @Test fun contradictoryToolCompletionFailsOnceOnEveryAdapter() {
+        val request = JSONObject(payload.toString()).put("tools",
+            org.json.JSONArray("""[{"functionDeclarations":[{"name":"act"}]}]"""))
+        for (adapter in adapters) {
+            val attempts = AtomicInteger()
+            val http = fixture(200, attempts) { call ->
+                val reply = if (call.request().url.host == "api.anthropic.com")
+                    """{"stop_reason":"end_turn","content":[{"type":"tool_use","id":"a","name":"act","input":{}}]}"""
+                else """{"choices":[{"finish_reason":"stop","message":{"tool_calls":[{"id":"a","function":{"name":"act","arguments":"{}"}}]}}]}"""
+                reply.toResponseBody()
+            }
+            val error = assertThrows(ActionFailed::class.java) {
+                runBlocking { adapter.exchange(http, request, "fixture") }
+            }
+            assertTrue(error.message.orEmpty().startsWith("Tool calls disagree"))
+            assertEquals(1, attempts.get())
+        }
+    }
+
     @Test fun interruptedBodyCannotDeliverAnOtherwiseCompleteToolOrRetry() {
         val attempts = AtomicInteger()
         val http = fixture(200, attempts) { call ->

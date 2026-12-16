@@ -117,6 +117,20 @@ class PlannerProviderTest {
         assertRejected(openAI(), """{"choices":[$openText]}""".replace("stop", "tool_calls"))
     }
 
+    @Test fun textCompletionCannotAuthorizeToolCalls() {
+        for (reason in listOf("end_turn", "stop_sequence")) {
+            assertRejected(claude, """{"stop_reason":"$reason","content":[$claudeText,$claudeTool]}""")
+            val text = claude.decodeBody("""{"stop_reason":"$reason","content":[$claudeText]}""", true)
+            assertEquals(1, text.getJSONArray("parts").length())
+        }
+        fun reply(calls: String) = """{"choices":[{"finish_reason":"stop","message":{"content":"done","tool_calls":$calls}}]}"""
+        assertRejected(openAI(), reply("[$openTool]"))
+        for (empty in listOf("null", "[]")) {
+            val parts = openAI().decodeBody(reply(empty), true).getJSONArray("parts")
+            assertEquals("done", parts.getJSONObject(0).getString("text"))
+        }
+    }
+
     @Test fun onlyAssistantMessagesCanSupplyActionsWhenRoleIsPresent() {
         fun open(role: Any) = JSONObject("""{"choices":[{"finish_reason":"tool_calls","message":{"tool_calls":[$openTool]}}]}""")
             .apply { getJSONArray("choices").getJSONObject(0).getJSONObject("message").put("role", role) }
