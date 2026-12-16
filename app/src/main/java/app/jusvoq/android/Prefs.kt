@@ -50,6 +50,9 @@ class Prefs(context: Context) {
     var confirmRisky: Boolean
         get() = p.getBoolean("confirm", true)
         set(v) = p.edit { putBoolean("confirm", v) }
+    var autoAllowNotifications: Boolean
+        get() = p.getBoolean("autoAllowNotifications", false)
+        set(v) = p.edit { putBoolean("autoAllowNotifications", v) }
 
     var english: Boolean
         get() = p.getBoolean("english", java.util.Locale.getDefault().language != "ar")

@@ -173,6 +173,7 @@ internal fun PreferencesScreen(p: Prefs, close: () -> Unit) {
     var name by remember { mutableStateOf("") }
     val existingProfiles = remember { p.customProfiles() }
     var rememberCalls by remember { mutableStateOf(p.remember) }
+    var autoAllowNotifications by remember { mutableStateOf(p.autoAllowNotifications) }
     var speaker by remember { mutableStateOf(p.speaker) }
     var forgot by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
@@ -203,6 +204,7 @@ internal fun PreferencesScreen(p: Prefs, close: () -> Unit) {
             clean.applyTo(p)
             if (!rememberCalls && p.remember) Memory(ctx).clear()
             p.remember = rememberCalls
+            p.autoAllowNotifications = autoAllowNotifications
             p.speaker = speaker
         }.onSuccess { close() }.onFailure { failed = true }
     }
@@ -215,7 +217,9 @@ internal fun PreferencesScreen(p: Prefs, close: () -> Unit) {
     val canSave = key.none { it.code !in 33..126 } && valid && profile.planner.isNotBlank() && (!gemini || (profile.fast.isNotBlank() && (profile.text || profile.model.isNotBlank())))
     var discard by remember { mutableStateOf(false) }
     fun back() {
-        if (profile != initial || key.isNotEmpty() || forgetKey || rememberCalls != p.remember || speaker != p.speaker) {
+        if (profile != initial || key.isNotEmpty() || forgetKey || rememberCalls != p.remember ||
+            speaker != p.speaker || autoAllowNotifications != p.autoAllowNotifications
+        ) {
             discard = true
         } else close()
     }
@@ -312,6 +316,16 @@ internal fun PreferencesScreen(p: Prefs, close: () -> Unit) {
             }
             AnimatedVisibility(advanced) {
                 Group(tr("Advanced", "متقدّم")) {
+                    if (android.os.Build.VERSION.SDK_INT >= 33) {
+                        Toggle(
+                            tr("Automatically allow notifications", "السماح بالإشعارات تلقائيًا"),
+                            tr(
+                                "For all profiles, approve verified notification prompts at app launch. Android may still require your tap. Turning this off keeps existing permissions.",
+                                "وافق على طلبات الإشعارات الموثوقة عند فتح التطبيقات في كل الملفات. قد يطلب أندرويد موافقتك بنفسك. إيقاف الخيار لا يلغي الأذونات السابقة."
+                            ),
+                            autoAllowNotifications
+                        ) { autoAllowNotifications = it }
+                    }
                     if (gemini) {
                         Toggle(tr("Planner mode", "استخدام المخطط"), tr("Use separate requests instead of Gemini Live.", "استخدام طلبات منفصلة بدل الاتصال المباشر."), profile.text) { profile = profile.copy(text = it) }
                         if (!profile.text) ModelPicker(service, ModelRole.Planner, profile) { profile = it }

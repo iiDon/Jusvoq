@@ -1,0 +1,89 @@
+package app.jusvoq.android
+
+import android.Manifest.permission.POST_NOTIFICATIONS
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.SystemClock
+import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+
+internal fun isController(pkg: CharSequence?) = when (pkg?.toString()) {
+    "com.android.permissioncontroller", "com.google.android.permissioncontroller" -> true
+    else -> false
+}
+
+internal fun PhoneControl.notificationPending(target: String): Boolean {
+    if (Build.VERSION.SDK_INT < 33) return false
+    return try {
+        packageManager.checkPermission(POST_NOTIFICATIONS, target) != PackageManager.PERMISSION_GRANTED &&
+            packageManager.getPackageInfo(target, PackageManager.GET_PERMISSIONS)
+                .requestedPermissions?.contains(POST_NOTIFICATIONS) == true
+    } catch (_: PackageManager.NameNotFoundException) { false }
+}
+
+// Only called inline from openApp. No background listener or general permission-click tool.
+internal suspend fun PhoneControl.handleLaunchPrompt(label: String, target: String) {
+    val prefs = Prefs(this)
+    val deadline = SystemClock.uptimeMillis() + 1200
+    while (SystemClock.uptimeMillis() < deadline && Call.active && !prefs.guide &&
+        prefs.autoAllowNotifications && !isLocked()) {
+        val root = rootInActiveWindow ?: return
+        val owner = root.packageName?.toString() ?: return
+        if (owner == target) {
+            delay(75)
+            continue
+        }
+        if (!isController(owner)) return
+        val button = verifiedButton(root, owner, label) ?: return
+        val behind = windows.filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
+            .sortedByDescending { it.layer }.mapNotNull { it.root?.packageName?.toString() }
+            .firstOrNull { it != owner }
+        if (behind != target || !notificationPending(target)) return
+        currentCoroutineContext().ensureActive()
+        if (!button.refresh() || !button.isVisibleToUser || !button.isEnabled ||
+            rootInActiveWindow?.windowId != root.windowId || !Call.active || prefs.guide ||
+            !prefs.autoAllowNotifications || isLocked()) return
+        if (button.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+            repeat(20) {
+                delay(60)
+                if (rootInActiveWindow?.packageName == target && !notificationPending(target)) return
+            }
+        }
+        return
+    }
+}
+
+@Suppress("DiscouragedApi") // The resource belongs to Android's controller, not this APK.
+private fun PhoneControl.verifiedButton(
+    root: AccessibilityNodeInfo, owner: String, label: String
+): AccessibilityNodeInfo? {
+    val resources = try {
+        val info = packageManager.getApplicationInfo(owner, 0)
+        if (info.flags and ApplicationInfo.FLAG_SYSTEM == 0) return null
+        packageManager.getResourcesForApplication(info)
+    } catch (_: PackageManager.NameNotFoundException) { return null }
+    // Android's own localized template, never a substring or a model-supplied translation.
+    val namespace = "com.android.permissioncontroller"
+    val template = resources.getIdentifier("permgrouprequest_notifications", "string", namespace)
+    if (template == 0) return null
+    fun field(id: String) = root.findAccessibilityNodeInfosByViewId("$namespace:id/$id")
+        .singleOrNull { it.isVisibleToUser && it.packageName == owner && it.windowId == root.windowId }
+    val message = field("permission_message")?.text ?: return null
+    if (!matchesNotification(message.toString(), notificationText(resources.getString(template), label))) return null
+    return field("permission_allow_button")?.takeIf { it.isEnabled && it.isClickable }
+}
+
+internal fun notificationText(template: String, label: String): String {
+    // Some controller versions retain literal bold tags in the template.
+    val plain = template.replace("<b>", "").replace("</b>", "")
+    return if (plain.contains("%1\$s")) plain.replace("%1\$s", label) else ""
+}
+
+internal fun matchesNotification(actual: String, expected: String): Boolean {
+    fun clean(value: String) = value.filterNot { it == '\u200e' || it == '\u200f' || it in '\u2066'..'\u2069' }
+    return expected.isNotBlank() && clean(actual) == clean(expected)
+}
