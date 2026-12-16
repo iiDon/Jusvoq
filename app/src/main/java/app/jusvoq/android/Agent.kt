@@ -198,21 +198,28 @@ class Agent(
     }
 
     /** The one way anything happens on the phone, whoever asked for it. */
-    private suspend fun execute(c: Command, beforeDispatch: (() -> Unit)? = null): String = hands.withLock {
-        currentCoroutineContext().ensureActive()
-        if (readOnly) throw ActionFailed("Read-only session")
-        policy.refusal(c, visionEnabled)?.let { throw ActionFailed(it) }
-        if (beforeDispatch != null) {
-            if (!Call.active || Call.access !== access) throw ActionFailed("Session ended")
-            beforeDispatch()
-        }
-        when (c.verb) {
-            "say" -> { showCaption(c.text); "said it" }
-            "done", "note" -> "ok"
-            else -> {
-                val clean = if (prefs.silent && c.ink != null) c.copy(ink = c.ink.copy(text = "")) else c
-                control().perform(clean, prefs.confirmRisky)
+    private suspend fun execute(
+        c: Command, beforeDispatch: (() -> Unit)? = null, timing: PlannerTiming? = null,
+    ): String {
+        timing?.queue()
+        return hands.withLock {
+            timing?.acquire()
+            currentCoroutineContext().ensureActive()
+            if (readOnly) throw ActionFailed("Read-only session")
+            policy.refusal(c, visionEnabled)?.let { throw ActionFailed(it) }
+            if (beforeDispatch != null) {
+                if (!Call.active || Call.access !== access) throw ActionFailed("Session ended")
+                beforeDispatch()
             }
+            timing?.dispatch()
+            when (c.verb) {
+                "say" -> { showCaption(c.text); "said it" }
+                "done", "note" -> "ok"
+                else -> {
+                    val clean = if (prefs.silent && c.ink != null) c.copy(ink = c.ink.copy(text = "")) else c
+                    control().perform(clean, prefs.confirmRisky)
+                }
+            }.also { timing?.returned() }
         }
     }
 
@@ -356,8 +363,8 @@ class Agent(
 
     private suspend fun delegate(t: Task) {
         val note = try {
-            brain.plan(t.text, apps(), look = { look() to picture() }, run = { command ->
-                timed({ true }) { execute(command) }
+            brain.plan(t.text, apps(), look = { look() to picture() }, run = { command, timing ->
+                timed({ true }) { execute(command, timing = timing) }
             }).also { t.state = "done" }
         } catch (e: CancellationException) {
             t.state = "stopped"

@@ -37,6 +37,19 @@ Two warmups check that unchanged English and Arabic drafts are reused. Each of 2
 
 The timer starts at final transcript processing and stops inside the action lock before executing the first tool. The harness verifies the destination separately. This measures local routing on synthetic text. Microphone capture, recognition, provider inference and visible rendering are outside the timer.
 
+## Inspect a delegated planner turn
+
+Debug builds emit one fixed-size `JusvoqPlanner` sample per turn to Android's bounded log buffer. A turn retains only its first timings. The sample contains durations in milliseconds and an outcome. Missing boundaries are `null`, so a cancellation before acquiring the action lock cannot be mistaken for zero wait.
+
+| Field | Interval |
+| --- | --- |
+| observationMs | Start of the turn through the screen read and optional image capture |
+| firstCommandMs | Entering the provider stream through parsing the first complete valid line, including notes or completion |
+| lockMs | First executor request through acquisition of the action mutex |
+| executorMs | First permitted command through its normal return, including any settling or confirmation wait |
+
+The provider interval includes client overhead, network time and any retries. The executor returning does not verify the destination. Check the foreground and expected page content separately. A later rejected line makes the turn fail even when its first action returned. These intervals omit gaps and may overlap other work. Use an independent end-to-end clock for totals.
+
 ## Next measurements
 
 - [#75](https://github.com/iiDon/Jusvoq/issues/75) Record final input, dispatch, first visible change and verified completion on the same monotonic clock. Report device and build, cold and warm runs separately, p50, p95, sample count and failures. A dispatch log alone cannot establish visible latency.
