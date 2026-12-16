@@ -4,6 +4,39 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class QuickRequestTest {
+    @Test fun mixedSystemLabelsAndPoliteRequestsRemainExact() {
+        mapOf(
+            "افتح لي إعدادات Wi-Fi" to "settings wifi",
+            "افتح إعدادات WiFi" to "settings wifi",
+            "افتح Bluetooth settings" to "settings bluetooth",
+            "افتح إعدادات Bluetooth" to "settings bluetooth",
+            "Open إعدادات الشاشة" to "settings display",
+            "افتح About phone" to "settings about",
+            "افتحلي الإعدادات" to "settings home",
+            "Please open Display settings." to "settings display",
+            "Open Wi‑Fi settings please!" to "settings wifi",
+            "لو سمحت افتح لي إعدادات اللغة" to "settings language",
+        ).forEach { (text, command) ->
+            assertEquals(text, command, QuickRequest.command(text, false))
+            assertNull(text, QuickRequest.command(text, true))
+            assertTrue(Lines.parse(command).acts)
+        }
+        listOf(
+            "افتح Wi-Fi", "افتح Bluetooth", "افتح About me", "افتح لي إعدادات Wi-Fi؟",
+            "افتح إعدادات Bluetooth وشغله", "لا تفتح Display settings",
+            "Please open settings for Maps", "Open إعدادات الشاشة and change brightness",
+            "افتح لي إعدادات WiFi لا أقصد Bluetooth", "Please go home", "Please open settings?",
+        ).forEach { assertNull(it, QuickRequest.command(it, false)) }
+    }
+
+    @Test fun finalMixedLabelReplacesAnEarlierPreparedPage() {
+        val draft = SpeechDraft { 0L }
+        draft.partial("افتح إعدادات Bluetooth")
+        val final = requireNotNull(draft.finish("افتح إعدادات Wi-Fi"))
+        assertFalse(final.reused)
+        assertEquals("settings wifi", final.request.command)
+    }
+
     @Test fun bilingualNavigationUsesOnlyExistingCommands() {
         mapOf(
             "مرّر للأسفل!" to "scroll down", "Scroll   UP." to "scroll up",
