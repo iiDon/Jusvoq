@@ -154,6 +154,10 @@ class Rest(BaseHTTPRequestHandler):
                     require_fixture()
                 send(json.dumps({"id": int(match[1]) if match else 0}), final=True)
                 return
+            if text.startswith("Question: fixture conflicting verdict\n"):
+                send('{"yes":false}')
+                send('{"yes":true}', final=True)
+                return
             if BENCH_PLANNER:
                 send("settings bat")
                 send('tery\ndone "navigation requested"', final=True)
@@ -873,6 +877,8 @@ async def session(ws):
     # find, check, draw
     await step("find", lambda r: r.get("found"), "find", target="Connected devices")
     await step("check through the fast model", lambda r: r.get("answer") == "yes", "check", question="Is this Settings?")
+    await step("reject conflicting verification answers", lambda r: r.get("ok") is False and "answer" not in r
+               and "Invalid model response" in r.get("error", ""), "check", question="fixture conflicting verdict")
     await step("draw marks", ok, "draw", lines=[
         'step 1 @"Network & internet" "افتح الشبكة" keep', 'step 2 @"Apps" "ثم التطبيقات" color=blue keep',
         'box @"Notifications" "الإشعارات" color=green keep', 'arrow @"Display & touch" "هنا الشاشة" color=red keep',
