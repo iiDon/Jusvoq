@@ -37,8 +37,7 @@ class Pointer(private val d: Float) {
     private var start = 0L
     private var time = 0L
     private var arc = true
-    private var landed = -1L // when the last ripple began
-    private var ripple = false // one is due on landing
+    private val tap = TapRipple()
     private var last = 0L // last time it had something to do
     private var drawing = false
     private var shown = 0L // when it last became visible
@@ -77,9 +76,8 @@ class Pointer(private val d: Float) {
         x = -1f
         y = -1f
         time = 0L
-        landed = -1L
+        tap.clear()
         away = true
-        ripple = false
         drawing = false
     }
 
@@ -95,7 +93,7 @@ class Pointer(private val d: Float) {
         cx = (sx + ex) / 2 + (if (far > 1) abs(ey - sy) / far * lift else 0f)
         cy = (sy + ey) / 2 - (if (far > 1) abs(ex - sx) / far * lift else 0f)
         arc = true
-        ripple = true
+        tap.startFlight()
     }
 
     /** Slides with a swipe, pressed down all the way. */
@@ -110,7 +108,7 @@ class Pointer(private val d: Float) {
         cx = (x1 + x2) / 2
         cy = (y1 + y2) / 2
         arc = false
-        ripple = false
+        tap.clear()
     }
 
     /** Follows the tip of a line that is being drawn. */
@@ -119,7 +117,7 @@ class Pointer(private val d: Float) {
         x += (tx - x) * 0.6f
         y += (ty - y) * 0.6f
         time = 0
-        ripple = false
+        tap.clear()
         drawing = true
         wake(SystemClock.uptimeMillis())
     }
@@ -156,7 +154,6 @@ class Pointer(private val d: Float) {
             x = ex
             y = ey
             time = 0
-            ripple = false
             last = now
         }
         if (time > 0) {
@@ -176,10 +173,10 @@ class Pointer(private val d: Float) {
             } else if (!arc) grow = 0.88f
             if (arc || u > JOIN + TAIL) trail(c, u)
             last = now
-            if (u >= 1f && ripple) { ripple = false; landed = now }
+            if (u >= 1f) tap.land(now)
             if (u >= 1f + TAIL) time = 0
         }
-        val r = if (animate && landed >= 0L) (now - landed) / 520f else -1f
+        val r = tap.progress(now, animate)
         if (r in 0f..1f) {
             ripple(c, r)
             if (r < 0.35f) grow *= 1 - 0.16f * sin(Math.PI * r / 0.35f).toFloat() // a small push
@@ -250,6 +247,33 @@ class Pointer(private val d: Float) {
         const val BLUE = 0xFF4DA3FF.toInt()
         const val VIOLET = 0xFF376BFF.toInt()
         const val PINK = 0xFF79C4FF.toInt()
+    }
+}
+
+/** A tap owns one ripple. A new gesture must never move that ripple to another target. */
+internal class TapRipple {
+    private var pending = false
+    private var landed = -1L
+
+    fun clear() {
+        pending = false
+        landed = -1L
+    }
+
+    fun startFlight() {
+        landed = -1L
+        pending = true
+    }
+
+    fun land(now: Long) {
+        if (!pending) return
+        pending = false
+        landed = now
+    }
+
+    fun progress(now: Long, animate: Boolean): Float {
+        if (!animate) clear()
+        return if (landed < 0L) -1f else (now - landed) / 520f
     }
 }
 
