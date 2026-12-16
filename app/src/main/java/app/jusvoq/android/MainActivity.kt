@@ -40,6 +40,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.LayoutDirection
@@ -441,12 +443,31 @@ private fun Session(s: CallState, p: Prefs) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 val size = Modifier.weight(1f).heightIn(min = if (compact) 48.dp else 62.dp)
                 val pad = PaddingValues(5.dp)
-                FilledTonalButton({ Call.update { it.copy(muted = !it.muted) } }, size, contentPadding = pad) {
-                    SessionGlyph(if (s.muted) Glyph.Muted else Glyph.Mic, label = if (s.muted) tr("Unmute", "تشغيل") else tr("Mute", "كتم"))
+                val micState = if (s.muted) tr("Muted", "مكتوم") else tr("Not muted", "غير مكتوم")
+                FilledTonalButton(
+                    onClick = { Call.update { it.copy(muted = !it.muted) } },
+                    modifier = size.semantics { stateDescription = micState },
+                    contentPadding = pad,
+                ) {
+                    SessionGlyph(
+                        if (s.muted) Glyph.Muted else Glyph.Mic,
+                        label = if (s.muted) tr("Unmute microphone", "إلغاء كتم الميكروفون")
+                            else tr("Mute microphone", "كتم الميكروفون"),
+                    )
                 }
-                if (!s.written) FilledTonalButton({ Call.flipSpeaker(ctx) }, size, contentPadding = pad) {
-                    SessionGlyph(if (s.speaker) Glyph.Speaker else Glyph.Phone, label = if (s.speaker)
-                        tr("Speaker", "مكبّر") else tr("Earpiece", "سماعة"))
+                if (!s.written) {
+                    val speakerState = if (s.speaker) tr("On", "مفعّل") else tr("Off", "متوقف")
+                    FilledTonalButton(
+                        onClick = { Call.flipSpeaker(ctx) },
+                        modifier = size.semantics { stateDescription = speakerState },
+                        contentPadding = pad,
+                    ) {
+                        SessionGlyph(
+                            if (s.speaker) Glyph.Speaker else Glyph.Phone,
+                            label = if (s.speaker) tr("Turn off speaker", "إيقاف مكبّر الصوت")
+                                else tr("Turn on speaker", "تشغيل مكبّر الصوت"),
+                        )
+                    }
                 }
                 Button({ CallService.stop(ctx) }, Modifier.weight(1.55f).heightIn(min = if (compact) 48.dp else 62.dp), contentPadding = pad,
                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xffc52c44), contentColor = Color.White)) {
