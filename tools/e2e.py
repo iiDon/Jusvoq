@@ -349,14 +349,22 @@ async def takeover(start, *, fixture=False):
 
 def launch_events():
     log = adb("logcat", "-d", "-v", "raw", "-s", "JusvoqLaunch:D")
-    return [(kind, int(t)) for kind, t in re.findall(rb"(?m)^(dispatch|commit) (\d+)\r?$", log)]
+    return [(kind, int(t)) for kind, t in re.findall(rb"(?m)^(dispatch|commit|settled|checked|skipped) (\d+)\r?$", log)]
 
 
 def frame_delay(events, after):
-    fresh = [(kind, t) for kind, t in events if t > after]
+    fresh = [(kind, t) for kind, t in events if t > after and kind in (b"dispatch", b"commit")]
     if [kind for kind, _ in fresh] != [b"dispatch", b"commit"] or fresh[1][1] <= fresh[0][1]:
         raise RuntimeError("Missing or ambiguous launch frame evidence")
     return (fresh[1][1] - fresh[0][1]) / 1_000_000
+
+
+def observation_delay(events, after, watch):
+    fresh = [(kind, t) for kind, t in events if t > after and kind != b"commit"]
+    expected = [b"dispatch", b"settled", b"checked" if watch else b"skipped"]
+    if [kind for kind, _ in fresh] != expected or not fresh[0][1] < fresh[1][1] <= fresh[2][1]:
+        raise RuntimeError("Missing, ambiguous or mismatched launch observation")
+    return (fresh[2][1] - fresh[1][1]) / 1_000_000
 
 
 def fixture_notifications_denied():
@@ -427,7 +435,7 @@ async def benchmark_launch(start):
 
     pid = process()
     context = launch_context()
-    times, frames = [], []
+    times, frames, observations = [], [], []
     previous = None
     for i in range(31):
         adb("shell", "input", "keyevent", "KEYCODE_HOME")
@@ -453,8 +461,10 @@ async def benchmark_launch(start):
         if i:
             times.append(elapsed)
             frames.append(frame_delay(events, previous))
+            observations.append(observation_delay(events, previous, watch))
         previous = max((t for _, t in events), default=0)
     frames.sort()
+    observations.sort()
     times.sort()
     stats = f"API={sdk} build={version[1].decode()} watch={watch} n={len(times)} failures={30-len(times)}"
     if times:
@@ -462,6 +472,8 @@ async def benchmark_launch(start):
         stats += f" p50={times[math.ceil(len(times)*.5)-1]/1e6:.1f}ms p95={p95/1e6:.1f}ms"
         stats += (f" dispatch_to_frame_p50={frames[math.ceil(len(frames)*.5)-1]:.1f}ms"
                   f" dispatch_to_frame_p95={frames[math.ceil(len(frames)*.95)-1]:.1f}ms")
+        stats += (f" observation_p50={observations[math.ceil(len(observations)*.5)-1]:.1f}ms"
+                  f" observation_p95={observations[math.ceil(len(observations)*.95)-1]:.1f}ms")
         if context != launch_context():
             raise RuntimeError("Launch environment changed during benchmark")
         stats += f" context={context} host_p95_ns={p95}"

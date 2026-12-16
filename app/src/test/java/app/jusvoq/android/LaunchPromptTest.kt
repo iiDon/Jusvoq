@@ -7,7 +7,7 @@ import org.junit.Test
 
 class LaunchPromptTest {
     @Test fun readyContentStopsIdlePollingButLeavesTimeForControllerVerification() {
-        val window = LaunchWindow(5000L, contentReady = true)
+        val window = LaunchWindow(5000L, firstContent = 5000L)
         for (settled in 250L..700L) {
             var now = 5000L + settled
             while (now < 5650L) {
@@ -23,6 +23,14 @@ class LaunchPromptTest {
         assertEquals(0L, window.pollDelay(5800L))
         assertTrue(window.open(6199L))
         assertFalse(window.open(6200L))
+    }
+
+    @Test fun screenReadOverlapsPollingButDoesNotShortenControllerVerification() {
+        val window = LaunchWindow(5200L, firstContent = 5000L)
+        assertEquals(50L, window.pollDelay(5650L))
+        assertEquals(0L, window.pollDelay(5700L))
+        assertTrue(window.open(6399L))
+        assertFalse(window.open(6400L))
     }
 
     @Test fun settlementConsumesTheObservationBudget() {

@@ -26,11 +26,11 @@ internal fun PhoneControl.notificationPending(target: String): Boolean {
 }
 
 /** Charge the launch settling time against the same observation window. */
-internal class LaunchWindow(start: Long, contentReady: Boolean = false) {
+internal class LaunchWindow(start: Long, firstContent: Long? = null) {
     private val end = start + 1200L
     // Keep one final observation after a 650 ms delayed prompt. A controller
     // already in front still gets the original deadline for verification.
-    private val pollUntil = if (contentReady) start + 700L else end
+    private val pollUntil = firstContent?.let { it + 700L } ?: end
 
     fun open(now: Long) = now < end
     fun pollDelay(now: Long) = (pollUntil - now).coerceIn(0L, 75L)
