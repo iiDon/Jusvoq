@@ -59,7 +59,7 @@ class ScreenReader(private val service: PhoneControl) {
 
     /** [keep] only for snapshots shown to the model; internal looks must not push those out. */
     @Synchronized
-    fun read(keep: Boolean = false): Snapshot {
+    fun read(keep: Boolean = false, afterNavigation: Boolean = false): Snapshot {
         val session = Call.access
         if (session.readOnly) {
             recent.clear()
@@ -72,6 +72,8 @@ class ScreenReader(private val service: PhoneControl) {
         val texts = StringBuilder()
         var app = ""
         var keyboard = false
+        val epoch = service.privateEpoch
+        var active: ActiveWindowProof? = null
         val windows = service.windows
         for (win in windows) { // front to back
             if (win.type == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY) continue
@@ -97,9 +99,20 @@ class ScreenReader(private val service: PhoneControl) {
                 if (win.isActive) return hidden("Jusvoq is open. Open the requested app first.")
                 continue
             }
+            if (afterNavigation && win.type == AccessibilityWindowInfo.TYPE_APPLICATION && !keyboard) {
+                // Two activities can share a package and overlap while one is leaving.
+                if (!win.isActive || !win.isFocused) continue
+                active = ActiveWindowProof(win.id, owner, epoch)
+            }
             if (app.isEmpty() || win.isActive) app = owner
             walk(root, false, w, h, out, texts, 0)
             if (out.size >= MAX) break
+        }
+        if (active != null) {
+            val current = service.rootInActiveWindow
+            if (current == null || !active.matches(current.windowId, current.packageName?.toString(), service.privateEpoch)) {
+                return hidden("", missingRoot = true)
+            }
         }
         // A lock or session change during traversal invalidates every row already collected.
         if (service.isLocked()) return hidden("Locked")

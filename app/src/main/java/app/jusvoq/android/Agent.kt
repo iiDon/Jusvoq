@@ -186,7 +186,7 @@ class Agent(
         val end = SystemClock.uptimeMillis() + if (afterNavigation) 2400L else 480L
         while (true) {
             if (afterNavigation && (!Call.active || Call.access !== access)) throw ActionFailed("Session ended")
-            val s = c.reader.read(keep = true)
+            val s = c.reader.read(keep = true, afterNavigation = afterNavigation)
             val remaining = end - SystemClock.uptimeMillis()
             if (s.readyForResponse(afterNavigation) || remaining <= 0) return s.describe()
             delay(minOf(120L, remaining))
