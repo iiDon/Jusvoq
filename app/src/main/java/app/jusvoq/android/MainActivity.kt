@@ -51,6 +51,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.net.toUri
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 
 class MainActivity : ComponentActivity() {
     private var testServer by mutableStateOf<String?>(null)
@@ -425,11 +426,29 @@ private fun Session(s: CallState, p: Prefs) {
                       else -> tr("Say something or type below.", "تكلّم أو اكتب طلبك بالأسفل.")
                   })
             } else {
-                LaunchedEffect(lines.lastOrNull()) {
-                    if (lines.isNotEmpty()) list.scrollToItem(lines.lastIndex)
+                // Freeze the reader's snapshot while away from the bottom. Even when the
+                // call's rolling transcript drops old lines, the visible text stays put.
+                var reading by remember(s.startedAt) { mutableStateOf<List<Line>?>(null) }
+                val latest by rememberUpdatedState(lines)
+                val displayed = reading ?: lines
+                val following = reading == null
+                LaunchedEffect(list, s.startedAt) {
+                    snapshotFlow {
+                        Triple(list.isScrollInProgress, list.lastScrolledBackward, list.canScrollForward)
+                    }.collect { (moving, backward, more) ->
+                        if (!more) reading = null
+                        else if (moving && backward && reading == null) reading = latest
+                    }
+                }
+                LaunchedEffect(following, displayed, this@BoxWithConstraints.constraints) {
+                    // A trailing anchor reaches the end even if one caption spans several screens.
+                    if (following && displayed.isNotEmpty()) {
+                        snapshotFlow { list.isScrollInProgress }.first { !it }
+                        if (reading == null) list.scrollToItem(displayed.size)
+                    }
                 }
                 LazyColumn(Modifier.weight(1f).fillMaxWidth(), list, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    items(lines) { line ->
+                    items(displayed) { line ->
                         Box(Modifier.fillMaxWidth(), contentAlignment = if (line.fromUser) Alignment.CenterEnd else Alignment.CenterStart) {
                             Surface(shape = RoundedCornerShape(22.dp),
                                 color = if (line.fromUser) colors.secondaryContainer else colors.surface) {
@@ -439,6 +458,12 @@ private fun Session(s: CallState, p: Prefs) {
                                     .semantics { stateDescription = speaker })
                             }
                         }
+                    }
+                    item { Spacer(Modifier.height(1.dp)) }
+                }
+                if (!following) {
+                    FilledTonalButton(onClick = { reading = null }) {
+                        Text(tr("Jump to latest", "انتقل إلى آخر رسالة"))
                     }
                 }
             }
