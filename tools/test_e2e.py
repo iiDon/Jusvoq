@@ -41,6 +41,28 @@ class SpeechEvidenceTest(unittest.TestCase):
 
 
 class ChainBenchmarkTest(unittest.IsolatedAsyncioTestCase):
+    def test_root_events_count_only_new_exact_categories_from_debug_pid(self):
+        old = b"active_null\nno_windows\n"
+        new = old + b"active_null\r\nno_candidate\nPRIVATE\nactive_unowned PRIVATE\nno_app_windows\n"
+        with patch.object(e2e, "adb", return_value=b"135\n"), patch.object(
+                subprocess, "run", side_effect=[Mock(stdout=old), Mock(stdout=new)]) as run:
+            summary = e2e.root_summary(e2e.root_events(), e2e.root_events())
+        self.assertEqual("Root observations active_null=1 active_unowned=0 no_windows=0 no_app_windows=1 no_candidate=1",
+                         summary)
+        self.assertIn("--pid=135", run.call_args.args[0])
+        self.assertIn("JusvoqRoot:D", run.call_args.args[0])
+
+    def test_unavailable_or_rotated_root_logs_are_inconclusive(self):
+        first = (b"135", ["active_null"])
+        for last in (None, (b"136", ["active_null"]), (b"135", []), (b"135", ["no_candidate"])):
+            self.assertEqual("Root observations unavailable", e2e.root_summary(first, last))
+        with patch.object(e2e, "adb", return_value=b"1 2"):
+            self.assertIsNone(e2e.root_events())
+        with patch.object(e2e, "adb", return_value=b"135"):
+            for failure in (OSError(), subprocess.TimeoutExpired("logcat", 5), subprocess.CalledProcessError(1, "logcat")):
+                with patch.object(subprocess, "run", side_effect=failure):
+                    self.assertIsNone(e2e.root_events())
+
     def test_receipt_only_exposes_allowlisted_primary_titles(self):
         for value, expected in [
                 ('pressed "Internet · PRIVATE"', 'internet'),

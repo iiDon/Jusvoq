@@ -661,6 +661,31 @@ async def check_back_twice(start, label):
     report(False, label, f"elapsed_ms={elapsed} accepted={accepted} complete={complete} " + " ".join(samples))
 
 
+ROOT_REASONS = ("active_null", "active_unowned", "no_windows", "no_app_windows", "no_candidate")
+
+
+def root_events():
+    """Read only fixed categories from the current debug process. Empty logs are valid."""
+    try:
+        pid = adb("shell", "pidof", "app.jusvoq.android.debug", timeout=3).strip()
+        if not pid.isdigit():
+            return None
+        log = subprocess.run([ADB, "logcat", "-d", "-v", "raw", "--pid=" + pid.decode(),
+                              "-s", "JusvoqRoot:D"], capture_output=True, check=True, timeout=5)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    allowed = {name.encode(): name for name in ROOT_REASONS}
+    return pid, [allowed[line] for line in log.stdout.splitlines() if line in allowed]
+
+
+def root_summary(before, after):
+    # A restart or a lost prefix makes the log delta ambiguous. Never affect the trial verdict.
+    if before is None or after is None or before[0] != after[0] or after[1][:len(before[1])] != before[1]:
+        return "Root observations unavailable"
+    events = after[1][len(before[1]):]
+    return "Root observations " + " ".join(f"{name}={events.count(name)}" for name in ROOT_REASONS)
+
+
 async def benchmark_chain(start, wait_for_screen, runs=30):
     for index in range(1, runs + 1):
         label = f"Internet chain {index}/{runs}"
@@ -822,7 +847,9 @@ async def session(ws):
     if BENCH_CHAIN:
         if not first:
             raise RuntimeError("Reconnect invalidated chain checks")
+        before = root_events()
         await benchmark_chain(start, wait_for_screen)
+        print(root_summary(before, root_events()))
         await finish_call()
         return
     if BENCH_PLANNER:
