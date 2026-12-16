@@ -74,6 +74,7 @@ def exercise(server):
     for correction in (
         "Open Battery settings, no, I meant…", "افتح إعدادات البطارية، لا، قصدي…",
         "Open Battery settings no I meant", "افتح إعدادات البطارية لا قصدي",
+        "Open Battery settings no I meant,", "افتح إعدادات البطارية لا قصدي،",
     ):
         begin_batch()
         ask(correction)
@@ -101,7 +102,7 @@ def main():
             adb("reverse", "--remove", "tcp:8766")
             server.shutdown()
     assert before == memory_state(), "unexpected persistent write"
-    print("6/6 chat batch checks passed")
+    print("8/8 chat batch checks passed")
 
 
 if __name__ == "__main__":
