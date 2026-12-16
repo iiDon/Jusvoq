@@ -104,6 +104,10 @@ class CorrectionPauseTest {
             "افتح إعدادات الشاشة" to "… لا، قصدي…",
             "Open Battery settings" to "…no, I meant,",
             "افتح إعدادات البطارية" to "…لا، قصدي،",
+            "Open Display settings" to ". No. I meant…",
+            "افتح إعدادات الشاشة" to ". لا. قصدي…",
+            "Open Battery settings" to "…no...I meant,",
+            "افتح إعدادات البطارية" to "، لا…قصدي،",
         )) {
             val draft = SpeechDraft { 0L }
             draft.partial(target)
@@ -116,7 +120,7 @@ class CorrectionPauseTest {
     }
 
     @Test fun standaloneCueNeedsClarificationButProseAndCompletedCorrectionsDoNot() {
-        for (cue in listOf("لا، قصدي…", "Actually I meant…", "أقصد...", "I mean…")) {
+        for (cue in listOf("لا، قصدي…", "Actually I meant…", "أقصد...", "I mean…", "No… I meant…", "لا. قصدي…")) {
             assertTrue(cue, SpeechDraft.Prepared(cue).unfinished)
         }
         for (text in listOf(
@@ -124,6 +128,7 @@ class CorrectionPauseTest {
             "افتح إعدادات الشاشة لا قصدي الصوت…", "Explain what I mean…",
             "Translate لا، قصدي…", "Open Settings I mean?", "Stop…",
             "Explain…no, I meant…", "اشرح… لا، قصدي…",
+            "Explain. No. I meant…", "اشرح. لا. قصدي…", "Open settings noI meant…",
         )) assertFalse(text, SpeechDraft.Prepared(text).unfinished)
     }
 }
