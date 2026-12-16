@@ -568,7 +568,7 @@ class PhoneControl : AccessibilityService() {
         if (previous.isNotEmpty() && previous == current) {
             throw ActionFailed("nothing moved: there is nothing more on the $dir side here. Try the opposite direction, or scroll another list with its #N")
         }
-        if (!flat) return ScrollReceipt.vertical(dir, previous, current)
+        if (!flat) return ScrollReceipt.vertical(dir, old.map { it.box.centerY() }, new.map { it.box.centerY() })
         return "scrolled $dir; the list now shows: " + new.map { it.label.substringBefore(" · ").take(30) }.distinct().take(8).joinToString(", ")
     }
 

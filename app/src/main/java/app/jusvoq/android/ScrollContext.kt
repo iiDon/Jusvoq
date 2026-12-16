@@ -4,9 +4,13 @@ package app.jusvoq.android
 internal object ScrollReceipt {
     fun confirmed(direction: String) = "scrolled $direction"
 
-    fun vertical(direction: String, before: List<*>, after: List<*>): String =
-        if (before.isNotEmpty() && after.isNotEmpty() && before != after) confirmed(direction)
-        else "swiped $direction, movement unverified. Inspect the screen before repeating."
+    // Labels can update and accessibility nodes can reorder without any vertical movement.
+    fun vertical(direction: String, beforeY: List<Int>, afterY: List<Int>): String =
+        if (beforeY.isNotEmpty() && afterY.isNotEmpty() && beforeY.sorted() != afterY.sorted()) {
+            confirmed(direction)
+        } else {
+            "swiped $direction, movement unverified. Inspect the screen before repeating."
+        }
 }
 
 internal data class ScrollWindow(val app: String, val id: Int, val epoch: Any)
