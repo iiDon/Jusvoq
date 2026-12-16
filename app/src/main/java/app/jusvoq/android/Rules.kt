@@ -10,6 +10,19 @@ object Rules {
         .replace(Regex("[أإآ]"), "ا").replace('ى', 'ي').replace('ة', 'ه')
         .replace(Regex("\\s+"), " ").trim()
 
+    /** A miss is -1. Multiple matching rows require clarification, even with identical labels. */
+    internal fun exactLabel(wanted: String, labels: List<String>): Int? {
+        val key = norm(wanted)
+        if (key.isEmpty()) return -1
+        var match = -1
+        for ((index, label) in labels.withIndex()) {
+            if (norm(label) != key) continue
+            if (match >= 0) return null
+            match = index
+        }
+        return match
+    }
+
     private fun words(vararg w: String) =
         Regex("(?<![\\p{L}\\p{N}])(?:ال)?(?:${w.joinToString("|") { Regex.escape(norm(it)) }})(?![\\p{L}\\p{N}])")
 

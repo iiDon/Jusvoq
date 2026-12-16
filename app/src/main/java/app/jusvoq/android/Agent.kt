@@ -117,7 +117,7 @@ class Agent(
             }
             "draw" -> draw(lines(a))
             "screen" -> JSONObject().put("ok", true).put("screen", look())
-            "find" -> find(a.optString("target"), a.optString("mark"), a.optString("label"), a.optString("list"))
+            "find" -> find(a.optString("target"), a.optString("mark"), a.optString("label"), a.optString("list"), a.optBoolean("exact"))
             "check" -> check(a.optString("question"))
             "say" -> {
                 showCaption(a.optString("text"))
@@ -219,9 +219,9 @@ class Agent(
         return JSONObject().put("ok", true).put("done", done)
     }
 
-    private suspend fun find(target: String, mark: String, label: String, list: String): JSONObject {
+    private suspend fun find(target: String, mark: String, label: String, list: String, exact: Boolean): JSONObject {
         if (guide && list.isNotBlank()) return failed("Guide mode searches visible items only")
-        if (target.isBlank()) return failed("find needs a target")
+        if (Rules.norm(target).isEmpty()) return failed("find needs a target")
         if (list.isNotBlank() && list.trim().removePrefix("#").toIntOrNull() == null) return failed("list must be #N")
         val c = control()
         var before = ""
@@ -241,13 +241,14 @@ class Agent(
             val candidates = if (bounds == null) shown.elements else shown.elements.filter {
                 !it.node.isScrollable && bounds.contains(it.box.centerX(), it.box.centerY())
             }
-            val i = Rules.pick(target, candidates.map { it.label })
+            val labelsOnPage = candidates.map { it.label }
+            val i = if (exact) Rules.exactLabel(target, labelsOnPage) else Rules.pick(target, labelsOnPage)
             val visual = pictureWords.containsMatchIn(target)
             val e = when {
                 i == null -> return failed("Several items match. Use a fresh #N or ask which item.")
                     .put("screen", text)
                 i >= 0 -> candidates[i]
-                !visionEnabled -> null
+                exact || !visionEnabled -> null
                 // A name in a long list is resolved locally. Avoid a network round trip per page.
                 !visual && candidates.any { it.label.isNotBlank() } && !guide && (row != null || page > 0) -> null
                 else -> {
@@ -270,7 +271,7 @@ class Agent(
                 }
                 // Marked right here, on exactly what was found: nothing is left to a second guess.
                 val shape = if (mark in setOf("circle", "box", "arrow")) mark else "circle"
-                val icon = if (pictureWords.containsMatchIn(target)) " icon" else ""
+                val icon = if (!exact && visual) " icon" else ""
                 val words = if (prefs.silent) "" else label.replace("\"", "").replace("\n", " ").trim().take(60)
                 val done = execute(Lines.parse("$shape #${e.id}$icon" + if (words.isEmpty()) "" else " \"$words\""))
                 return out.put("marked", done).put("note", policy.markFeedback())
@@ -411,7 +412,7 @@ class Agent(
 {"name":"act","description":"Run phone command lines in order. Returns what was done and the new screen.",$LINES},
 {"name":"draw","description":"Draw and write on the user's screen to explain or show where. Never acts.",$LINES},
 {"name":"screen","description":"List the elements on the screen now."},
-{"name":"find","description":"Find something by its name or by how it looks (for example: gear icon). Looks at the picture with a sharper eye than yours, and scrolls down the page until it is found. Returns its #N, or found=false.","parameters":{"type":"object","required":["target"],"properties":{"target":{"type":"string","description":"Its name, or its look with the word icon, in English or the user's language."},"mark":{"type":"string","enum":["circle","box","arrow"],"description":"Draw this on it at once. Always set it when the user wants to be shown the thing."},"label":{"type":"string","description":"Optional 1-4 words beside the mark."},"list":{"type":"string","description":"The #N of a sideways-list: search all of it, left and right, instead of going down the page."}}}},
+{"name":"find","description":"Find something by its name or by how it looks (for example: gear icon). Looks at the picture with a sharper eye than yours, and scrolls down the page until it is found. Returns its #N, or found=false.","parameters":{"type":"object","required":["target"],"properties":{"target":{"type":"string","description":"Its name, or its look with the word icon, in English or the user's language."},"exact":{"type":"boolean","description":"Match a complete label locally, ignoring case and Arabic spelling variants. Skip visual lookup."},"mark":{"type":"string","enum":["circle","box","arrow"],"description":"Draw this on it at once. Always set it when the user wants to be shown the thing."},"label":{"type":"string","description":"Optional 1-4 words beside the mark."},"list":{"type":"string","description":"The #N of a sideways-list: search all of it, left and right, instead of going down the page."}}}},
 {"name":"check","description":"Ask a fast verifier a yes/no question about the current screen.","parameters":{"type":"object","required":["question"],"properties":{"question":{"type":"string"}}}},
 {"name":"say","description":"Show a short message to the user on screen.","parameters":{"type":"object","required":["text"],"properties":{"text":{"type":"string"}}}},
 {"name":"task","description":"Task list and delegation.","parameters":{"type":"object","required":["op"],"properties":{"op":{"type":"string","enum":["delegate","add","status","stop"]},"text":{"type":"string"}}}},
