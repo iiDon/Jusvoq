@@ -4,6 +4,13 @@
 
 Jusvoq aims to help someone finish a phone task with a short spoken request. Keep the primary flow to one call button, preserve the choice between guidance and control, and keep providers directly connected to the device. The public issues below carry status and acceptance criteria. The project board is a working view for maintainers.
 
+## Product priorities
+
+1. **Speed.** Measure the time to the first correct visible action and to completion. Count model requests separately. Prefer local work for complete, unambiguous commands.
+2. **Task accuracy.** Check the destination and outcome. Keep a correction, refusal, duplicate match or stale screen from causing an unintended action. A faster wrong action fails the run.
+
+The [measurement plan](docs/speed-and-accuracy.md) separates tool benchmarks, device behavior and live model evaluations.
+
 ## 1 · Alpha 3
 
 [Milestone](https://github.com/iiDon/Jusvoq/milestone/1) · Baseline [Alpha 2](https://github.com/iiDon/Jusvoq/releases/tag/v0.2.0-alpha02)
