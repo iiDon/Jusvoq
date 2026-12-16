@@ -78,6 +78,13 @@ def exercise(server, rounds):
         for lang in samples:
             adb("shell", "am", "start", "-W", "-n", SIDE)
             assert SIDE.encode() in focus(), "fixture unavailable"
+            if not index:
+                # A final ellipsis withdraws an otherwise complete local draft.
+                assert event("stable-" + lang) and event("hesitate-" + lang)
+                wait(idle)
+                assert SIDE.encode() in focus(), "action after hesitation"
+                verify_change(previous, dispatches(), final=False)
+                assert not server.hit.is_set(), "unexpected HTTP connection"
             if index:
                 assert event("partial-" + lang)
                 assert event("cancel") and idle()

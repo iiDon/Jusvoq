@@ -7,12 +7,14 @@ internal class SpeechDraft(private val now: () -> Long) {
 
     class Prepared(val text: String) {
         val stop: Boolean
+        val unfinished: Boolean
         val repeat: Boolean
         val command: String?
 
         init {
             val match = QuickRequest.Match.from(text)
             stop = match.stop
+            unfinished = match.unfinished
             repeat = match.repeat
             command = match.command
         }
