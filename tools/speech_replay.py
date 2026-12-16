@@ -107,22 +107,24 @@ def exercise(server, rounds):
             if index:
                 samples[lang].append(ms)
             previous = current
-    # Keep the four destination checks outside the Display latency distribution.
-    for page, activity in (("network", b"NetworkDashboardActivity"),
-                           ("keyboard", b"AvailableVirtualKeyboardActivity")):
+    # Keep destination checks outside the Display latency distribution.
+    for partial, final, activity in (
+            ("partial", "network", b"NetworkDashboardActivity"),
+            ("partial", "keyboard", b"AvailableVirtualKeyboardActivity"),
+            ("stable", "revised", b"NetworkDashboardActivity")):
         destination = b"com.android.settings/com.android.settings.Settings$" + activity
         for lang in samples:
             adb("shell", "am", "start", "-W", "-n", SIDE)
             assert SIDE.encode() in focus(), "fixture unavailable"
-            assert event("partial-" + lang)
+            assert event(partial + "-" + lang)
             assert SIDE.encode() in focus(), "action before corrected destination"
             verify_change(previous, dispatches(), final=False)
-            assert event(page + "-" + lang)
+            assert event(final + "-" + lang)
             wait(idle)
             assert destination in focus(), "wrong corrected destination"
             current = dispatches()
             verify_change(previous, current, final=True)
-            assert not current[-1][2], "stale About draft reused"
+            assert not current[-1][2], "stale destination draft reused"
             assert not server.hit.is_set(), "unexpected HTTP connection"
             assert fixture_notifications_denied(), "fixture permission changed"
             previous = current
@@ -165,7 +167,7 @@ def main(rounds):
         p50, p95 = (times[math.ceil(rounds * q) - 1] for q in (.5, .95))
         print(f"{lang} corrected final to first dispatch n={rounds} p50={p50}ms p95={p95}ms")
     print(f"{4 * rounds} trials passed, zero failures, premature dispatches, fixture grants or HTTP connections")
-    print("4/4 corrected network and keyboard destinations passed without HTTP connections")
+    print("6/6 corrected network and keyboard destinations passed without HTTP connections")
 
 
 if __name__ == "__main__":

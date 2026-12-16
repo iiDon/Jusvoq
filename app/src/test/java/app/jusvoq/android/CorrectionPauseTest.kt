@@ -4,6 +4,42 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class CorrectionPauseTest {
+    @Test fun exactSettingsRevisionUsesOnlyTheReplacementInIdleControl() {
+        val context = ScrollContext({ 0L }) { null }
+        for ((start, suffix, expected) in listOf(
+            Triple("Open Display settings", ", no, I meant network settings", "network"),
+            Triple("افتح إعدادات الشاشة", "، لا، قصدي إعدادات الشبكة", "network"),
+            Triple("Open battery settings", ". Actually I meant إعدادات اللغة", "language"),
+            Triple("افتح إعدادات التطبيقات", "،لا،قصدي Display settings", "display"),
+            Triple("Open Wi-Fi settings", " no I meant sound settings", "sound"),
+        )) {
+            val draft = SpeechDraft { 0L }
+            draft.partial(start)
+            val final = requireNotNull(draft.finish(start + suffix))
+            assertFalse(final.reused)
+            assertFalse(final.request.unfinished)
+            assertEquals("settings $expected", final.request.command)
+            assertNull(context.begin(final.request, guide = true, busy = false))
+            assertNull(context.begin(final.request, guide = false, busy = true))
+            assertEquals("settings $expected", context.begin(final.request, guide = false, busy = false)?.line)
+            val paused = SpeechDraft.Prepared(start + suffix + "…")
+            assertTrue(paused.unfinished)
+            assertNull(paused.command)
+        }
+    }
+
+    @Test fun neverExtractASettingsPageFromAnAmbiguousOrCompoundCorrection() {
+        for (text in listOf(
+            "Open Settings no I meant display settings", "Open battery settings no I meant settings",
+            "Open battery settings no I meant battery settings", "Open battery settings no I meant display",
+            "Open battery settings no I meant display settings?", "Open battery settings no I meant display settings and change it",
+            "Open battery settings no I meant display settings no I meant sound settings",
+            "Tell me how to open battery settings no I meant display settings",
+            "Scroll down no I meant display settings", "افتح إعدادات الشاشة لا أقصد إعدادات الشبكة",
+            "افتح إعدادات الشاشة لا قصدي إعدادات الشبكة؟", "افتح إعدادات الشاشة لا قصدي إعدادات الشبكة وطف البيانات",
+        )) assertNull(text, SpeechDraft.Prepared(text).command)
+    }
+
     @Test fun commasCanSeparateCorrectionWordsWithoutWhitespace() {
         for (text in listOf("Open Settings,no,I meant…", "افتح الإعدادات،لا،قصدي…",
             "Scroll down،لا,أقصد", "افتح الإعدادات,actually،I mean", "لا،قصدي", "no,I meant")) {

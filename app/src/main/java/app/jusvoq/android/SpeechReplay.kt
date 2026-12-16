@@ -33,7 +33,8 @@ internal class SpeechReplay(private val chat: Chat) {
                 if (cycles.complete(cycle)) return false
             }
             "final-ar", "final-en", "hesitate-ar", "hesitate-en", "correct-ar", "correct-en",
-            "plain-ar", "plain-en", "network-en", "network-ar", "keyboard-en", "keyboard-ar" -> {
+            "plain-ar", "plain-en", "network-en", "network-ar", "keyboard-en", "keyboard-ar",
+            "revised-en", "revised-ar" -> {
                 val cycle = cycles.draft ?: return false
                 if (!cycles.complete(cycle)) return false
                 val suffix = when (event) {
@@ -43,6 +44,8 @@ internal class SpeechReplay(private val chat: Chat) {
                     "correct-ar" -> "، لا، قصدي…"
                     "plain-en" -> " no I meant"
                     "plain-ar" -> " لا قصدي"
+                    "revised-en" -> ", no, I meant network settings"
+                    "revised-ar" -> "، لا، قصدي إعدادات الشبكة"
                     else -> ""
                 }
                 chat.ask(cycle.finish(target + suffix) ?: return false)
