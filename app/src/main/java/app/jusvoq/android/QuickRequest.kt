@@ -109,7 +109,9 @@ internal object QuickRequest {
             "battery settings", "اعدادات البطارية" -> "settings battery"
             "notification settings", "اعدادات الاشعارات" -> "settings notifications"
             "sound settings", "اعدادات الصوت" -> "settings sound"
-            "wifi settings", "wi‑fi settings", "اعدادات wifi", "اعدادات wi-fi", "اعدادات wi‑fi", "wi-fi settings", "اعدادات الواي فاي" -> "settings wifi"
+            "wifi settings", "wi‑fi settings", "wi-fi settings", "wi fi settings",
+            "اعدادات wifi", "اعدادات wi-fi", "اعدادات wi‑fi", "اعدادات wi fi",
+            "اعدادات الواي فاي", "اعدادات الوايفاي" -> "settings wifi"
             "accessibility settings", "اعدادات امكانية الوصول" -> "settings accessibility"
             "storage settings", "phone storage settings", "اعدادات التخزين", "اعدادات مساحة التخزين" -> "settings storage"
             "date and time settings", "date & time settings", "اعدادات التاريخ والوقت", "اعدادات الوقت والتاريخ" ->
@@ -118,7 +120,8 @@ internal object QuickRequest {
             "default apps settings", "default app settings", "اعدادات التطبيقات الافتراضية" -> "settings default_apps"
             "network settings", "network & internet settings", "network and internet settings",
             "اعدادات الشبكة", "اعدادات الشبكة والانترنت" -> "settings network"
-            "on-screen keyboard settings", "onscreen keyboard settings",
+            "on-screen keyboard settings", "on‑screen keyboard settings",
+            "onscreen keyboard settings", "on screen keyboard settings",
             "اعدادات لوحة المفاتيح على الشاشة", "اعدادات لوحة المفاتيح الظاهرية" -> "settings keyboard"
             else -> null
         }
