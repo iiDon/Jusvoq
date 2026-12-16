@@ -28,17 +28,24 @@ class Chat(BaseHTTPRequestHandler):
         pass
 
     def do_POST(self):
+        if not self.path.endswith(":generateContent"):
+            # Private chat must never delegate to a streaming planner.
+            self.server.unexpected_route.set()
+            self.send_error(400)
+            return
         # Hand the request to the verifier before releasing the delayed response.
         payload = json.loads(self.rfile.read(int(self.headers["content-length"])))
         release = queue.Queue(maxsize=1)
         sent = threading.Event()
         self.server.calls.put((payload, release, sent))
         try:
-            status = release.get(timeout=20)
+            response = release.get(timeout=20)
         except queue.Empty:
             return
+        status = response if isinstance(response, int) else 200
+        part = response if isinstance(response, dict) else {"text": "Synthetic reply"}
         body = json.dumps({"candidates": [{"finishReason": "STOP", "content": {
-            "role": "model", "parts": [{"text": "Synthetic reply"}]}}]}).encode()
+            "role": "model", "parts": [part]}}]}).encode()
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
@@ -59,11 +66,16 @@ def replies(pid):
     return raw.splitlines().count(b"reply")
 
 
-def inspect(payload, visible, marker=SETTINGS_MARKER):
+def check_envelope(payload):
     tools = payload["tools"][0]["functionDeclarations"]
     assert {t["name"] for t in tools} == {"screen", "end_call"}, "unexpected tools"
     wire = json.dumps(payload, ensure_ascii=False)
     assert all(x not in wire for x in ("Stores", "Picked:", "inline_data", "inlineData", "image/jpeg"))
+    return wire
+
+
+def inspect(payload, visible, marker=SETTINGS_MARKER):
+    wire = check_envelope(payload)
     assert (marker in wire) == visible, "wrong observation scope"
     assert all(other not in wire for other in (EDITOR_MARKER, SETTINGS_MARKER) if other != marker)
     if not visible:
@@ -99,6 +111,34 @@ def probe(server, text, visible, marker=SETTINGS_MARKER):
         release.put(200)
     time.sleep(1)
     assert server.calls.empty(), "unexpected retry"
+
+
+def reject_delegation(server, pid):
+    settings()
+    count = replies(pid)
+    adb("shell", "am", "broadcast", "-a", "app.jusvoq.android.ASK", "-p", APP,
+        "--es", "text", "fixtureDelegation")
+    payload, release, _ = server.calls.get(timeout=12)
+    try:
+        inspect(payload, visible=True)
+    finally:
+        release.put({"functionCall": {"id": "forbidden", "name": "task",
+                                      "args": {"op": "delegate", "text": "Go home"}}})
+    followup, release, _ = server.calls.get(timeout=12)
+    try:
+        wire = check_envelope(followup)
+        assert SETTINGS_MARKER not in wire and EDITOR_MARKER not in wire
+        parts = followup["contents"][-1]["parts"]
+        assert len(parts) == 1
+        receipt = parts[0]["functionResponse"]
+        assert receipt["id"] == "forbidden" and receipt["name"] == "task"
+        result = receipt["response"]
+        assert result.get("ok") is False and set(result) == {"ok", "error"}
+        assert not server.unexpected_route.is_set()
+    finally:
+        release.put(200)
+    wait_for_focus(b"com.android.settings")
+    assert replies(pid) == count + 1 and server.calls.empty()
 
 
 def keyboard_boundary(server, pid):
@@ -285,6 +325,7 @@ def exercise(server, keyboard):
     shade_boundary(server, pid)
     sleep_boundary(server, pid)
     split_boundary(server, pid)
+    reject_delegation(server, pid)
     assert adb("shell", "pidof", APP).decode().strip() == pid
 
 
@@ -298,6 +339,7 @@ def main():
     before = memory_state()
     with ThreadingHTTPServer(("127.0.0.1", 28766), Chat) as server:
         server.calls = queue.Queue()
+        server.unexpected_route = threading.Event()
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
             adb("reverse", "tcp:8766", "tcp:28766")
@@ -308,8 +350,9 @@ def main():
                 adb("shell", "am", "force-stop", "app.jusvoq.fixture")
             adb("reverse", "--remove", "tcp:8766")
             server.shutdown()
+    assert not server.unexpected_route.is_set(), "unexpected provider route"
     assert before == memory_state(), "unexpected persistent write"
-    print("4/4 private keyboard checks passed" if args.keyboard else "11/11 private chat checks passed")
+    print("4/4 private keyboard checks passed" if args.keyboard else "12/12 private chat checks passed")
 
 
 if __name__ == "__main__":
