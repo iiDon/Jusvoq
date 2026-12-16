@@ -75,7 +75,11 @@ class PhoneControl : AccessibilityService() {
 
     @Volatile private var windowEpoch = Any()
 
+    @Volatile internal var privateEpoch = Any()
+        private set
+
     internal fun scrollWindow(): ScrollWindow? {
+        if (Call.access.readOnly) return null
         val epoch = windowEpoch
         if (isLocked()) return null
         val root = rootInActiveWindow ?: return null
@@ -84,9 +88,11 @@ class PhoneControl : AccessibilityService() {
         return ScrollWindow(app, root.windowId, epoch)
     }
 
-    override fun onInterrupt() { windowEpoch = Any() }
+    override fun onInterrupt() { windowEpoch = Any(); privateEpoch = Any() }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
+        if (event.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED ||
+            event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) privateEpoch = Any()
         if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) windowEpoch = Any()
         if (event.packageName != packageName) lastChange = SystemClock.uptimeMillis()
     }
@@ -144,7 +150,7 @@ class PhoneControl : AccessibilityService() {
             it.root?.packageName == packageName
     }
 
-    private fun canCapture() = Call.active && prefs.vision && !privateScreen() &&
+    private fun canCapture() = Call.active && !Call.access.readOnly && prefs.vision && !privateScreen() &&
         findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.isPassword != true
 
     /** Check on both sides of the asynchronous capture in case focus or consent changes. */
@@ -184,6 +190,7 @@ class PhoneControl : AccessibilityService() {
     suspend fun perform(c: Command, confirmRisky: Boolean): String {
         currentCoroutineContext().ensureActive()
         if (!Call.active) throw ActionFailed("Call ended")
+        if (Call.access.readOnly) throw ActionFailed("This session is read-only.")
         if (c.acts && prefs.guide) throw ActionFailed("Guide mode cannot act.")
         if (c.verb == "press" && c.text == "screenshot" && !canCapture()) throw ActionFailed("Screenshots unavailable.")
         if (isLocked() && c.acts) throw ActionFailed("Ask the user to unlock the phone.")
@@ -369,7 +376,7 @@ class PhoneControl : AccessibilityService() {
         return "opened ${apps[i].first}"
     }
 
-    fun launcherApps(): List<Pair<String, String>> = packageManager
+    fun launcherApps(): List<Pair<String, String>> = if (Call.active && Call.access.readOnly) emptyList() else packageManager
         .queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
         .map { it.loadLabel(packageManager).toString() to it.activityInfo.packageName }
         .distinct().sortedBy { it.first }

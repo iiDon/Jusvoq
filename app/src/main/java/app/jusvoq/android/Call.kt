@@ -8,6 +8,14 @@ enum class Phase { Idle, Connecting, Listening, Speaking, Acting }
 
 data class Line(val fromUser: Boolean, val text: String, val closed: Boolean = false)
 
+/** A new session is required to change the data or action boundary. */
+internal data class SessionAccess(
+    val preview: Boolean = false,
+    val restrictedPackage: String? = null,
+) {
+    val readOnly get() = preview || restrictedPackage != null
+}
+
 data class CallState(
     val phase: Phase = Phase.Idle,
     val muted: Boolean = false,
@@ -25,6 +33,9 @@ data class CallState(
 
 /** The one call this app can have, shared by the screen, the service and the overlay. */
 object Call {
+    @Volatile internal var access = SessionAccess()
+    val preview get() = access.preview
+    val restrictedPackage get() = access.restrictedPackage
     private val _state = MutableStateFlow(CallState())
     val state: StateFlow<CallState> = _state
 
@@ -40,7 +51,7 @@ object Call {
     /** Loudspeaker on or off, remembered for the next call. */
     fun flipSpeaker(context: android.content.Context) {
         update { it.copy(speaker = !it.speaker) }
-        Prefs(context).speaker = state.value.speaker
+        if (!access.readOnly) Prefs(context).speaker = state.value.speaker
     }
 
     /** Transcripts arrive in pieces: extend the last line while the same side is talking. */

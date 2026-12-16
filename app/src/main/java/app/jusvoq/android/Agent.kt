@@ -42,6 +42,8 @@ class Agent(
     private val memory: Memory,
     private val tellModel: (String) -> Unit,
 ) {
+    private val access = Call.access
+    internal val readOnly = access.readOnly
     private class Task(val id: Int, val text: String, var state: String)
 
     private val hands = Mutex() // one thing at a time, like a person's finger
@@ -56,6 +58,10 @@ class Agent(
     private fun apps() = installedApps
 
     fun systemPrompt(text: Boolean = false): String = buildString {
+        if (readOnly) {
+            append(ReadOnlyTools.prompt(access, prefs.english))
+            return@buildString
+        }
         val channel = if (text) AssistantInstructions.Channel.CHAT else AssistantInstructions.Channel.LIVE
         appendLine(AssistantInstructions.build(policy, channel, prefs.english, prefs.quiet, visionEnabled))
         appendLine("Now: ${ZonedDateTime.now()}")
@@ -70,14 +76,15 @@ class Agent(
         append(contextData)
     }
 
-    fun tools(text: Boolean = false) = policy.declarations(toolCatalog(), text, visionEnabled)
+    fun tools(text: Boolean = false) = if (readOnly) ReadOnlyTools.declarations(toolCatalog())
+        else policy.declarations(toolCatalog(), text, visionEnabled)
 
     /** The screen for a model that asks nothing first; a missing one must not stop the conversation. */
-    suspend fun seen(): String = try { look() } catch (e: ActionFailed) { e.message!! }
+    suspend fun seen(): String = try { look() } catch (e: ActionFailed) { if (readOnly) "Screen unavailable" else e.message!! }
 
     /** A written answer too long for the caption line. */
     suspend fun write(answer: String) {
-        if (Call.active && prefs.drawing && !prefs.silent && !Lines.requestsSecret(answer)) {
+        if (!readOnly && Call.active && prefs.drawing && !prefs.silent && !Lines.requestsSecret(answer)) {
             control().overlay.draw(Ink("answer", text = answer.take(4000)), emptyList())
         }
     }
@@ -98,6 +105,7 @@ class Agent(
 
     private suspend fun dispatch(call: ToolCall): JSONObject = try {
         currentCoroutineContext().ensureActive()
+        if (readOnly && !ReadOnlyTools.allowed(call.name)) throw ActionFailed("Read-only session. Explain the steps without executing.")
         val a = call.args
         if (PhoneControl.instance?.isLocked() == true) throw ActionFailed("The user must unlock the device first.")
         when (call.name) {
@@ -129,7 +137,7 @@ class Agent(
     } catch (e: CancellationException) {
         throw e
     } catch (e: ActionFailed) {
-        failed(e.message!!)
+        failed(if (readOnly) "Read-only session. No action taken." else e.message!!)
     } catch (e: BadLine) {
         failed(e.message!!)
     } catch (e: Exception) {
@@ -147,6 +155,13 @@ class Agent(
 
     /** The screen as the model sees it. A page that is still nearly empty gets a moment to load first. */
     private suspend fun look(): String {
+        if (readOnly) {
+            if (!Call.active || Call.access !== access) throw ActionFailed("Session ended")
+            val snapshot = control().reader.read(keep = false)
+            return ReadOnlyTools.screen(access, Call.access, snapshot.app) {
+                snapshot.elements.map { it.label }.filter { it.isNotBlank() }.joinToString("\n")
+            }
+        }
         val c = control()
         val end = SystemClock.uptimeMillis() + 480
         while (SystemClock.uptimeMillis() < end) {
@@ -167,6 +182,7 @@ class Agent(
     /** The one way anything happens on the phone, whoever asked for it. */
     private suspend fun execute(c: Command): String = hands.withLock {
         currentCoroutineContext().ensureActive()
+        if (readOnly) throw ActionFailed("Read-only session")
         policy.refusal(c, visionEnabled)?.let { throw ActionFailed(it) }
         when (c.verb) {
             "say" -> { showCaption(c.text); "said it" }
@@ -300,7 +316,7 @@ class Agent(
         }
     }
 
-    private val visionEnabled get() = prefs.vision
+    private val visionEnabled get() = !readOnly && prefs.vision
 
     suspend fun picture(): String? = if (!visionEnabled) null else withTimeoutOrNull(2500) { PhoneControl.instance?.screenshot() }?.let(::jpeg)
 

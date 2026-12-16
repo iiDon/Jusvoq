@@ -31,11 +31,17 @@ class ScreenReader(private val service: PhoneControl) {
     private val recent = ArrayDeque<Snapshot>()
 
     @Synchronized
-    fun element(id: Int): Element? = recent.firstNotNullOfOrNull { s -> s.elements.find { it.id == id } }
+    fun element(id: Int): Element? = if (Call.access.readOnly) null else recent.firstNotNullOfOrNull { s -> s.elements.find { it.id == id } }
 
     /** [keep] only for snapshots shown to the model; internal looks must not push those out. */
     @Synchronized
     fun read(keep: Boolean = false): Snapshot {
+        val session = Call.access
+        if (session.readOnly) {
+            recent.clear()
+            ids.clear()
+        }
+        session.restrictedPackage?.let { return readSelected(it, session) }
         if (service.isLocked()) return Snapshot("", emptyList(), "", "Locked")
         val (w, h) = service.screenSize()
         val out = ArrayList<Element>()
@@ -62,12 +68,87 @@ class ScreenReader(private val service: PhoneControl) {
             "phone is LOCKED: the user must unlock it".takeIf { service.isLocked() },
         ).joinToString("; ")
         val snap = Snapshot(app, out, texts.toString(), note)
-        if (keep) {
+        if (session !== Call.access) return Snapshot("", emptyList(), "", "Session changed")
+        if (Call.preview) ids.clear()
+        if (keep && !Call.preview) {
             recent.addFirst(snap)
             while (recent.size > 3) recent.removeLast()
         }
         return snap
     }
+
+    /** Text-only private sessions never share the normal node cache. Check every
+     * child before reading its own label, including embedded accessibility trees.
+     */
+    private fun readSelected(target: String, session: SessionAccess): Snapshot {
+        val hidden = Snapshot("", emptyList(), "", "Selected app unavailable")
+        val epoch = service.privateEpoch
+        val started = Call.state.value.startedAt
+        fun valid() = Call.active && Call.access === session &&
+            Call.state.value.startedAt == started && epoch === service.privateEpoch
+        return try {
+            if (!valid()) return hidden
+            val root = selectedRoot(target) ?: return hidden
+            val rows = mutableListOf<Element>()
+            val (w, h) = service.screenSize()
+            var budget = 1000
+            fun visit(node: AccessibilityNodeInfo, depth: Int): Boolean {
+                if (!valid() || node.packageName?.toString() != target || node.windowId != root.windowId) return false
+                if (!node.isVisibleToUser || node.isPassword || depth > 60) return true
+                val box = Rect().also(node::getBoundsInScreen)
+                val label = ownLabel(node).take(140)
+                if (label.isNotBlank() && box.intersects(0, 0, w, h)) {
+                    val index = rows.size + 1
+                    rows.add(Element(index, node, label, box, "#$index " + label.replace('\n', ' ')))
+                }
+                for (i in 0 until node.childCount) {
+                    if (--budget < 0 || rows.size >= MAX) break
+                    val child = node.getChild(i) ?: continue
+                    if (!visit(child, depth + 1)) return false
+                }
+                return true
+            }
+            if (!visit(root, 0) || selectedRoot(target)?.windowId != root.windowId || !valid()) hidden
+            else Snapshot(target, rows, rows.joinToString("\n") { it.label }, "Read-only text")
+        } catch (_: RuntimeException) {
+            hidden
+        }
+    }
+
+    private fun selectedRoot(target: String): AccessibilityNodeInfo? {
+        val (w, h) = service.screenSize()
+        val windows = service.windows
+        // Android may expose a separate microphone indicator inside the status bar.
+        // Only accept a corner window confined to the same verified System UI strip.
+        val bar = windows.firstNotNullOfOrNull { window ->
+            if (window.type != AccessibilityWindowInfo.TYPE_SYSTEM) return@firstNotNullOfOrNull null
+            Rect().also(window::getBoundsInScreen).takeIf {
+                it.top == 0 && it.left == 0 && it.right == w && it.height() in 1 until h / 8 &&
+                    window.root?.packageName == "com.android.systemui"
+            }
+        }
+        val scopes = windows.map { window ->
+            if (android.os.Build.VERSION.SDK_INT >= 33 && window.displayId != android.view.Display.DEFAULT_DISPLAY) return null
+            val root = window.root ?: return null
+            if (root.windowId != window.id) return null
+            val box = Rect().also(window::getBoundsInScreen)
+            val indicator = bar != null && bar.contains(box) && box.height() == bar.height() &&
+                box.width() <= bar.height() * 2 && (box.left == 0 || box.right == w)
+            val edge = indicator || (box.width() == w && box.height() < h / 8 && (box.top == 0 || box.bottom == h)) ||
+                (box.height() == h && box.width() < w / 8 && (box.left == 0 || box.right == w))
+            val kind = when (window.type) {
+                AccessibilityWindowInfo.TYPE_APPLICATION -> WindowScope.Kind.Application
+                AccessibilityWindowInfo.TYPE_SYSTEM -> WindowScope.Kind.System
+                AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY -> WindowScope.Kind.AccessibilityOverlay
+                else -> WindowScope.Kind.Other
+            }
+            WindowScope(window.id, root.packageName?.toString(), kind, window.isActive, window.isFocused,
+                !window.isInPictureInPictureMode && box.contains(w / 10, h / 10, w * 9 / 10, h * 9 / 10), edge)
+        }
+        val id = WindowScope.selected(target, service.packageName, service.isLocked(), scopes) ?: return null
+        return service.rootInActiveWindow?.takeIf { it.windowId == id && it.packageName?.toString() == target }
+    }
+
 
     private fun walk(
         n: AccessibilityNodeInfo, covered: Boolean, w: Int, h: Int,
