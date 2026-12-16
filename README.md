@@ -1,13 +1,25 @@
 <p align="center"><img src="brand/jusvoq/png/dark/icon-192.png" width="88" alt=""></p>
 <h1 align="center">Jusvoq</h1>
+<p align="center"><b>Available on Android · iOS coming soon</b></p>
 <p align="center">Ask out loud. See where to tap. Stay in the app you’re using.</p>
 <p align="center"><a href="README.ar.md">العربية</a> · <a href="https://github.com/iiDon/Jusvoq/releases">Download for Android</a> · <a href="#development">Development</a></p>
+
+![Jusvoq sends a demo message, opens YouTube, highlights Screen timeout and asks before uninstalling an app.](docs/images/demo-en.gif)
+
+*Edited Android emulator footage with scripted actions and condensed timing. The pointer and drawings come directly from Jusvoq. The chat runs locally. The uninstall demo stops at confirmation. [Static overview](docs/images/how-en.png).*
+
+![Voice and screen context go to the chosen provider. Jusvoq guides you or operates the phone. Stop a task without ending the call.](docs/images/how-en.png)
+
+<details>
+<summary>Arabic and English call screens</summary>
 
 <p align="center">
   <img src="docs/images/english.png" width="32%" alt="English call screen in light mode">
   &nbsp;&nbsp;
   <img src="docs/images/arabic.png" width="32%" alt="Arabic call screen in dark mode">
 </p>
+
+</details>
 
 Jusvoq is a Kotlin voice assistant for Android 11 and newer. Start a call, leave the app and ask for help in English or Arabic. A compact overlay keeps the session within reach. Jusvoq connects directly to the model provider you choose. There is no Jusvoq server.
 
