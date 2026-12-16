@@ -16,17 +16,31 @@ internal object QuickRequest {
         return Clarification(text, speak = !quiet)
     }
 
-    fun followUp(text: String) = normalized(text) in setOf(
+    private val repeats = setOf(
         "again", "one more time", "a little more", "مرة ثانية", "مرة اخرى", "شوي زيادة"
     )
 
-    fun stop(text: String) = normalized(text) in setOf(
+    private val stops = setOf(
         "توقف", "وقف", "وقف التنفيذ", "الغ التنفيذ", "stop", "stop now", "cancel task"
     )
 
-    fun command(text: String, guide: Boolean): String? {
-        if (guide) return null
-        return when (normalized(text)) {
+    @JvmInline
+    value class Match private constructor(private val key: String) {
+        val stop get() = key in stops
+        val repeat get() = key in repeats
+        val command get() = commandFor(key)
+
+        companion object {
+            fun from(text: String) = Match(normalized(text))
+        }
+    }
+
+    fun followUp(text: String) = Match.from(text).repeat
+    fun stop(text: String) = Match.from(text).stop
+    fun command(text: String, guide: Boolean): String? = if (guide) null else Match.from(text).command
+
+    private fun commandFor(key: String): String? {
+        return when (key) {
             "scroll up", "مرر لفوق", "مرر للاعلى", "مرر فوق" -> "scroll up"
             "scroll down", "مرر لتحت", "مرر للاسفل", "مرر تحت" -> "scroll down"
             "go home", "go to home screen", "افتح الشاشة الرئيسية", "ارجع للشاشة الرئيسية" -> "press home"

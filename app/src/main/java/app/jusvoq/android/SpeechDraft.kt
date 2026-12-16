@@ -6,9 +6,16 @@ internal class SpeechDraft(private val now: () -> Long) {
     private var ended = false
 
     class Prepared(val text: String) {
-        val stop = QuickRequest.stop(text)
-        val repeat = QuickRequest.followUp(text)
-        val command = QuickRequest.command(text, guide = false)
+        val stop: Boolean
+        val repeat: Boolean
+        val command: String?
+
+        init {
+            val match = QuickRequest.Match.from(text)
+            stop = match.stop
+            repeat = match.repeat
+            command = match.command
+        }
     }
 
     class Final(val request: Prepared, val reused: Boolean, private val at: Long, private val now: () -> Long) {
