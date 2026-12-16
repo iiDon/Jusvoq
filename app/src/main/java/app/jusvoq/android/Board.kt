@@ -25,6 +25,29 @@ import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.sin
 
+/** Keep a stable placement during scrolling until it leaves the usable screen. */
+internal inline fun choosePlacement(
+    candidates: IntRange,
+    previous: Int,
+    fits: (Int) -> Boolean,
+    covered: (Int) -> Float,
+): Int {
+    if (previous in candidates && fits(previous)) return previous
+    var best = -1
+    var least = Float.POSITIVE_INFINITY
+    for (candidate in candidates) {
+        if (!fits(candidate)) continue
+        val score = covered(candidate)
+        if (score < least) {
+            least = score
+            best = candidate
+        }
+    }
+    if (best >= 0) return best
+    // A very small viewport may need to clamp every option.
+    return if (previous in candidates) previous else candidates.minBy { covered(it) }
+}
+
 /** Where a drawing is anchored. With a [node] the drawing follows that element. */
 class Place(var box: Rect, val node: AccessibilityNodeInfo?, val name: String = "", private val part: Rect? = null, host: Rect? = null) {
     /** The row an icon sits in, measured from the icon, so its label can go to the row's free end. */
@@ -51,7 +74,7 @@ class Board(context: Context) : View(context) {
         val born = SystemClock.uptimeMillis()
         var animate = ValueAnimator.areAnimatorsEnabled()
         var length = 1f // of the drawn path, in px
-        var side = -1 // where the label went, chosen once so it never hops around
+        var side = -1 // keep the label on this side while it fits
         var corner = -1 // where the arrow starts, likewise
     }
 
@@ -84,6 +107,28 @@ class Board(context: Context) : View(context) {
     private val clearCaption = Runnable { caption = ""; invalidate() }
 
     private fun sp(v: Float) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, v, resources.displayMetrics)
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        if (oldw <= 0 || oldh <= 0) return
+        // Old pixels and cropped icon offsets no longer identify the same content.
+        pointer.reset()
+        removeCallbacks(later)
+        obstacles = emptyList()
+        marks.removeAll { mark ->
+            mark.corner = -1
+            mark.side = -1
+            mark.ink.icon || mark.places.any { place ->
+                val bounds = if (place.node == null) null else place.now()
+                if (bounds == null) true else {
+                    place.box = bounds
+                    place.goal = bounds
+                    false
+                }
+            }
+        }
+        invalidate()
+    }
 
     /** Flies the pointer to a press. Only a picture: the press itself never waits for it. */
     fun point(x: Float, y: Float) {
@@ -392,10 +437,11 @@ class Board(context: Context) : View(context) {
             val y = (if (dy < 0) el.top else el.bottom) + dy * reach
             PointF(x, y)
         }
-        val pick = m?.corner?.takeIf { it >= 0 } ?: ways.indices.minBy { k ->
+        val pick = choosePlacement(ways.indices, m?.corner ?: -1, fits = { k ->
+            ways[k].x in 20 * d..width - 20 * d && ways[k].y in 50 * d..height - 50 * d
+        }) { k ->
             val p = ways[k]
-            val out = p.x !in 20 * d..width - 20 * d || p.y !in 50 * d..height - 50 * d
-            covered(RectF(p.x - 45 * d, p.y - 35 * d, p.x + 45 * d, p.y + 18 * d), el) + (if (out) 1e12f else 0f)
+            covered(RectF(p.x - 45 * d, p.y - 35 * d, p.x + 45 * d, p.y + 18 * d), el)
         }.also { m?.corner = it }
         return ways[pick]
     }
@@ -426,10 +472,12 @@ class Board(context: Context) : View(context) {
             PointF(r.right + gap + w / 2, r.centerY()), PointF(r.left - gap - w / 2, r.centerY()),
         )
         val m = current
-        val pick = m?.side?.takeIf { it >= 0 } ?: spots.indices.minBy { k ->
-            val b = RectF(spots[k].x - w / 2, spots[k].y - h / 2, spots[k].x + w / 2, spots[k].y + h / 2)
-            val out = b.left < 0 || b.right > width || b.top < 40 * d || b.bottom > height - 30 * d
-            covered(b, r) + (if (out) 1e12f else 0f)
+        val pick = choosePlacement(spots.indices, m?.side ?: -1, fits = { k ->
+            val p = spots[k]
+            p.x - w / 2 >= 0 && p.x + w / 2 <= width && p.y - h / 2 >= 40 * d && p.y + h / 2 <= height - 30 * d
+        }) { k ->
+            val p = spots[k]
+            covered(RectF(p.x - w / 2, p.y - h / 2, p.x + w / 2, p.y + h / 2), r)
         }.also { m?.side = it }
         tag(c, t, spots[pick].x, spots[pick].y, color)
     }

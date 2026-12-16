@@ -37,7 +37,7 @@ class Pointer(private val d: Float) {
     private var start = 0L
     private var time = 0L
     private var arc = true
-    private var landed = 0L // when the last ripple began
+    private var landed = -1L // when the last ripple began
     private var ripple = false // one is due on landing
     private var last = 0L // last time it had something to do
     private var drawing = false
@@ -72,7 +72,18 @@ class Pointer(private val d: Float) {
     private val turn = Matrix()
     private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; shader = halo }
 
-    /** Only the very first flight of a call comes out of the island at [fromX], [fromY]. */
+    /** Never fly from or ripple around a point in the previous display geometry. */
+    internal fun reset() {
+        x = -1f
+        y = -1f
+        time = 0L
+        landed = -1L
+        away = true
+        ripple = false
+        drawing = false
+    }
+
+    /** The first flight in this viewport comes out of the island at [fromX], [fromY]. */
     fun fly(tx: Float, ty: Float, fromX: Float, fromY: Float) {
         val now = SystemClock.uptimeMillis()
         if (x < 0) { x = fromX; y = fromY }
@@ -168,7 +179,7 @@ class Pointer(private val d: Float) {
             if (u >= 1f && ripple) { ripple = false; landed = now }
             if (u >= 1f + TAIL) time = 0
         }
-        val r = if (animate) (now - landed) / 520f else -1f
+        val r = if (animate && landed >= 0L) (now - landed) / 520f else -1f
         if (r in 0f..1f) {
             ripple(c, r)
             if (r < 0.35f) grow *= 1 - 0.16f * sin(Math.PI * r / 0.35f).toFloat() // a small push
