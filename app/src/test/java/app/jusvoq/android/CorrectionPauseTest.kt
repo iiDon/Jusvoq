@@ -98,6 +98,10 @@ class CorrectionPauseTest {
             "Scroll down" to ", no, I mean…",
             "افتح إعدادات الشاشة" to " لا اقصد…",
             "Again" to " — actually I meant…",
+            "Open Display settings" to "… no, I meant…",
+            "افتح إعدادات الشاشة" to "… لا، قصدي…",
+            "Open Battery settings" to "…no, I meant,",
+            "افتح إعدادات البطارية" to "…لا، قصدي،",
         )) {
             val draft = SpeechDraft { 0L }
             draft.partial(target)
@@ -117,6 +121,7 @@ class CorrectionPauseTest {
             "Open Battery settings, actually I meant Display settings",
             "افتح إعدادات الشاشة لا قصدي الصوت…", "Explain what I mean…",
             "Translate لا، قصدي…", "Open Settings I mean?", "Stop…",
+            "Explain…no, I meant…", "اشرح… لا، قصدي…",
         )) assertFalse(text, SpeechDraft.Prepared(text).unfinished)
     }
 }
