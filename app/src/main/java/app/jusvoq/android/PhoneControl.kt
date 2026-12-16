@@ -357,9 +357,11 @@ class PhoneControl : AccessibilityService() {
             }
             delay(100)
         }
+        // If a controller appears before app content, preserve its full verification window.
+        val window = if (watch && contentReady) LaunchWindow(SystemClock.uptimeMillis()) else null
         settle(contentReady = contentReady)
         if (watch) {
-            handleLaunchPrompt(label, target)
+            handleLaunchPrompt(label, target, window ?: LaunchWindow(SystemClock.uptimeMillis()))
             // Some Android versions hide permission windows entirely. Let the person
             // respond, without guessing coordinates or retrying the permission action.
             val until = SystemClock.uptimeMillis() + 6_000

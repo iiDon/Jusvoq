@@ -1,10 +1,27 @@
 package app.jusvoq.android
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LaunchPromptTest {
+    @Test fun settlementConsumesTheObservationBudget() {
+        val window = LaunchWindow(5000L)
+        fun waitAfter(settle: Long): Long {
+            var now = 5000L + settle
+            while (window.open(now)) now += window.pollDelay(now)
+            return now - 5000L - settle
+        }
+        assertEquals(1200L, waitAfter(0))
+        assertEquals(950L, waitAfter(250))
+        assertEquals(1L, waitAfter(1199))
+        assertEquals(0L, waitAfter(1200))
+        assertEquals(0L, waitAfter(1800))
+        assertTrue(window.open(5650))
+        assertFalse(window.open(6200))
+    }
+
     @Test fun requiresExactOwner() {
         assertTrue(isController("com.google.android.permissioncontroller"))
         assertTrue(isController("com.android.permissioncontroller"))

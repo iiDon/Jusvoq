@@ -25,16 +25,23 @@ internal fun PhoneControl.notificationPending(target: String): Boolean {
     } catch (_: PackageManager.NameNotFoundException) { false }
 }
 
+/** Charge the launch settling time against the same observation window. */
+internal class LaunchWindow(start: Long) {
+    private val end = start + 1200L
+
+    fun open(now: Long) = now < end
+    fun pollDelay(now: Long) = (end - now).coerceIn(0L, 75L)
+}
+
 // Only called inline from openApp. No background listener or general permission-click tool.
-internal suspend fun PhoneControl.handleLaunchPrompt(label: String, target: String) {
+internal suspend fun PhoneControl.handleLaunchPrompt(label: String, target: String, window: LaunchWindow) {
     val prefs = Prefs(this)
-    val deadline = SystemClock.uptimeMillis() + 1200
-    while (SystemClock.uptimeMillis() < deadline && Call.active && !prefs.guide &&
+    while (window.open(SystemClock.uptimeMillis()) && Call.active && !prefs.guide &&
         prefs.autoAllowNotifications && !isLocked()) {
         val root = rootInActiveWindow ?: return
         val owner = root.packageName?.toString() ?: return
         if (owner == target) {
-            delay(75)
+            delay(window.pollDelay(SystemClock.uptimeMillis()))
             continue
         }
         if (!isController(owner)) return
@@ -49,7 +56,7 @@ internal suspend fun PhoneControl.handleLaunchPrompt(label: String, target: Stri
         val button = verifiedButton(fresh, owner, label) ?: return
         currentCoroutineContext().ensureActive()
         if (!Call.active || prefs.guide || !prefs.autoAllowNotifications || isLocked() ||
-            SystemClock.uptimeMillis() >= deadline || !notificationPending(target)) return
+            !window.open(SystemClock.uptimeMillis()) || !notificationPending(target)) return
         if (button.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
             repeat(20) {
                 delay(60)
