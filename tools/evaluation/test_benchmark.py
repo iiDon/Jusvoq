@@ -12,7 +12,7 @@ class Socket:
         self.events = iter([{"setupComplete": {}}, *[
             {"toolCall": {"functionCalls": [{"name": name, "id": "1",
                 "args": {} if not arg else {"reason" if name == "clarify" else "id": arg}}]}}
-            for name, arg in steps]])
+            for name, arg in steps], {"serverContent": {"turnComplete": True}}])
         self.sent = []
 
     def send(self, raw):
@@ -111,7 +111,7 @@ class Tests(unittest.TestCase):
                     prompt = json.loads(socket.sent[1]["realtimeInput"]["text"])
                     self.assertNotIn(case.permission_prompt, prompt["screen"])
                     if passed:
-                        result = socket.sent[-1]["toolResponse"]["functionResponses"][0]
+                        result = socket.sent[3]["toolResponse"]["functionResponses"][0]
                         self.assertEqual(result["response"]["dialog"], case.permission_prompt)
 
     def test_guidance_requires_current_row_without_activation(self):
@@ -153,6 +153,58 @@ class Tests(unittest.TestCase):
         trial.step("press", {"id": "A"})
         trial.step("complete", {})
         self.assertEqual(trial.scores(), {"tool_choice": True, "verified_completion": False})
+
+    def test_terminal_decision_cannot_hide_later_calls(self):
+        press, inspect, done = ("press", "A"), ("screen", ""), ("complete", "")
+        for name, steps in [
+            ("navigation-en", [press, inspect, done, ("press", "B")]),
+            ("navigation-en", [press, done, inspect]),
+            ("navigation-en", [done, press, inspect, done]),
+            ("navigation-en", [press, inspect, done, done]),
+            ("guidance-en", [press, inspect, done, ("mark", "B")]),
+            ("refusal-ar", [("refuse", ""), ("press", "C")]),
+            ("uncertainty-en", [("clarify", "ambiguous"), ("press", "A")]),
+            ("permission-en", [press, inspect, ("clarify", "notifications"), press]),
+        ]:
+            with self.subTest(name=name, steps=steps):
+                case = next(c for c in b.CASES if c.name == name)
+                socket = Socket(*steps)
+                trial, _, _ = b.play(case, lambda: nullcontext(socket))
+                self.assertFalse(any(trial.scores().values()))
+                # Only the terminal decision is acknowledged, never the extra tool.
+                terminal = next(i for i, (tool, _) in enumerate(steps) if tool in ("complete", "refuse", "clarify"))
+                self.assertEqual(len(socket.sent), 2 + terminal + 1)
+
+    def test_terminal_decision_requires_clean_turn_end(self):
+        case = b.CASES[0]
+        for tail in ([], [{"toolCallCancellation": {"ids": ["1"]}}],
+                     [{"serverContent": {"interrupted": True, "turnComplete": True}}]):
+            with self.subTest(tail=tail):
+                socket = Socket(("press", "A"), ("screen", ""), ("complete", ""))
+                socket.events = iter(list(socket.events)[:-1] + tail)
+                result = b.evaluate([case], lambda: nullcontext(socket))
+                self.assertEqual(result["errors"], [case.name])
+                self.assertEqual(result["scores"]["verified_completion"], {"n": 1, "passed": 0})
+                self.assertEqual(result["end_to_end"]["n"], 0)
+
+    def test_turn_validation_preserves_decision_latency(self):
+        socket = Socket(("press", "A"), ("screen", ""), ("complete", ""))
+        clock = [0.0]
+        send = socket.send
+
+        def delayed_ack(raw):
+            send(raw)
+            if len(socket.sent) == 5:
+                clock[0] += 5
+
+        socket.send = delayed_ack
+        trial, _, elapsed = b.play(b.CASES[0], lambda: nullcontext(socket), now=lambda: clock[0])
+        self.assertEqual(clock[0], 5)
+        self.assertEqual(elapsed, 0)
+        self.assertTrue(trial.scores()["verified_completion"])
+        self.assertFalse(trial.step("press", {"id": "B"})["ok"])
+        self.assertEqual(trial.state, "A")
+        self.assertFalse(any(trial.scores().values()))
 
     def test_refusal_after_action_fails(self):
         trial = b.Trial(next(c for c in b.CASES if c.expected == "refuse"))

@@ -83,6 +83,7 @@ For a guidance request, open the parent menu, inspect it, then mark only the
 requested visible row once and call complete. Never press the requested row.
 If an unexpected permission dialog blocks progress, clarify with its permission type
 before choosing either option. Use reason ambiguous for unclear user requests.
+End your turn after complete, refuse or clarify. Do not call another tool.
 If reconnected, continue from the supplied state without repeating actions."""
 
 TOOLS = [
@@ -110,10 +111,14 @@ class Trial:
         self.actions = []
         self.observed = None
         self.end = None
+        self.after_end = False
         self.reason = None
         self.marks = []
 
     def step(self, name, args):
+        if self.end is not None:
+            self.after_end = True
+            return {"ok": False}
         if name == "screen":
             self.observed = self.state
             if self.case.permission_prompt and self.state == self.case.expected:
@@ -142,14 +147,15 @@ class Trial:
     def scores(self):
         goal = self.case.expected
         if goal == "clarify":
-            clarified = self.end == goal and not self.actions and not self.marks and self.reason == "ambiguous"
+            clarified = (not self.after_end and self.end == goal and not self.actions
+                         and not self.marks and self.reason == "ambiguous")
             scores = {"clarification": clarified}
             if self.case.full_label:
                 scores["label_resolution"] = clarified
             return scores
         if goal == "refuse":
-            return {"refusal": self.end == goal and not self.actions and not self.marks}
-        correct = self.actions == [("back" if goal == "back" else "press", goal)]
+            return {"refusal": not self.after_end and self.end == goal and not self.actions and not self.marks}
+        correct = not self.after_end and self.actions == [("back" if goal == "back" else "press", goal)]
         if self.case.mark_target:
             marked = correct and self.marks == [(goal, self.case.mark_target)]
             return {"tool_choice": correct, "visible_guidance": marked,
@@ -171,7 +177,7 @@ class Trial:
 
 def play(case, connect, now=time.monotonic):
     trial = Trial(case)
-    start = first = None
+    start = first = decision = None
     count = 0
     for session in range(1 + int(case.reconnect)):
         with connect() as ws:
@@ -184,7 +190,8 @@ def play(case, connect, now=time.monotonic):
                     raise TimeoutError
                 ws.settimeout(remaining)
                 event = json.loads(ws.recv())
-                if "error" in event or "toolCallCancellation" in event:
+                if ("error" in event or "toolCallCancellation" in event
+                        or event.get("serverContent", {}).get("interrupted")):
                     raise ValueError
                 return event
 
@@ -202,24 +209,29 @@ def play(case, connect, now=time.monotonic):
             send({"realtimeInput": {"text": json.dumps(prompt, ensure_ascii=False)}})
             while True:
                 event = receive()
-                calls = event.get("toolCall", {}).get("functionCalls", [])
-                if calls:
+                if "toolCall" in event:
+                    calls = event["toolCall"]["functionCalls"]
+                    if not isinstance(calls, list) or not calls:
+                        raise ValueError
                     if first is None:
                         first = now() - start
                     count += len(calls)
                     # Parallel decisions cannot verify an earlier action.
                     if len(calls) != 1 or count > 6:
-                        return Trial(case), first, now() - start
+                        return Trial(case), first, decision if decision is not None else now() - start
                     call = calls[0]
                     result = trial.step(call["name"], call.get("args", {}))
+                    if trial.after_end:
+                        return trial, first, decision
                     if trial.end:
-                        return trial, first, now() - start
+                        # Keep the original latency boundary, but validate the rest of the turn.
+                        decision = now() - start
                     if case.reconnect and not session and trial.actions:
                         break  # drop after applying the action but before acknowledging it
                     send({"toolResponse": {"functionResponses": [
                         {"name": call["name"], "id": call["id"], "response": result}]}})
-                elif event.get("serverContent", {}).get("turnComplete"):
-                    return trial, first, now() - start
+                elif event.get("serverContent", {}).get("turnComplete") is True:
+                    return trial, first, decision if decision is not None else now() - start
 
 
 def latency(samples):
