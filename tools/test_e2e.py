@@ -47,6 +47,15 @@ class LaunchBenchmarkTest(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(report.call_args.args[0])
         self.assertIn("watch=True n=29 failures=1", report.call_args.args[2])
 
+    async def test_missing_pid_is_distinct_from_a_process_restart(self):
+        for values, error in [([b""]*3, "PID unavailable"), ([b"42", b"", b"43"], "restarted")]:
+            def changing(*args):
+                return values.pop(0) if "pidof" in args else self.fixture(*args)
+
+            with patch.object(e2e, "adb", changing), patch.object(e2e.asyncio, "sleep", AsyncMock()):
+                with self.assertRaisesRegex(RuntimeError, error):
+                    await e2e.benchmark_launch(AsyncMock())
+
     async def test_missing_permission_evidence_cannot_pass(self):
         def incomplete(*args):
             value = self.fixture(*args)

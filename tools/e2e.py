@@ -250,16 +250,24 @@ async def benchmark_launch(start):
 
     if sdk < 33 or not pending() or not version:
         raise RuntimeError("Expected API 33+, a debug build and pending notification permission")
-    pid = adb("shell", "pidof", fixture).strip()
+    def process():
+        # A missing adb response does not identify a replacement process.
+        for _ in range(3):
+            value = adb("shell", "pidof", fixture).strip()
+            if value.isdigit():
+                return value
+        raise RuntimeError("Fixture PID unavailable")
+
+    pid = process()
     times, frames = [], []
+    previous = None
     for i in range(31):
         adb("shell", "input", "keyevent", "KEYCODE_HOME")
         await asyncio.sleep(.6)
-        if not pid or adb("shell", "pidof", fixture).strip() != pid:
+        if process() != pid:
             raise RuntimeError("Fixture process restarted")
         if not re.search(rb"mCurrentFocus=.*[Ll]auncher", adb("shell", "dumpsys", "window")):
             raise RuntimeError("Expected the emulator launcher before opening the fixture")
-        previous = max((t for _, t in launch_events()), default=0)
         began = time.perf_counter()
         response = await start("act", lines=['open "Jusvoq fixture"'])
         elapsed = (time.perf_counter() - began) * 1000
@@ -268,13 +276,16 @@ async def benchmark_launch(start):
         if not response.get("ok") or "Stores" not in response.get("screen", ""):
             if not i:
                 raise RuntimeError("Warm-up did not reach fixture")
+            previous = max((t for _, t in launch_events()), default=previous)
             continue
         require_fixture()
-        if adb("shell", "pidof", fixture).strip() != pid:
+        if process() != pid:
             raise RuntimeError("Cold start during measured launch")
+        events = launch_events()
         if i:
             times.append(elapsed)
-            frames.append(frame_delay(launch_events(), previous))
+            frames.append(frame_delay(events, previous))
+        previous = max((t for _, t in events), default=0)
     frames.sort()
     times.sort()
     stats = f"API={sdk} build={version[1].decode()} watch={watch} n={len(times)} failures={30-len(times)}"
