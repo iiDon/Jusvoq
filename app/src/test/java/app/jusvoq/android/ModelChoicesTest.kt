@@ -5,6 +5,13 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ModelChoicesTest {
+    @Test fun isolateDisplayValuesWithoutChangingTheSelectedModel() {
+        val id = "123/نسخة-2.0:alpha"
+        val profile = ModelRole.Planner.select(Profile("test"), id)
+        assertEquals("\u2066$id\u2069", displayIdentifier(profile.planner))
+        assertEquals(id, profile.planner)
+    }
+
     @Test fun knownProvidersOfferOnlyRelevantChoicesWithTheirExistingDefaults() {
         for (service in ProviderPreset.entries) {
             val choices = service.choices(ModelRole.Planner)
