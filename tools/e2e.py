@@ -441,6 +441,7 @@ async def benchmark_launch(start):
     context = launch_context()
     times, frames, observations = [], [], []
     ready, polls = [], []
+    last_event = 0
     for i in range(31):
         adb("shell", "input", "keyevent", "KEYCODE_HOME")
         await asyncio.sleep(.6)
@@ -450,6 +451,9 @@ async def benchmark_launch(start):
             raise RuntimeError("Expected the emulator launcher before opening the fixture")
         # A previous attempt can still submit a frame while returning home.
         previous = max((t for _, t in launch_events()), default=0)
+        if previous < last_event:
+            raise RuntimeError("Launch log lost previous evidence")
+        last_event = previous
         began = time.perf_counter_ns()
         response = await start("act", lines=['open "Jusvoq fixture"'])
         elapsed = time.perf_counter_ns() - began
@@ -466,6 +470,7 @@ async def benchmark_launch(start):
             events = launch_events()
             frame = frame_delay(events, previous)
             verified, probes, observation = launch_timings(events, previous, watch)
+            last_event = max(t for _, t in events)
             times.append(elapsed)
             frames.append(frame)
             observations.append(observation)

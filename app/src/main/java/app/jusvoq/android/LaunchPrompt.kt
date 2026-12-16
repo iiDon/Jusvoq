@@ -25,15 +25,6 @@ internal fun PhoneControl.notificationPending(target: String): Boolean {
     } catch (_: PackageManager.NameNotFoundException) { false }
 }
 
-internal const val LAUNCH_TIMEOUT_MS = 12_000L
-
-// Probe quickly for warm launches. A slow splash keeps the usual polling interval.
-internal fun launchProbeDelay(elapsed: Long): Long = if (elapsed < 200L) {
-    minOf(25L, 200L - elapsed)
-} else {
-    (LAUNCH_TIMEOUT_MS - elapsed).coerceIn(0L, 100L)
-}
-
 /** Charge the launch settling time against the same observation window. */
 internal class LaunchWindow(start: Long, firstContent: Long? = null) {
     private val end = start + 1200L

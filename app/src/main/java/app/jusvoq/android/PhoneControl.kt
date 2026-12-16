@@ -359,9 +359,9 @@ class PhoneControl : AccessibilityService() {
         }
         startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         // A splash window can already report the destination package while its content is still empty.
-        val started = SystemClock.uptimeMillis()
+        val end = SystemClock.uptimeMillis() + 12_000
         var firstContent: Long? = null
-        while (SystemClock.uptimeMillis() - started < LAUNCH_TIMEOUT_MS) {
+        while (SystemClock.uptimeMillis() < end) {
             if (benchmark) android.util.Log.d("JusvoqLaunch", "probe ${SystemClock.elapsedRealtimeNanos()}")
             val root = rootInActiveWindow
             if (isController(root?.packageName)) break
@@ -373,7 +373,7 @@ class PhoneControl : AccessibilityService() {
                     break
                 }
             }
-            delay(launchProbeDelay(SystemClock.uptimeMillis() - started))
+            delay(100)
         }
         // If a controller appears before app content, preserve its full verification window.
         val window = if (watch && firstContent != null) LaunchWindow(SystemClock.uptimeMillis(), firstContent) else null

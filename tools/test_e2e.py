@@ -243,7 +243,12 @@ class LaunchBenchmarkTest(unittest.IsolatedAsyncioTestCase):
         old = [(b"commit", 90)]
         current = old + [(b"dispatch", 100), (b"probe", 120), (b"ready", 3000100),
                          (b"commit", 4000100), (b"settled", 5000000), (b"checked", 17000000)]
-        with patch.object(e2e, "launch_events", side_effect=[[], []] + [old, current]*29), \
+        # A failed attempt submits a late frame. Every measured launch has a new timestamp range.
+        log = [[], []]
+        for i in range(29):
+            for snapshot in (old, current):
+                log.append([(kind, t + i * 20000000) for kind, t in snapshot])
+        with patch.object(e2e, "launch_events", side_effect=log), \
                 patch.object(e2e, "adb", self.fixture), \
                 patch.object(e2e, "require_fixture"), \
                 patch.object(e2e.asyncio, "sleep", AsyncMock()), patch.object(e2e, "report") as report:
@@ -253,6 +258,15 @@ class LaunchBenchmarkTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("watch=True n=29 failures=1", report.call_args.args[2])
         self.assertIn("observation_p95=12.0ms", report.call_args.args[2])
         self.assertIn("verified_p95=3.0ms probes_p95=1", report.call_args.args[2])
+
+    async def test_lost_launch_log_stops_before_dispatch(self):
+        launch = AsyncMock(return_value={"ok": True, "screen": "Stores"})
+        with patch.object(e2e, "launch_events", side_effect=[[(b"commit", 90)], []]), \
+                patch.object(e2e, "adb", self.fixture), patch.object(e2e, "require_fixture"), \
+                patch.object(e2e.asyncio, "sleep", AsyncMock()):
+            with self.assertRaisesRegex(RuntimeError, "lost previous evidence"):
+                await e2e.benchmark_launch(launch)
+        self.assertEqual(1, launch.await_count)
 
     async def test_missing_pid_is_distinct_from_a_process_restart(self):
         for values, error in [([b""]*3, "PID unavailable"), ([b"42", b"", b"43"], "restarted")]:
