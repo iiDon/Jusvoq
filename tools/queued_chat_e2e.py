@@ -93,6 +93,7 @@ def exercise(server):
         "Open Battery settings no I meant", "افتح إعدادات البطارية لا قصدي",
         "Open Battery settings no I meant,", "افتح إعدادات البطارية لا قصدي،",
         "Open Battery settings… no, I meant…", "افتح إعدادات البطارية…لا،قصدي…",
+        "Open Battery settings no I mean open", "افتح إعدادات البطارية لا قصدي افتح لي",
         "Open Battery settings. No. I meant…", "افتح إعدادات البطارية. لا. قصدي…",
     )
     for correction in corrections:
