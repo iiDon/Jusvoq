@@ -30,7 +30,12 @@ class Chat(
     private val trace: (String) -> Unit,
     private val hangUp: () -> Unit,
 ) {
-    private class Said(val parts: JSONArray, val text: Deferred<String>, val command: ScrollContext.Attempt? = null)
+    private class Said(
+        val parts: JSONArray,
+        val text: Deferred<String>,
+        val command: ScrollContext.Attempt? = null,
+        val speech: SpeechDraft.Final? = null,
+    )
 
     private val scrolls = ScrollContext(android.os.SystemClock::elapsedRealtime) {
         runCatching { PhoneControl.instance?.scrollWindow() }.getOrNull()
@@ -55,20 +60,25 @@ class Chat(
         }))
     }
 
+    fun ask(text: String) = accept(SpeechDraft.Prepared(text), null)
+
+    internal fun ask(final: SpeechDraft.Final) = accept(final.request, final)
+
     @Synchronized
-    fun ask(text: String) {
+    private fun accept(request: SpeechDraft.Prepared, speech: SpeechDraft.Final?) {
+        val text = request.text
         show(text)
-        if (QuickRequest.stop(text)) {
+        if (request.stop) {
             stop()
             agent.stop()
             return
         }
-        val command = scrolls.begin(text, prefs.guide, busy)
-        if (command == null && QuickRequest.followUp(text)) {
+        val command = scrolls.begin(request, prefs.guide, busy)
+        if (command == null && request.repeat) {
             clarify(busy)
             return
         }
-        add(Said(JSONArray().put(words(text)), scope.async { text }, command))
+        add(Said(JSONArray().put(words(text)), scope.async { text }, command, speech))
     }
 
     private fun clarify(interrupted: Boolean) {
@@ -139,6 +149,11 @@ class Chat(
 
     /** One request from start to end: think, act, look, until the model writes its answer. */
     private suspend fun turn(heard: MutableList<Said>, done: MutableList<String>): String {
+        fun dispatch() {
+            if (BuildConfig.DEBUG) heard.lastOrNull()?.speech?.firstDispatch { ms, reused ->
+                android.util.Log.d("Jusvoq", "Speech final to first tool: ${ms}ms, prepared=$reused")
+            }
+        }
         val now = ArrayList<Turn>()
         fun listen(parts: JSONArray) {
             while (true) {
@@ -158,6 +173,7 @@ class Chat(
             }
             val line = attempt.line
             val args = JSONObject().put("lines", JSONArray().put(line))
+            dispatch()
             val result = agent.run(ToolCall("", "act", args))
             val ok = result.optBoolean("ok")
             val receipt = result.optJSONArray("done")?.optString(0)
@@ -193,8 +209,10 @@ class Chat(
             }
             for ((index, c) in calls.withIndex()) {
                 val call = ToolCall(c.optString("id"), c.optString("name"), c.optJSONObject("args") ?: JSONObject())
-                val result = if (index == 0 && !corrected()) agent.run(call)
-                    else JSONObject().put("ok", false).put("error", "Not executed. Review the latest request and screen before choosing another step.")
+                val result = if (index == 0 && !corrected()) {
+                    dispatch()
+                    agent.run(call)
+                } else JSONObject().put("ok", false).put("error", "Not executed. Review the latest request and screen before choosing another step.")
                 trace("${call.name} ${call.args} -> ${result.toString().take(500)}")
                 done += "${call.name} ${call.args.toString().take(120)}: ${result.optString("error").ifEmpty { result.optJSONArray("done")?.join(", ") ?: result.optString("element", "ok") }.take(160)}"
                 val r = JSONObject().put("name", call.name).put("response", result)
