@@ -170,6 +170,24 @@ class ChainBenchmarkTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual("root=True" in details, late == "Connected devices")
             self.assertNotIn("PRIVATE", details)
 
+    async def test_back_classifies_visibility_without_logging_labels_or_owners(self):
+        hidden = "app: \n(Private or hidden screen. PRIVATE)"
+        start = AsyncMock(side_effect=[
+            {"ok": True, "done": ["a", "b"], "screen": hidden},
+            {"screen": "app: PRIVATE\nFixture"},
+            {"screen": "app: com.android.settings\n(no readable elements: PRIVATE)"},
+        ])
+        with patch.object(e2e, "report") as report, patch.object(e2e, "chain_foreground", return_value="settings-root"), \
+                patch.object(asyncio, "sleep", new_callable=AsyncMock):
+            await e2e.check_back_twice(start, "fixture")
+        details = report.call_args.args[2]
+        self.assertIn("visibility=no_root", details)
+        self.assertIn("visibility=other", details)
+        self.assertIn("visibility=settings_empty", details)
+        self.assertNotIn("PRIVATE", details)
+        self.assertEqual(start.await_count, 3)
+        self.assertFalse(report.call_args.args[0])
+
     async def test_bad_receipts_fail_even_if_screen_matches(self):
         for accepted, done in [(False, ["x", "y"]), (True, ["x"]), (True, "xy")]:
             start = AsyncMock(return_value={"ok": accepted, "done": done, "error": "PRIVATE",

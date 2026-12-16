@@ -623,6 +623,16 @@ async def check_internet_chain(start, wait_for_screen, label):
     return False
 
 
+def snapshot_visibility(screen):
+    if not screen:
+        return "missing"
+    if "(Private or hidden screen." in screen:
+        return hidden_category(screen)
+    if not visible_settings(screen):
+        return "other"
+    return "settings_empty" if "(no readable elements:" in screen else "settings"
+
+
 async def check_back_twice(start, label):
     began = time.monotonic()
     result = await start("act", lines=["press back", "press back"])
@@ -639,7 +649,8 @@ async def check_back_twice(start, label):
     # Observe late frames without issuing another Back or upgrading a stale response to a pass.
     def state(text):
         return (f"focus={chain_foreground()} root={'Connected devices' in text} "
-                f"network={'Network & internet' in text} internet={internet_controls(text)}")
+                f"network={'Network & internet' in text} internet={internet_controls(text)} "
+                f"visibility={snapshot_visibility(text)}")
 
     samples = [f"initial[{state(screen)}]"]
     for offset in (.25, 1):
