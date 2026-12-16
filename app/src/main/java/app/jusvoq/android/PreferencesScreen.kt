@@ -52,26 +52,7 @@ internal fun Profile.title() = when (id) {
     else -> name.ifBlank { tr("Everyday", "يومي") }
 }
 
-private const val QWEN_SUFFIX = ".ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1"
 private val workspace = Regex("[a-zA-Z0-9][a-zA-Z0-9-]{0,61}[a-zA-Z0-9]")
-
-private enum class ProviderPreset(val label: String, val adapter: String, val base: String, val planner: String) {
-    Gemini("Gemini", "gemini", "", Prefs.DEFAULT_PLANNER),
-    OpenAI("OpenAI", "openai", Prefs.defaultEndpoint("openai"), "gpt-4.1-mini"),
-    Claude("Claude", "anthropic", Prefs.defaultEndpoint("anthropic"), "claude-sonnet-4-6"),
-    Kimi("Kimi", "openai", "https://api.moonshot.ai/v1", "kimi-k3.1-pro"),
-    Qwen("Qwen", "openai", "", "qwen3-vl-plus"),
-    Custom("OpenAI compatible", "openai", "", "")
-}
-
-private fun Profile.service(): ProviderPreset = when {
-    provider == "gemini" -> ProviderPreset.Gemini
-    provider == "anthropic" -> ProviderPreset.Claude
-    endpoint == ProviderPreset.OpenAI.base -> ProviderPreset.OpenAI
-    endpoint == ProviderPreset.Kimi.base -> ProviderPreset.Kimi
-    endpoint.startsWith("https://") && endpoint.endsWith(QWEN_SUFFIX) -> ProviderPreset.Qwen
-    else -> ProviderPreset.Custom
-}
 
 @Composable
 private fun ProviderPreset.title() = if (this == ProviderPreset.Custom) tr("Custom endpoint", "خدمة مخصّصة") else label
@@ -195,6 +176,7 @@ internal fun PreferencesScreen(p: Prefs, close: () -> Unit) {
     var speaker by remember { mutableStateOf(p.speaker) }
     var forgot by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
+    val drafts = remember { ProviderDrafts() }
     var service by remember { mutableStateOf(profile.service()) }
     var workspaceId by remember {
         mutableStateOf(if (service == ProviderPreset.Qwen) profile.endpoint.removePrefix("https://").removeSuffix(QWEN_SUFFIX) else "")
@@ -279,8 +261,8 @@ internal fun PreferencesScreen(p: Prefs, close: () -> Unit) {
                 if (service == ProviderPreset.Custom || (service == ProviderPreset.Claude && profile.endpoint != service.base)) {
                     Field(tr("HTTPS base URL", "رابط الخدمة الآمن"), profile.endpoint) { profile = profile.copy(endpoint = it) }
                     if (!valid) Text(tr("Use HTTPS without credentials or query parameters.", "استخدم HTTPS بدون مفاتيح أو معاملات بحث."), color = colors.error)
-                    Field(tr("Model ID", "معرّف النموذج"), profile.planner) { profile = profile.copy(planner = it) }
                 }
+                ModelPicker(service, profile.primaryRole(), profile) { profile = it }
                 if (valid) {
                     Field(if (saved && !forgetKey) tr("Key saved · Enter to replace", "المفتاح محفوظ · اكتب لتغييره")
                         else tr("API key", "مفتاح API"), key, true) { key = it; forgetKey = false }
@@ -301,10 +283,10 @@ internal fun PreferencesScreen(p: Prefs, close: () -> Unit) {
                     Choice(option.title(), option.detail(), option == service) {
                         menu = false
                         if (option != service) {
-                            workspaceId = ""
+                            profile = drafts.switch(profile, service, option)
                             service = option
-                            profile = profile.copy(provider = option.adapter, endpoint = if (option == ProviderPreset.Qwen) "" else option.base,
-                                text = option != ProviderPreset.Gemini, planner = option.planner)
+                            workspaceId = if (option == ProviderPreset.Qwen)
+                                profile.endpoint.removePrefix("https://").removeSuffix(QWEN_SUFFIX) else ""
                         }
                     }
                 }
@@ -332,13 +314,9 @@ internal fun PreferencesScreen(p: Prefs, close: () -> Unit) {
                 Group(tr("Advanced", "متقدّم")) {
                     if (gemini) {
                         Toggle(tr("Planner mode", "استخدام المخطط"), tr("Use separate requests instead of Gemini Live.", "استخدام طلبات منفصلة بدل الاتصال المباشر."), profile.text) { profile = profile.copy(text = it) }
-                        if (!profile.text) Field(tr("Live model", "نموذج المكالمة"), profile.model) { profile = profile.copy(model = it) }
-                        Field(tr("Planner model", "نموذج التخطيط"), profile.planner) { profile = profile.copy(planner = it) }
-                        Field(tr("Fast model", "النموذج السريع"), profile.fast) { profile = profile.copy(fast = it) }
+                        if (!profile.text) ModelPicker(service, ModelRole.Planner, profile) { profile = it }
+                        ModelPicker(service, ModelRole.Fast, profile) { profile = it }
                         if (!profile.text) Toggle(tr("Deep thinking", "تفكير أعمق"), tr("Can increase latency.", "قد يطيل وقت الاستجابة."), profile.deep) { profile = profile.copy(deep = it) }
-                    }
-                    if (!gemini && service != ProviderPreset.Custom && (profile.endpoint == service.base || service == ProviderPreset.Qwen)) {
-                        Field(tr("Model ID", "معرّف النموذج"), profile.planner) { profile = profile.copy(planner = it) }
                     }
                     Toggle(tr("Send screenshots", "إرسال صور الشاشة"), tr("Turn off for text-only models. Screen text is still sent.", "أوقفه للنماذج النصية. سيستمر إرسال نص الشاشة."), profile.vision) { profile = profile.copy(vision = it) }
                     Toggle(tr("Memory", "الذاكرة"), tr("Store recent dialogue and notes encrypted, and share them in future calls to this provider.", "حفظ آخر المحادثات والملاحظات مشفّرة ومشاركتها في مكالماتك القادمة مع نفس المزوّد."), rememberCalls) { rememberCalls = it }
@@ -385,5 +363,62 @@ private fun ContactPermission() {
     val request = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted = it }
     TextButton({ if (granted) ctx.appInfo() else request.launch(Manifest.permission.READ_CONTACTS) }) {
         Text(if (granted) tr("Manage contacts access", "إدارة إذن جهات الاتصال") else tr("Allow contacts lookup", "السماح بالبحث في جهات الاتصال"))
+    }
+}
+
+@Composable
+private fun ModelPicker(service: ProviderPreset, role: ModelRole, profile: Profile, change: (Profile) -> Unit) {
+    val title = tr(role.english, role.arabic)
+    val choices = remember(service, role) { service.choices(role) }
+    val current = role.current(profile)
+    val selected = choices.find { it.id == current }
+    var open by remember(service, role) { mutableStateOf(false) }
+    var manual by remember(service, role) { mutableStateOf(false) }
+    var draft by remember(service, role, current) { mutableStateOf(current) }
+    Surface(onClick = {
+        draft = current
+        manual = choices.isEmpty()
+        open = true
+    }, shape = RoundedCornerShape(18.dp), color = colors.background) {
+        Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(Modifier.weight(1f)) {
+                Note(title)
+                Text(selected?.label ?: current.ifBlank { tr("Enter model ID", "أدخل معرّف النموذج") },
+                    fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.bodyLarge.copy(textDirection = TextDirection.ContentOrLtr))
+            }
+            Text(tr("Change", "تغيير"), color = colors.primary, style = MaterialTheme.typography.labelLarge)
+        }
+    }
+    if (open) ChoiceDialog(title, { open = false }) {
+        if (manual) {
+            Note(tr("Use a model ID supported by this provider for this role.",
+                "استخدم معرّف نموذج يدعمه المزوّد لهذه المهمة."))
+            Field(tr("Model ID", "معرّف النموذج"), draft) { draft = it }
+            Button({
+                change(role.select(profile, draft.trim()))
+                open = false
+            }, Modifier.fillMaxWidth(), enabled = draft.isNotBlank()) {
+                Text(tr("Use this model", "استخدام هذا النموذج"))
+            }
+            if (choices.isNotEmpty()) TextButton({ manual = false }) {
+                Text(tr("Back to models", "العودة للنماذج"))
+            }
+        } else {
+            if (selected == null && current.isNotBlank()) {
+                Choice(tr("Custom model", "نموذج مخصّص"), current, true) { manual = true }
+            }
+            choices.forEachIndexed { index, option ->
+                Choice(option.label, if (index == 0) tr("Default", "الافتراضي") else option.id,
+                    selected == option) {
+                    change(role.select(profile, option.id))
+                    open = false
+                }
+            }
+            TextButton({ manual = true }) {
+                Text(tr("Advanced · Enter model ID", "متقدّم · إدخال معرّف النموذج"))
+            }
+        }
     }
 }
