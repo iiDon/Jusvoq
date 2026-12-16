@@ -5,7 +5,8 @@ internal object QuickRequest {
     private val spaces = Regex("\\s+")
     private val marks = Regex("[\u064B-\u065F\u0640]")
 
-    private fun normalized(text: String) = text.lowercase().trim().trimEnd('.', '!')
+    private fun normalized(text: String) = text.lowercase().trim().trimEnd('!')
+        .let { if (it.endsWith("..")) it else it.removeSuffix(".") }
         .replace(marks, "").replace('إ', 'ا').replace('أ', 'ا').replace(spaces, " ").trim()
 
     data class Clarification(val text: String, val speak: Boolean)
@@ -26,7 +27,13 @@ internal object QuickRequest {
 
     @JvmInline
     value class Match private constructor(private val key: String) {
-        val stop get() = key in stops
+        private val stem get() = key.trimEnd('.', '…').trimEnd()
+        val stop get() = stem in stops
+        val unfinished: Boolean get() {
+            if (!key.endsWith("..") && !key.endsWith('…')) return false
+            val prefix = stem
+            return prefix in repeats || commandFor(prefix) != null
+        }
         val repeat get() = key in repeats
         val command get() = commandFor(key)
 

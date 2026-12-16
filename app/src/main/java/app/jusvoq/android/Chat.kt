@@ -78,6 +78,12 @@ internal class Chat(
             agent.stop()
             return
         }
+        if (!readOnly && request.unfinished) {
+            // A trailing pause supersedes the queued command without authorizing a new action.
+            stop()
+            clarify(interrupted = false)
+            return
+        }
         val command = if (readOnly) null else scrolls.begin(request, prefs.guide, busy)
         if (!readOnly && command == null && request.repeat) {
             clarify(busy)

@@ -26,10 +26,15 @@ internal class SpeechReplay(private val chat: Chat) {
                 // Simulate a recognizer delivering a stale final after interruption.
                 if (cycles.complete(cycle)) return false
             }
-            "final-ar", "final-en" -> {
+            "final-ar", "final-en", "hesitate-ar", "hesitate-en" -> {
                 val cycle = cycles.draft ?: return false
                 if (!cycles.complete(cycle)) return false
-                chat.ask(cycle.finish(target) ?: return false)
+                val suffix = when (event) {
+                    "hesitate-en" -> "..."
+                    "hesitate-ar" -> "…"
+                    else -> ""
+                }
+                chat.ask(cycle.finish(target + suffix) ?: return false)
             }
             else -> return false
         }

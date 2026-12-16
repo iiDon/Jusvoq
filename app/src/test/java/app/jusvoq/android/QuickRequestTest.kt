@@ -4,6 +4,28 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class QuickRequestTest {
+    @Test fun hesitationCannotCommitAPreparedShortcutOrRepeat() {
+        for (text in listOf("Open Bluetooth settings", "افتح إعدادات البلوتوث", "Scroll down", "مرر لتحت")) {
+            for (suffix in listOf("...", "…", " ... ", "..")) {
+                val draft = SpeechDraft { 0L }
+                draft.partial(text)
+                val final = requireNotNull(draft.finish(text + suffix))
+                assertFalse(final.reused)
+                assertNull(final.request.command)
+                assertTrue(final.request.unfinished)
+            }
+            assertNotNull(QuickRequest.command("$text.", false))
+            assertNotNull(QuickRequest.command("$text!", false))
+        }
+        assertFalse(QuickRequest.followUp("again..."))
+        assertFalse(QuickRequest.followUp("مرة ثانية…"))
+        assertTrue(QuickRequest.stop("Stop..."))
+        assertTrue(QuickRequest.stop("توقف…"))
+        assertTrue(SpeechDraft.Prepared("again...").unfinished)
+        assertFalse(SpeechDraft.Prepared("Explain this paragraph…").unfinished)
+        assertFalse(SpeechDraft.Prepared("توقف…").unfinished)
+    }
+
     @Test fun mixedSystemLabelsAndPoliteRequestsRemainExact() {
         mapOf(
             "افتح لي إعدادات Wi-Fi" to "settings wifi",
