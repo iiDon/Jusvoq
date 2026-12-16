@@ -84,7 +84,10 @@ class CallService : Service() {
         val own = (prefs.textMode || prefs.provider != "gemini") && test == null
         val written = own || ((prefs.quiet || prefs.silent) && test == null)
         Call.update { CallState(phase = Phase.Connecting, written = written, silent = prefs.silent, controlReady = it.controlReady, startedAt = System.currentTimeMillis()) }
-        PhoneControl.instance?.overlay?.show()
+        if (PhoneControl.instance?.overlay?.show() != true) {
+            overlayUnavailable()
+            return START_NOT_STICKY
+        }
         scope.launch {
             Call.state.collect { s ->
                 audio?.muted = s.muted
@@ -429,6 +432,13 @@ class CallService : Service() {
         private fun trace(what: String) {
             if (BuildConfig.DEBUG && android.os.Build.HARDWARE == "ranchu") {
                 android.util.Log.d("Jusvoq", "Agent event (${what.length} chars)")
+            }
+        }
+
+        internal fun overlayUnavailable() {
+            running?.let {
+                it.finish(it.local("Cannot show call controls. Reconnect screen access and try again.",
+                    "تعذّر عرض أزرار المكالمة. أعد تفعيل الوصول للشاشة وحاول مرة أخرى."))
             }
         }
 

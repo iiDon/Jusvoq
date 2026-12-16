@@ -42,10 +42,11 @@ class PhoneControl : AccessibilityService() {
     private val volumeDowns = ArrayDeque<Long>()
 
     override fun onServiceConnected() {
+        if (::overlay.isInitialized) overlay.hide(immediate = true)
         overlay = Overlay(this)
         instance = this
         Call.update { it.copy(controlReady = true) }
-        if (Call.active) overlay.show()
+        if (Call.active && !overlay.show()) CallService.overlayUnavailable()
         // Debug builds: the computer (adb) can speak for the user. DUMP keeps other apps out.
         if (BuildConfig.DEBUG && Build.HARDWARE == "ranchu") androidx.core.content.ContextCompat.registerReceiver(
             this, asks, android.content.IntentFilter("app.jusvoq.android.ASK"), android.Manifest.permission.DUMP, null,
@@ -62,11 +63,13 @@ class PhoneControl : AccessibilityService() {
     }
 
     override fun onUnbind(intent: Intent?): Boolean {
-        if (Call.active) CallService.stop(this)
-        instance = null
+        if (instance === this) {
+            instance = null
+            Call.update { it.copy(controlReady = false) }
+            if (Call.active) CallService.overlayUnavailable()
+        }
         if (BuildConfig.DEBUG && Build.HARDWARE == "ranchu") runCatching { unregisterReceiver(asks) }
-        Call.update { it.copy(controlReady = false) }
-        if (::overlay.isInitialized) overlay.hide()
+        if (::overlay.isInitialized) overlay.hide(immediate = true)
         return super.onUnbind(intent)
     }
 

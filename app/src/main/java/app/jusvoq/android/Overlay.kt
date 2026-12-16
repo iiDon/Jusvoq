@@ -1,7 +1,6 @@
 package app.jusvoq.android
 
 import android.annotation.SuppressLint
-import android.content.Context
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Rect
@@ -26,7 +25,7 @@ import kotlin.coroutines.resume
 
 /** The call island, captions and the dot that shows where the agent presses. */
 @SuppressLint("ClickableViewAccessibility", "RtlHardcoded")
-class Overlay(private val context: Context) {
+class Overlay(private val context: PhoneControl) {
     private val wm = context.getSystemService(WindowManager::class.java)
     private val main = Handler(Looper.getMainLooper())
     private val density = context.resources.displayMetrics.density
@@ -59,14 +58,16 @@ class Overlay(private val context: Context) {
         setOnClickListener { onClick() }
     }
 
-    fun show() {
-        main.post {
-            if (island != null) return@post
+    /** The bound service supplies the window token. Never queue attachment past unbind. */
+    fun show(): Boolean {
+        if (PhoneControl.instance !== context || context.overlay !== this || !Call.active) return false
+        if (island != null) return true
+        return attachOverlay(rollback = { hide(immediate = true) }) {
             stage = Board(context).also {
                 val flags = LayoutParams.FLAG_NOT_TOUCHABLE or LayoutParams.FLAG_KEEP_SCREEN_ON or LayoutParams.FLAG_LAYOUT_NO_LIMITS
                 wm.addView(it, params(-1, -1, flags))
             }
-            island = Island(context, wm) { e ->
+            val controls = Island(context, wm) { e ->
                 // The agent's own presses also arrive here, but not as a finger or a pen.
                 val person = e.getToolType(0) == MotionEvent.TOOL_TYPE_FINGER || e.getToolType(0) == MotionEvent.TOOL_TYPE_STYLUS
                 if (person && PhoneControl.instance?.gesturing == false) {
@@ -74,7 +75,10 @@ class Overlay(private val context: Context) {
                     // Wait a moment: our own cards report their touches separately, in any order.
                     main.postDelayed({ if (asking == 0 && ownTouch < at) CallService.userTouched() }, 100)
                 }
-            }.also { it.show(MainActivity.visible); it.render(Call.state.value) }
+            }
+            island = controls
+            controls.show(MainActivity.visible)
+            controls.render(Call.state.value)
         }
     }
 
@@ -82,14 +86,17 @@ class Overlay(private val context: Context) {
         island?.setSessionVisible(MainActivity.visible)
     }
 
-    fun hide() {
-        main.post {
-            closeAnswer()
-            island?.let { i -> i.hide { runCatching { wm.removeViewImmediate(i) } } }
-            island = null
-            stage?.let(wm::removeView)
-            stage = null
-        }
+    private fun detach(view: View) {
+        // Android may already have removed it on token revocation.
+        runCatching { wm.removeViewImmediate(view) }
+    }
+
+    fun hide(immediate: Boolean = false) {
+        closeAnswer()
+        island?.let { i -> if (immediate) detach(i) else i.hide { detach(i) } }
+        island = null
+        stage?.let(::detach)
+        stage = null
     }
 
     fun render(s: CallState) {
@@ -132,7 +139,7 @@ class Overlay(private val context: Context) {
     private var answerParams: LayoutParams? = null
 
     private fun closeAnswer() {
-        answer?.let(wm::removeView)
+        answer?.let(::detach)
         answer = null
     }
 
@@ -166,7 +173,9 @@ class Overlay(private val context: Context) {
             addView(button(if (rtl) "تم" else "Done", 0xFF263149.toInt()) { closeAnswer() }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
         }
         val p = params(width, -2)
-        wm.addView(view, p)
+        if (!attachOverlay(rollback = { detach(view) }) { wm.addView(view, p) }) {
+            throw ActionFailed("Answer window unavailable")
+        }
         answer = view
         answerParams = p
     }
@@ -195,6 +204,8 @@ class Overlay(private val context: Context) {
     private suspend fun question(
         title: String, what: String, allow: String, refuse: String, seconds: Int = 30,
     ): Boolean = withContext(Dispatchers.Main) {
+        if (!Call.active || PhoneControl.instance !== context || context.overlay !== this@Overlay || island == null)
+            return@withContext false
         var card: View? = null
         asking++
         try {
@@ -224,14 +235,26 @@ class Overlay(private val context: Context) {
                         addView(row)
                     }
                     val width = wm.maximumWindowMetrics.bounds.width() - dp(32)
-                    wm.addView(view, params(width, -2).apply { gravity = Gravity.CENTER })
-                    card = view
+                    val shown = attachOverlay(rollback = { detach(view) }) {
+                        wm.addView(view, params(width, -2).apply { gravity = Gravity.CENTER })
+                    }
+                    if (shown) card = view else answer(false)
 
                 }
             } ?: false
         } finally {
             main.postDelayed({ asking-- }, 300) // the answering touch itself is still on its way
-            card?.let(wm::removeView)
+            card?.let(::detach)
         }
     }
 }
+
+/** WindowManager can reject a revoked token even before unbind reaches the main thread. */
+internal inline fun attachOverlay(rollback: () -> Unit, attach: () -> Unit): Boolean =
+    try {
+        attach()
+        true
+    } catch (_: RuntimeException) {
+        rollback()
+        false
+    }
