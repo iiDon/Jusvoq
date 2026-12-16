@@ -8,9 +8,13 @@ import android.view.accessibility.AccessibilityWindowInfo
 class Element(val id: Int, val node: AccessibilityNodeInfo, val label: String, val box: Rect, val line: String)
 
 class Snapshot(
-    val app: String, val elements: List<Element>, val texts: String, val note: String,
+    app: String, elements: List<Element>, texts: String, val note: String,
     private val missingRoot: Boolean = false,
 ) {
+    val app = app.ifBlank { "" }
+    val elements = if (this.app.isEmpty()) emptyList() else elements
+    val texts = if (this.app.isEmpty()) "" else texts
+
     /** Android hides permission dialogs and some secure screens from control apps. */
     val hidden get() = app.isEmpty()
 
@@ -38,6 +42,12 @@ class ScreenReader(private val service: PhoneControl) {
     }
     private val recent = ArrayDeque<Snapshot>()
 
+    private fun hidden(note: String, missingRoot: Boolean = false): Snapshot {
+        recent.clear()
+        ids.clear()
+        return Snapshot("", emptyList(), "", note, missingRoot)
+    }
+
     @Synchronized
     fun element(id: Int): Element? = if (Call.access.readOnly) null else recent.firstNotNullOfOrNull { s -> s.elements.find { it.id == id } }
 
@@ -50,7 +60,7 @@ class ScreenReader(private val service: PhoneControl) {
             ids.clear()
         }
         session.restrictedPackage?.let { return readSelected(it, session) }
-        if (service.isLocked()) return Snapshot("", emptyList(), "", "Locked")
+        if (service.isLocked()) return hidden("Locked")
         val (w, h) = service.screenSize()
         val out = ArrayList<Element>()
         val texts = StringBuilder()
@@ -62,23 +72,28 @@ class ScreenReader(private val service: PhoneControl) {
             val r = Rect().also(win::getBoundsInScreen)
             // Skip the status and navigation bars; keep the shade and dialogs.
             if (win.type == AccessibilityWindowInfo.TYPE_SYSTEM && r.height() < h / 8) continue
-            val root = win.root ?: continue
-            if (root.packageName == service.packageName) {
-                if (win.isActive) return Snapshot("", emptyList(), "", "Jusvoq is open. Open the requested app first.")
+            val root = win.root
+            val owner = root?.packageName?.toString()
+            if (root == null || owner.isNullOrBlank()) {
+                if (win.isActive) return hidden("", missingRoot = true)
                 continue
             }
-            if (app.isEmpty() || win.isActive) app = root.packageName?.toString().orEmpty()
+            if (owner == service.packageName) {
+                if (win.isActive) return hidden("Jusvoq is open. Open the requested app first.")
+                continue
+            }
+            if (app.isEmpty() || win.isActive) app = owner
             walk(root, false, w, h, out, texts, 0)
             if (out.size >= MAX) break
         }
-        val note = listOfNotNull(
-            "keyboard is open".takeIf { keyboard },
-            "phone is LOCKED: the user must unlock it".takeIf { service.isLocked() },
-        ).joinToString("; ")
-        val snap = Snapshot(app, out, texts.toString(), note, missingRoot = app.isEmpty() && note.isEmpty())
-        if (session !== Call.access) return Snapshot("", emptyList(), "", "Session changed")
-        if (Call.preview) ids.clear()
-        if (keep && !Call.preview) {
+        // A lock or session change during traversal invalidates every row already collected.
+        if (service.isLocked()) return hidden("Locked")
+        if (session !== Call.access) return hidden("Session changed")
+        val note = if (keyboard) "keyboard is open" else ""
+        if (app.isEmpty()) return hidden(note, missingRoot = !keyboard)
+        val snap = Snapshot(app, out, texts.toString(), note)
+        if (session.preview) ids.clear()
+        if (keep && !session.preview) {
             recent.addFirst(snap)
             while (recent.size > 3) recent.removeLast()
         }
