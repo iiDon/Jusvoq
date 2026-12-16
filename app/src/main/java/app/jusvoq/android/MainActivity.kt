@@ -463,7 +463,7 @@ private fun Session(s: CallState, p: Prefs) {
                 val pad = PaddingValues(5.dp)
                 val micState = if (s.muted) tr("Muted", "مكتوم") else tr("Not muted", "غير مكتوم")
                 FilledTonalButton(
-                    onClick = { Call.update { it.copy(muted = !it.muted) } },
+                    onClick = { CallService.mute() },
                     modifier = size.semantics { stateDescription = micState },
                     contentPadding = pad,
                 ) {

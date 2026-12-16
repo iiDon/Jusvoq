@@ -56,7 +56,7 @@ class PhoneControl : AccessibilityService() {
 
     private val asks = object : android.content.BroadcastReceiver() {
         override fun onReceive(c: android.content.Context, i: Intent) {
-            if (i.getBooleanExtra("mute", false)) Call.update { it.copy(muted = true) }
+            if (i.getBooleanExtra("mute", false)) CallService.mute(true)
             i.getStringExtra("text")?.let(CallService::ask)
             if (i.hasExtra("play")) CallService.play(c)
         }

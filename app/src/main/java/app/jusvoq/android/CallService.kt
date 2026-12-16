@@ -94,8 +94,6 @@ class CallService : Service() {
         }
         scope.launch {
             Call.state.collect { s ->
-                audio?.muted = s.muted
-                speech?.let { main.post { it.mute(s.muted) } }
                 audio?.speaker = s.speaker
                 PhoneControl.instance?.overlay?.render(s)
             }
@@ -205,8 +203,13 @@ class CallService : Service() {
     @Synchronized
     private fun startAudio(): Boolean = try {
         check(!stopped)
-        val ears = chat?.let { Ears(it::hear) }
-        val session = CallAudio(this, silent = Call.state.value.written, onMic = { pcm ->
+        var ears = chat?.let { Ears(it::hear) }
+        var generation = Call.state.value.micGeneration
+        val session = CallAudio(this, silent = Call.state.value.written, onMic = { pcm, state ->
+            if (state.micGeneration != generation) {
+                generation = state.micGeneration
+                ears = chat?.let { Ears(it::hear) }
+            }
             val loud = CallAudio.loudness(pcm)
             if (loud > 330) busyAt = SystemClock.elapsedRealtime()
             Call.level.value = (loud / 4000).toFloat().coerceIn(0f, 1f)
@@ -214,7 +217,7 @@ class CallService : Service() {
                 loggedAt = SystemClock.elapsedRealtime()
                 android.util.Log.i("Jusvoq", "mic loudness ${loud.toInt()}")
             }
-            if (speech?.speaking != true) ears?.hear(pcm)
+            if (!state.muted && speech?.speaking != true) ears?.hear(pcm)
             // If the network is stuck, drop sound instead of delivering it late.
             socket?.takeIf { it.queueSize() < 400_000 }?.send(LiveProtocol.audio(Base64.encodeToString(pcm, Base64.NO_WRAP)))
         }, onError = {
@@ -223,7 +226,6 @@ class CallService : Service() {
             phase(if (on) Phase.Speaking else if (jobs.isEmpty()) Phase.Listening else Phase.Acting)
         })
         audio = session
-        session.muted = Call.state.value.muted
         session.speaker = prefs.speaker && !session.headset
         Call.update { it.copy(speaker = session.speaker) }
         session.start()
@@ -431,6 +433,14 @@ class CallService : Service() {
         private const val FULL = 60_000 // tokens; the model starts to forget at about 100,000
         private val ONE_AT_A_TIME = setOf("act", "settings", "find", "draw", "find_contact")
         @Volatile private var running: CallService? = null
+
+        /** A conflated state collector can skip a rapid mute followed by unmute. */
+        @androidx.annotation.MainThread
+        fun mute(value: Boolean = !Call.state.value.muted) {
+            val service = running ?: return
+            Call.update { it.withMute(value) }
+            service.speech?.mute(value)
+        }
 
         /** Typed prompt in the current session. */
         fun ask(text: String) {
