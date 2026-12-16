@@ -330,12 +330,17 @@ class PhoneControl : AccessibilityService() {
         if (i < 0) throw ActionFailed("no installed app called '$name'")
         val intent = packageManager.getLaunchIntentForPackage(apps[i].second)
             ?: throw ActionFailed("${apps[i].first} cannot be opened")
+        val (label, target) = apps[i]
+        val watch = prefs.autoAllowNotifications && target != packageName &&
+            apps.none { it.first.withoutBidiMarks() == label.withoutBidiMarks() && it.second != target } &&
+            notificationPending(target)
         startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         // A splash window can already report the destination package while its content is still empty.
         val end = SystemClock.uptimeMillis() + 12_000
         var contentReady = false
         while (SystemClock.uptimeMillis() < end) {
             val root = rootInActiveWindow
+            if (isController(root?.packageName)) break
             if (root?.packageName == apps[i].second && root.childCount > 0 && reader.read().app == apps[i].second) {
                 contentReady = true
                 break
@@ -343,6 +348,19 @@ class PhoneControl : AccessibilityService() {
             delay(100)
         }
         settle(contentReady = contentReady)
+        if (watch) {
+            handleLaunchPrompt(label, target)
+            // Some Android versions hide permission windows entirely. Let the person
+            // respond, without guessing coordinates or retrying the permission action.
+            val until = SystemClock.uptimeMillis() + 6_000
+            while (Call.active && !isLocked() && SystemClock.uptimeMillis() < until) {
+                val owner = rootInActiveWindow?.packageName
+                if (owner != null && !isController(owner)) break
+                delay(150)
+            }
+        }
+        if (isController(rootInActiveWindow?.packageName))
+            throw ActionFailed("Permission request pending. Ask the user to respond, then inspect the screen.")
         if (rootInActiveWindow?.packageName != apps[i].second && reader.read().app != apps[i].second)
             throw ActionFailed("Started ${apps[i].first}, but it did not come to the foreground. Inspect the screen.")
         return "opened ${apps[i].first}"
@@ -463,6 +481,7 @@ class PhoneControl : AccessibilityService() {
     private suspend fun gate(label: String, screen: Snapshot, x: Int, y: Int, confirmRisky: Boolean) {
         val what = if (prefs.english) "Press \"${label.take(80)}\"" else "الضغط على \"${label.take(80)}\""
         when {
+            isController(rootInActiveWindow?.packageName) -> ask(what)
             Rules.needsConfirm(label, screen.texts) -> ask(what)
             Rules.isSend(label) -> if (!overlay.confirmSend(what)) throw ActionFailed("the user cancelled $what")
             // Nothing here can be checked by name, so a person decides.
