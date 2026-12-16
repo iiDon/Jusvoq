@@ -12,6 +12,23 @@ class QuickRequestScrollTest {
     private fun begin(text: String) = context.begin(text, guide = false, busy = false)
     private fun scroll() = context.finish(begin("scroll down")!!, true)
 
+    @Test fun missingContextAsksNeutrallyInTheSelectedLanguageAndReplyMode() {
+        assertNull(begin("again"))
+        val voice = QuickRequest.clarification(english = true, quiet = false, silent = false, busy = false)!!
+        assertEquals("What would you like me to do?", voice.text)
+        assertTrue(voice.speak)
+        val written = QuickRequest.clarification(english = false, quiet = true, silent = false, busy = false)!!
+        assertEquals("وش تبغاني أسوي؟", written.text)
+        assertFalse(written.speak)
+    }
+
+    @Test fun silentModeAndOngoingTasksSuppressClarification() {
+        for (quiet in listOf(true, false)) {
+            assertNull(QuickRequest.clarification(true, quiet, silent = true, busy = false))
+            assertNull(QuickRequest.clarification(false, quiet, silent = false, busy = true))
+        }
+    }
+
     @Test fun repeatsOnlyTheLastSuccessfulDirection() {
         scroll()
         val repeat = begin("مرّة ثانية!")!!

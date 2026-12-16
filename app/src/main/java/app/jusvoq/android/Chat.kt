@@ -65,15 +65,20 @@ class Chat(
         }
         val command = scrolls.begin(text, prefs.guide, busy)
         if (command == null && QuickRequest.followUp(text)) {
-            Call.endLine()
-            Call.transcript(false, clarifyScroll())
-            Call.endLine()
+            clarify(busy)
             return
         }
         add(Said(JSONArray().put(words(text)), scope.async { text }, command))
     }
 
-    private fun clarifyScroll() = if (prefs.english) "Scroll up or down?" else "أمرّر لفوق أو لتحت؟"
+    private fun clarify(interrupted: Boolean) {
+        if (!Call.active) return
+        val reply = QuickRequest.clarification(prefs.english, prefs.quiet, prefs.silent, interrupted) ?: return
+        if (reply.speak) speak(reply.text)
+        Call.endLine()
+        Call.transcript(false, reply.text)
+        Call.endLine()
+    }
 
     private fun show(t: String) {
         trace("heard: $t")
@@ -147,7 +152,10 @@ class Chat(
         val first = JSONArray()
         listen(first)
         heard.singleOrNull()?.command?.let { attempt ->
-            if (attempt.repeat && !scrolls.valid(attempt, prefs.guide)) return clarifyScroll()
+            if (attempt.repeat && !scrolls.valid(attempt, prefs.guide)) {
+                clarify(corrected())
+                return SILENT
+            }
             val line = attempt.line
             val args = JSONObject().put("lines", JSONArray().put(line))
             val result = agent.run(ToolCall("", "act", args))
