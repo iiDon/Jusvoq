@@ -225,8 +225,14 @@ async def benchmark_launch(start):
     version = re.search(rb"versionName=(\S+)", adb("shell", "dumpsys", "package", app))
 
     def pending():
-        return re.search(rb"android.permission.POST_NOTIFICATIONS: granted=false",
-                         adb("shell", "dumpsys", "package", fixture))
+        # dumpsys can return an incomplete snapshot while an activity changes.
+        # Never retry an observed grant or count missing evidence as a denial.
+        for _ in range(3):
+            package = adb("shell", "dumpsys", "package", fixture)
+            state = re.search(rb"android.permission.POST_NOTIFICATIONS: granted=(true|false)", package)
+            if state:
+                return state[1] == b"false"
+        raise RuntimeError("Could not verify fixture notification permission")
 
     if sdk < 33 or not pending() or not version:
         raise RuntimeError("Expected API 33+, a debug build and pending notification permission")
@@ -557,7 +563,7 @@ async def main():
             start_call()
             await asyncio.wait_for(DONE.wait(), 130 if CONFIRM_ONLY else 650)
         finally:
-            if CONFIRM_ONLY and (not DONE.is_set() or not all(results)):
+            if (CONFIRM_ONLY or BENCH_LAUNCH) and (not DONE.is_set() or not all(results)):
                 # Clear any pending prompt before another independent run.
                 adb("shell", "am", "force-stop", "app.jusvoq.android.debug")
             for p in ("8765", "8766"):

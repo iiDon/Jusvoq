@@ -36,6 +36,17 @@ class LaunchBenchmarkTest(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(report.call_args.args[0])
         self.assertIn("watch=True n=29 failures=1", report.call_args.args[2])
 
+    async def test_missing_permission_evidence_cannot_pass(self):
+        def incomplete(*args):
+            value = self.fixture(*args)
+            return b"" if b"granted=" in value else value
+
+        launch = AsyncMock()
+        with patch.object(e2e, "adb", incomplete):
+            with self.assertRaisesRegex(RuntimeError, "Could not verify"):
+                await e2e.benchmark_launch(launch)
+        launch.assert_not_awaited()
+
     async def test_permission_change_aborts_immediately(self):
         launch = AsyncMock(return_value={"ok": True, "screen": "Stores"})
 
