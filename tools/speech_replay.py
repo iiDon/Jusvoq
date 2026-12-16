@@ -80,7 +80,7 @@ def exercise(server, rounds):
             assert SIDE.encode() in focus(), "fixture unavailable"
             if not index:
                 # Both a pause and an unfinished correction withdraw a prepared shortcut.
-                for ending in ("hesitate-", "correct-"):
+                for ending in ("hesitate-", "correct-", "plain-"):
                     assert event("stable-" + lang) and event(ending + lang)
                     wait(idle)
                     assert SIDE.encode() in focus(), "action after hesitation or correction"

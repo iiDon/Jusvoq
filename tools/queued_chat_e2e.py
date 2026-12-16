@@ -71,7 +71,10 @@ def exercise(server):
         assert server.requests.empty() and server.results.empty()
         assert adb("shell", "pidof", APP).decode().strip() == pid
 
-    for correction in ("Open Battery settings, no, I meant…", "افتح إعدادات البطارية، لا، قصدي…"):
+    for correction in (
+        "Open Battery settings, no, I meant…", "افتح إعدادات البطارية، لا، قصدي…",
+        "Open Battery settings no I meant", "افتح إعدادات البطارية لا قصدي",
+    ):
         begin_batch()
         ask(correction)
         wait(idle)
@@ -98,7 +101,7 @@ def main():
             adb("reverse", "--remove", "tcp:8766")
             server.shutdown()
     assert before == memory_state(), "unexpected persistent write"
-    print("4/4 chat batch checks passed")
+    print("6/6 chat batch checks passed")
 
 
 if __name__ == "__main__":

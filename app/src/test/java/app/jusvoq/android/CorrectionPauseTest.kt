@@ -4,6 +4,26 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class CorrectionPauseTest {
+    @Test fun recognizerCanOmitPunctuationWithoutRevivingTheOldTarget() {
+        for (text in listOf(
+            "Open Battery settings no I meant", "افتح إعدادات الشاشة لا قصدي", "Scroll down لا أقصد",
+            "افتح الإعدادات actually I mean", "Again no I meant", "لا قصدي", "I meant.",
+        )) {
+            val request = SpeechDraft.Prepared(text)
+            assertTrue(text, request.unfinished)
+            assertNull(request.command)
+            assertFalse(request.repeat)
+        }
+    }
+
+    @Test fun plainCommandsAndUnrelatedSpeechAreNotPauses() {
+        for (text in listOf(
+            "Open Battery settings", "افتح إعدادات الشاشة", "Again", "مرة ثانية", "stop",
+            "Open Battery settings no I meant Sound", "افتح إعدادات الشاشة لا قصدي الصوت",
+            "Tell me what I meant", "اشرح كلمة قصدي", "افتح الإعدادات لا قصدي؟", "Open settings no",
+        )) assertFalse(text, SpeechDraft.Prepared(text).unfinished)
+    }
+
     @Test fun unfinishedReplacementWithdrawsThePreparedTarget() {
         for ((target, suffix) in listOf(
             "Open Battery settings" to ". لا، قصدي…",
