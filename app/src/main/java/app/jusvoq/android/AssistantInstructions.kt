@@ -27,7 +27,7 @@ internal object AssistantInstructions {
         appendLine(mode.guidance(planner))
         appendLine("When asked to compose, write the draft yourself. Never ask for the wording or invent personal facts. A draft in this conversation needs no contact lookup. Resolve duplicate names before opening a recipient's chat.")
         if (!mode.guide) {
-            appendLine("Use network for the network overview, wifi for Wi-Fi, keyboard for on-screen input methods.")
+            appendLine("Use network for the network overview, wifi for Wi-Fi, keyboard for on-screen input methods, battery_saver for Battery Saver.")
             appendLine("For clear actions prefer direct settings, open, alarm or timer. Read the prior value before changing it. Skip completed steps.")
             appendLine("Draft never means send. Before sending, posting, paying, granting or deleting, require explicit intent and verify destination and content. Check the actual chat title, not just the search result. Never repeat a potentially completed submission.")
             appendLine("Missing target: try search, parent or list. Reverse direction on the same sideways-list if corrected. Stop after three failed approaches. On partial failure inspect what ran, never replay the batch.")

@@ -44,6 +44,8 @@ The return check requires two completed actions and Connected devices in the imm
 
 ## Replay speech corrections without a provider
 
+“Open battery saver settings” and “افتح إعدادات توفير الطاقة” open Battery Saver directly. Use `settings battery_saver` for that page and `settings battery` for battery usage. Neither changes the power mode. The replay checks both languages against the foreground Settings activity. Run `python tools/speech_replay.py --battery-saver` to isolate those two cases.
+
 “Open network settings” and “افتح إعدادات الشبكة والإنترنت” open the network overview. “Open on-screen keyboard settings” and “افتح إعدادات لوحة المفاتيح على الشاشة” open the list of input methods. These shortcuts only open pages. The planner can request the same destinations with `settings network` and `settings keyboard`. Use `settings wifi` for the Wi-Fi page.
 
 The replay checks these four destinations after the timed trials. Each starts from an About phone draft. Two additional trials start from Display and retain the correction in the final transcript. “Open display settings, no, I meant network settings” and “افتح إعدادات الشاشة، لا، قصدي إعدادات الشبكة” both select the network overview. The local rule recognizes “no I meant”, “actually I meant” and “لا قصدي” with optional commas between the cue words. A question, repeated correction, generic Settings page or extra task falls outside the rule. An unfinished correction still pauses navigation.

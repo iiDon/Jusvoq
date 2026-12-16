@@ -62,7 +62,7 @@ def start_fixture():
     return pid
 
 
-def exercise(server, rounds):
+def exercise(server, rounds, *, saver_only=False):
     pid = start_fixture()
 
     def dispatches():
@@ -73,7 +73,7 @@ def exercise(server, rounds):
 
     samples = {"en": [], "ar": []}
     previous = dispatches()
-    for index in range(rounds + 1):
+    for index in range(0 if saver_only else rounds + 1):
         # Two stable warmups verify draft reuse. Each round adds four challenge cases.
         for lang in samples:
             adb("shell", "am", "start", "-W", "-n", SIDE)
@@ -108,10 +108,12 @@ def exercise(server, rounds):
                 samples[lang].append(ms)
             previous = current
     # Keep destination checks outside the Display latency distribution.
-    for partial, final, activity in (
+    destinations = (
             ("partial", "network", b"NetworkDashboardActivity"),
             ("partial", "keyboard", b"AvailableVirtualKeyboardActivity"),
-            ("stable", "revised", b"NetworkDashboardActivity")):
+            ("stable", "revised", b"NetworkDashboardActivity"))
+    saver = ("partial", "saver", b"BatterySaverSettingsActivity")
+    for partial, final, activity in ((saver,) if saver_only else (*destinations, saver)):
         destination = b"com.android.settings/com.android.settings.Settings$" + activity
         for lang in samples:
             adb("shell", "am", "start", "-W", "-n", SIDE)
@@ -147,7 +149,7 @@ def require_emulator():
     print(f"Jusvoq_QA API 37 debug {version[1].decode()}")
 
 
-def main(rounds):
+def main(rounds, *, saver_only=False):
     require_emulator()
     before = memory_state()
     with ThreadingHTTPServer(("127.0.0.1", 28766), Trap) as server:
@@ -156,12 +158,15 @@ def main(rounds):
         try:
             adb("reverse", "tcp:8766", "tcp:28766")
             assert b"tcp:8766 tcp:28766" in adb("reverse", "--list")
-            samples = exercise(server, rounds)
+            samples = exercise(server, rounds, saver_only=saver_only)
         finally:
             adb("shell", "am", "force-stop", APP)
             adb("reverse", "--remove", "tcp:8766")
             server.shutdown()
     assert not server.hit.is_set() and before == memory_state()
+    print("2/2 battery saver destinations passed without HTTP connections")
+    if saver_only:
+        return
     for lang, times in samples.items():
         times.sort()
         p50, p95 = (times[math.ceil(rounds * q) - 1] for q in (.5, .95))
@@ -172,5 +177,8 @@ def main(rounds):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--smoke", action="store_true", help="Run one round after warmup")
-    main(1 if parser.parse_args().smoke else 25)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--smoke", action="store_true", help="Run one round after warmup")
+    mode.add_argument("--battery-saver", action="store_true", help="Only test battery saver navigation in both languages")
+    args = parser.parse_args()
+    main(1 if args.smoke else 25, saver_only=args.battery_saver)
