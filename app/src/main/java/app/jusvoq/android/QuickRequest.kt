@@ -49,7 +49,8 @@ internal object QuickRequest {
         val unfinished: Boolean get() {
             val text = stem
             // Speech recognizers may omit punctuation even after an explicit correction cue.
-            if (unfinishedCorrection(text)) return true
+            // A recognizer can leave a comma after the cue. Never strip it from an action.
+            if (unfinishedCorrection(text.trimEnd(',', '،', ' '))) return true
             return (key.endsWith("..") || key.endsWith('…')) && (text in repeats || commandFor(text) != null)
         }
         val repeat get() = key in repeats

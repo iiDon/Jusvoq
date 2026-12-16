@@ -4,6 +4,21 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class CorrectionPauseTest {
+    @Test fun trailingCommasAreIgnoredOnlyForIncompleteCorrectionCues() {
+        for (text in listOf("Open Battery settings no I meant,", "افتح إعدادات البطارية لا قصدي،",
+            "Actually I meant, …", "لا، قصدي،", "Open Settings, لا قصدي،")) {
+            val request = SpeechDraft.Prepared(text)
+            assertTrue(text, request.unfinished)
+            assertNull(request.command)
+        }
+        for (text in listOf("Open Settings,", "افتح الإعدادات،", "Again,", "Stop،",
+            "Open Settings no I meant, Display settings", "لا قصدي؟")) {
+            val request = SpeechDraft.Prepared(text)
+            assertFalse(text, request.unfinished || request.stop || request.repeat)
+            assertNull(request.command)
+        }
+    }
+
     @Test fun recognizerCanOmitPunctuationWithoutRevivingTheOldTarget() {
         for (text in listOf(
             "Open Battery settings no I meant", "افتح إعدادات الشاشة لا قصدي", "Scroll down لا أقصد",
