@@ -59,6 +59,7 @@ class CallService : Service() {
     private var loggedAt = 0L
     private var acting: String? = null // the call that has its hands on the phone
     private val jobs = ConcurrentHashMap<String, Job>()
+    private val liveRequests = LiveRequestIds()
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -246,16 +247,33 @@ class CallService : Service() {
             Call.endLine()
         }
         if (!Call.state.value.written && !prefs.silent) m.audio.forEach { audio?.play(Base64.decode(it, Base64.DEFAULT)) }
-        m.cancelled.forEach { jobs.remove(it)?.cancel() }
+        m.cancelled.forEach {
+            liveRequests.claim(it)
+            jobs.remove(it)?.cancel()
+        }
         val stop = m.calls.firstOrNull { it.name == "end_call" }
             ?: m.calls.firstOrNull { it.name == "task" && it.args.optString("op") == "stop" }
         if (stop != null) {
             stopActions()
-            m.calls.filterNot { it === stop }.forEach {
+            m.calls.filterNot { it === stop }.distinctBy { it.id }.forEach {
+                liveRequests.claim(it.id)
+                if (it.id == stop.id) return@forEach
                 reply(it, JSONObject().put("ok", false).put("error", "stopped"), socket)
             }
+            liveRequests.claim(stop.id)
             runTool(stop)
-        } else m.calls.forEach(::runTool)
+            return
+        }
+        for (call in m.calls.distinctBy { it.id }) {
+            if (call.id in m.cancelled) continue
+            if (!liveRequests.claim(call.id)) {
+                // The active job owns its response. Never replace it with a second job.
+                if (!jobs.containsKey(call.id)) reply(call, JSONObject().put("ok", false)
+                    .put("error", "Duplicate or unavailable request ID. Do not retry the action. Inspect the current screen."), socket)
+                continue
+            }
+            runTool(call)
+        }
     }
 
     private fun runTool(call: ToolCall) {
