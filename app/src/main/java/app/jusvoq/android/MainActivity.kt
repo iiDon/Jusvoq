@@ -40,6 +40,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
@@ -350,7 +352,8 @@ private fun ErrorPanel(message: String) {
         .padding(15.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         SessionGlyph(Glyph.Alert, 20.dp, colors.onErrorContainer)
         Text(message, style = MaterialTheme.typography.bodyMedium, color = colors.onErrorContainer,
-            modifier = Modifier.heightIn(max = 100.dp).verticalScroll(rememberScrollState()))
+            modifier = Modifier.heightIn(max = 100.dp).verticalScroll(rememberScrollState())
+                .semantics { liveRegion = LiveRegionMode.Polite })
     }
 }
 
@@ -430,7 +433,10 @@ private fun Session(s: CallState, p: Prefs) {
                         Box(Modifier.fillMaxWidth(), contentAlignment = if (line.fromUser) Alignment.CenterEnd else Alignment.CenterStart) {
                             Surface(shape = RoundedCornerShape(22.dp),
                                 color = if (line.fromUser) colors.secondaryContainer else colors.surface) {
-                                Text(Call.plain(line.text), Modifier.padding(horizontal = 16.dp, vertical = 12.dp))
+                                // Bubble position alone cannot identify a speaker to a screen reader.
+                                val speaker = if (line.fromUser) tr("You", "أنت") else tr("Assistant", "المساعد")
+                                Text(Call.plain(line.text), Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
+                                    .semantics { stateDescription = speaker })
                             }
                         }
                     }
