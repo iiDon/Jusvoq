@@ -11,9 +11,21 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
+private const val PREVIEW = ":preview"
+
 /** Settings. The API key is encrypted with a key that never leaves the Android Keystore. */
 class Prefs(context: Context) {
     private val p = context.applicationContext.getSharedPreferences("jusvoq", Context.MODE_PRIVATE)
+
+    // One value prevents mixed modes even when the process is killed during a save.
+    private val sessionMode get() = p.getString("sessionMode", null)
+    val preview get() = sessionMode == PREVIEW
+    val restrictedPackage: String? get() = sessionMode?.takeUnless { it == PREVIEW }
+
+    fun setSessionMode(preview: Boolean, restrictedPackage: String?) {
+        require(!preview || restrictedPackage == null)
+        p.edit { putString("sessionMode", if (preview) PREVIEW else restrictedPackage) }
+    }
 
     var apiKey: String
         get() = p.getString("key", null)?.let { runCatching { decrypt(it) }.getOrNull() }.orEmpty()

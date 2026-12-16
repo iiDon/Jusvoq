@@ -10,6 +10,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.selectable
@@ -39,6 +41,8 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.SecureFlagPolicy
 import androidx.core.net.toUri
 import java.util.UUID
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @Composable
 internal fun Reply.title() = when (this) {
@@ -178,6 +182,9 @@ internal fun PreferencesScreen(p: Prefs, close: () -> Unit) {
     var remove by remember { mutableStateOf(false) }
     var name by remember { mutableStateOf("") }
     val existingProfiles = remember { p.customProfiles() }
+    var preview by remember { mutableStateOf(p.preview) }
+    var restrictedPackage by remember { mutableStateOf(p.restrictedPackage) }
+    val readOnly = preview || restrictedPackage != null
     var rememberCalls by remember { mutableStateOf(p.remember) }
     var autoAllowNotifications by remember { mutableStateOf(p.autoAllowNotifications) }
     var speaker by remember { mutableStateOf(p.speaker) }
@@ -202,7 +209,7 @@ internal fun PreferencesScreen(p: Prefs, close: () -> Unit) {
     var forgetKey by remember(provider, url) { mutableStateOf(false) }
 
     fun save(next: Profile) {
-        if (!valid) return
+        if (!valid || Call.active) return
         runCatching {
             if (forgetKey || key.isNotBlank()) p.setKeyFor(provider, url, key)
             val clean = next.copy(endpoint = url, planner = next.planner.trim(), model = next.model.trim(), fast = next.fast.trim())
@@ -212,6 +219,7 @@ internal fun PreferencesScreen(p: Prefs, close: () -> Unit) {
             p.remember = rememberCalls
             p.autoAllowNotifications = autoAllowNotifications
             p.speaker = speaker
+            p.setSessionMode(preview, restrictedPackage)
         }.onSuccess { close() }.onFailure { failed = true }
     }
 
@@ -224,6 +232,7 @@ internal fun PreferencesScreen(p: Prefs, close: () -> Unit) {
     var discard by remember { mutableStateOf(false) }
     fun back() {
         if (profile != initial || key.isNotEmpty() || forgetKey || rememberCalls != p.remember ||
+            preview != p.preview || restrictedPackage != p.restrictedPackage ||
             speaker != p.speaker || autoAllowNotifications != p.autoAllowNotifications
         ) {
             discard = true
@@ -308,8 +317,8 @@ internal fun PreferencesScreen(p: Prefs, close: () -> Unit) {
                 }
                 Text(tr("Replies", "طريقة الرد"))
                 ReplyPicker(profile.reply) { profile = profile.copy(reply = it) }
-                Toggle(tr("Guide only", "إرشاد فقط"), tr("Explain without controlling the phone.", "شرح الخطوات دون التحكم بالجوال."), profile.guide) { profile = profile.copy(guide = it) }
-                Toggle(tr("Draw on screen", "الرسم على الشاشة"), tr("Point out where to tap.", "توضيح مكان الضغط تلقائيًا."), profile.drawing) { profile = profile.copy(drawing = it) }
+                if (!readOnly) Toggle(tr("Guide only", "إرشاد فقط"), tr("Explain without controlling the phone.", "شرح الخطوات دون التحكم بالجوال."), profile.guide) { profile = profile.copy(guide = it) }
+                if (!readOnly) Toggle(tr("Draw on screen", "الرسم على الشاشة"), tr("Point out where to tap.", "توضيح مكان الضغط تلقائيًا."), profile.drawing) { profile = profile.copy(drawing = it) }
                 if (profile.reply == Reply.Voice && !profile.text && gemini) Toggle(tr("Speaker", "مكبّر الصوت"), tr("Play replies aloud.", "تشغيل الردود بصوت مرتفع."), speaker) { speaker = it }
             }
             OutlinedButton({ advanced = !advanced }, Modifier.fillMaxWidth()) {
@@ -317,7 +326,11 @@ internal fun PreferencesScreen(p: Prefs, close: () -> Unit) {
             }
             AnimatedVisibility(advanced) {
                 Group(tr("Advanced", "متقدّم")) {
-                    if (android.os.Build.VERSION.SDK_INT >= 33) {
+                    SessionModePicker(preview, restrictedPackage) { nextPreview, nextPackage ->
+                        preview = nextPreview
+                        restrictedPackage = nextPackage
+                    }
+                    if (!readOnly && android.os.Build.VERSION.SDK_INT >= 33) {
                         Toggle(
                             tr("Automatically allow notifications", "السماح بالإشعارات تلقائيًا"),
                             tr(
@@ -333,12 +346,12 @@ internal fun PreferencesScreen(p: Prefs, close: () -> Unit) {
                         ModelPicker(service, ModelRole.Fast, profile) { profile = it }
                         if (!profile.text) Toggle(tr("Deep thinking", "تفكير أعمق"), tr("Can increase latency.", "قد يطيل وقت الاستجابة."), profile.deep) { profile = profile.copy(deep = it) }
                     }
-                    Toggle(tr("Send screenshots", "إرسال صور الشاشة"), tr("Turn off for text-only models. Screen text is still sent.", "أوقفه للنماذج النصية. سيستمر إرسال نص الشاشة."), profile.vision) { profile = profile.copy(vision = it) }
-                    Toggle(tr("Memory", "الذاكرة"), tr("Store recent dialogue and notes encrypted, and share them in future calls to this provider.", "حفظ آخر المحادثات والملاحظات مشفّرة ومشاركتها في مكالماتك القادمة مع نفس المزوّد."), rememberCalls) { rememberCalls = it }
+                    if (!readOnly) Toggle(tr("Send screenshots", "إرسال صور الشاشة"), tr("Turn off for text-only models. Screen text is still sent.", "أوقفه للنماذج النصية. سيستمر إرسال نص الشاشة."), profile.vision) { profile = profile.copy(vision = it) }
+                    if (!readOnly) Toggle(tr("Memory", "الذاكرة"), tr("Store recent dialogue and notes encrypted, and share them in future calls to this provider.", "حفظ آخر المحادثات والملاحظات مشفّرة ومشاركتها في مكالماتك القادمة مع نفس المزوّد."), rememberCalls) { rememberCalls = it }
                     TextButton({ Memory(ctx).clear(); forgot = true }) {
                         Text(if (forgot) tr("Memory cleared", "مُسحت الذاكرة") else tr("Clear memory", "مسح الذاكرة"))
                     }
-                    ContactPermission()
+                    if (!readOnly) ContactPermission()
                     if (initial.custom) TextButton({ remove = true }) { Text(tr("Delete profile", "حذف الملف"), color = colors.error) }
                 }
             }
@@ -369,6 +382,94 @@ internal fun PreferencesScreen(p: Prefs, close: () -> Unit) {
             Profile("everyday").applyTo(p)
             close()
         }) { Text(tr("Delete", "حذف")) } }, dismissButton = { TextButton({ remove = false }) { Text(tr("Cancel", "إلغاء")) } })
+}
+
+@Composable
+internal fun modeTitle(preview: Boolean, restrictedPackage: String?) = when {
+    restrictedPackage != null -> tr("One app only", "تطبيق واحد فقط")
+    preview -> tr("Preview only", "معاينة فقط")
+    else -> tr("Use profile settings", "اتباع إعدادات الملف")
+}
+
+@Composable
+private fun SessionModePicker(preview: Boolean, restrictedPackage: String?, choose: (Boolean, String?) -> Unit) {
+    var picking by remember { mutableStateOf(false) }
+    var apps by remember { mutableStateOf(false) }
+    val title = tr("Session mode", "وضع الجلسة")
+    val previewHint = tr("Share your request and readable screen text with the model to preview the steps.",
+        "شارك طلبك والنص المقروء على الشاشة مع النموذج لمعاينة الخطوات.")
+    val appHint = tr("Share your request and visible text from one app with the model.",
+        "شارك طلبك والنص الظاهر في تطبيق واحد مع النموذج.")
+    Text(title, fontWeight = FontWeight.Medium)
+    OutlinedButton({ picking = true }, Modifier.fillMaxWidth()) {
+        Text(modeTitle(preview, restrictedPackage))
+    }
+    if (restrictedPackage != null) {
+        Note(displayIdentifier(restrictedPackage))
+        TextButton({ apps = true }) { Text(tr("Change app", "تغيير التطبيق")) }
+    }
+    if (preview || restrictedPackage != null) {
+        Note(if (preview) previewHint else appHint)
+        Note(tr("Silent profiles show captions in this mode.", "تظهر الردود نصيًا للملفات الصامتة في هذا الوضع."))
+        Note(tr("No phone control, screenshots, contacts or memory. Applies to all profiles until you change it.",
+            "بدون تحكّم أو صور شاشة أو جهات اتصال أو ذاكرة. يسري على جميع الملفات حتى تغيّره."))
+    }
+    if (picking) ChoiceDialog(title, { picking = false }) {
+        Choice(modeTitle(false, null), tr("Restore the controls and sharing options in your settings.",
+            "استعادة خيارات التحكّم والمشاركة المحفوظة."), !preview && restrictedPackage == null) {
+            choose(false, null)
+            picking = false
+        }
+        Choice(modeTitle(true, null), previewHint, preview) {
+            choose(true, null)
+            picking = false
+        }
+        Choice(tr("One app only", "تطبيق واحد فقط"), appHint, restrictedPackage != null) {
+            picking = false
+            apps = true
+        }
+    }
+    if (apps) AppPicker(restrictedPackage, { apps = false }) {
+        choose(false, it)
+        apps = false
+    }
+}
+
+@Composable
+private fun AppPicker(selected: String?, close: () -> Unit, choose: (String) -> Unit) {
+    val context = LocalContext.current
+    var query by remember { mutableStateOf("") }
+    val apps by produceState<List<Pair<String, String>>?>(null, context) {
+        value = withContext(Dispatchers.IO) {
+            val pm = context.packageManager
+            val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+            pm.queryIntentActivities(launcher, 0)
+                .filter { it.activityInfo.packageName != context.packageName }
+                .distinctBy { it.activityInfo.packageName }
+                .map { it.loadLabel(pm).toString() to it.activityInfo.packageName }
+                .sortedBy { it.first.lowercase() }
+        }
+    }
+    Dialog(onDismissRequest = close, properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn)) {
+        Surface(shape = RoundedCornerShape(28.dp), color = colors.surface) {
+            Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                Field(tr("Search apps", "البحث عن تطبيق"), query) { query = it }
+                val matches = apps?.filter { (label, id) ->
+                    label.contains(query.trim(), ignoreCase = true) || id.contains(query.trim(), ignoreCase = true)
+                }
+                when {
+                    matches == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
+                    matches.isEmpty() -> Note(tr("No matching apps", "لا توجد تطبيقات مطابقة"))
+                    else -> LazyColumn(Modifier.weight(1f, fill = false).selectableGroup()) {
+                        items(matches, key = { it.second }) { (label, id) ->
+                            Choice(label, displayIdentifier(id), id == selected) { choose(id) }
+                        }
+                    }
+                }
+                TextButton(close, Modifier.align(Alignment.End)) { Text(tr("Cancel", "إلغاء")) }
+            }
+        }
+    }
 }
 
 @Composable
