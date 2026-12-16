@@ -1,0 +1,140 @@
+package app.jusvoq.android
+
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.asResponseBody
+import okio.Buffer
+import okio.ForwardingSource
+import okio.buffer
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+
+class ProviderParityTest {
+    private val policy = AssistancePolicy(false, true, false, false)
+    private val tools = policy.declarations(Agent.toolCatalog(), text = true, vision = false)
+    private val input = Turn(JSONObject("""{"role":"user","parts":[{"text":"مرحبا"}]}"""), null)
+
+    @Test fun chatAdaptersPreserveActionSchemaAndTextWithoutImages() {
+        val body = JSONObject(geminiRequest("rules", listOf(input), tools, "fixture-image", "model", false, false))
+        assertFalse(body.toString().contains("fixture-image"))
+        val declarations = body.getJSONArray("tools").getJSONObject(0).getJSONArray("functionDeclarations")
+        val act = declarations.named("act").getJSONObject("parameters")
+        assertEquals("lines", act.getJSONArray("required").getString(0))
+        val endpoints = listOf(
+            "https://api.openai.com/v1", "https://api.moonshot.ai/v1",
+            "https://fixture.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1",
+            "https://fixture.invalid/v1", "https://api.anthropic.com/v1",
+        )
+        for (base in endpoints) {
+            val claude = base.contains("anthropic")
+            val provider = PlannerProvider(if (claude) "anthropic" else "openai", base, "fixture", false)
+            val payload = JSONObject(geminiRequest("rules", listOf(input), tools, "fixture-image", "model", true, false))
+            val encoded = provider.encode(payload)
+            assertTrue(encoded.toString().contains("مرحبا"))
+            assertFalse(encoded.toString().contains("fixture-image"))
+            val wire = encoded.getJSONArray("tools")
+            val schema = if (claude) wire.named("act").getJSONObject("input_schema")
+                else wire.named("act", true).getJSONObject("parameters")
+            assertEquals(act.toString(), schema.toString())
+            assertEquals(base + if (claude) "/messages" else "/chat/completions",
+                provider.request(payload, "fixture").url.toString())
+        }
+    }
+
+    private fun JSONArray.named(name: String, wrapped: Boolean = false) =
+        (0 until length()).map { if (wrapped) getJSONObject(it).getJSONObject("function") else getJSONObject(it) }
+            .single { it.getString("name") == name }
+
+    @Test fun liveCarriesSchemaCancellationAndQuota() {
+        val declarations = policy.declarations(Agent.toolCatalog(), text = false, vision = false)
+        val setup = JSONObject(LiveProtocol.setup("fixture", "rules", declarations, "MINIMAL", null)).getJSONObject("setup")
+        val act = setup.getJSONArray("tools").getJSONObject(0).getJSONArray("functionDeclarations").named("act")
+        assertEquals("BLOCKING", act.getString("behavior"))
+        assertEquals("lines", act.getJSONObject("parameters").getJSONArray("required").getString(0))
+        assertEquals(listOf("step"), LiveProtocol.parse("""{"toolCallCancellation":{"ids":["step"]}}""").cancelled)
+        assertEquals("RESOURCE_EXHAUSTED", LiveProtocol.parse("""{"error":{"code":429,"status":"RESOURCE_EXHAUSTED"}}""").error)
+    }
+
+    @Test fun truncatedChatCannotExposeATool() {
+        val reply = JSONObject("""{"candidates":[{"content":{"parts":[{"functionCall":{"name":"act"}}]}}]}""")
+        val candidate = reply.getJSONArray("candidates").getJSONObject(0)
+        assertThrows(ActionFailed::class.java) { geminiContent(reply) }
+        candidate.put("finishReason", "MAX_TOKENS")
+        assertThrows(ActionFailed::class.java) { geminiContent(reply) }
+        candidate.put("finishReason", "STOP")
+        assertNotNull(geminiContent(reply))
+    }
+
+    private val paths = mutableListOf<String>()
+    private val fragments = mutableListOf<String>()
+    private val first = """data: {"candidates":[{"content":{"parts":[{"thought":true,"text":"ignore"},{"text":"scroll "}]}}]}""" + "\r\n\r\n"
+    private val second = """data: {"candidates":[{"content":{"parts":[{"text":"down\nمرحبا"}]}}]}""" + "\n\n"
+    private val stop = """data: {"candidates":[{"finishReason":"STOP"}]}""" + "\n\n"
+
+    private suspend fun stream(vararg replies: Pair<Int, String>, emit: (String) -> Unit = { fragments.add(it) }) {
+        // Application interceptor terminates every call before DNS. Split even multi-byte characters.
+        val http = OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            val (status, data) = replies[paths.size]
+            paths += request.url.encodedPath
+            val source = object : ForwardingSource(Buffer().writeUtf8(data)) {
+                override fun read(sink: Buffer, byteCount: Long) = super.read(sink, minOf(byteCount, 1L))
+            }
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(status).message("fixture")
+                .body(source.buffer().asResponseBody()).build()
+        }.build()
+        geminiStream(http, "primary", "fallback", true, {
+            Request.Builder().url("https://fixture.invalid/$it").build()
+        }, emit)
+    }
+
+    @Test fun quotaBeforeOutputAllowsOneFallbackAcrossByteFragments() = runBlocking {
+        stream(429 to "ignored", 200 to first + second + stop)
+        assertEquals(listOf("/primary", "/fallback"), paths)
+        assertEquals("scroll down\nمرحبا", fragments.joinToString(""))
+    }
+
+    @Test fun inBandQuotaAfterACompletedLineNeverRestarts() {
+        val quota = """data: {"error":{"code":429}}""" + "\n"
+        val completed = mutableListOf<String>()
+        val commands = PlannerLines { line ->
+            val command = Lines.parse(line)
+            completed += "${command.verb} ${command.text}"
+        }
+        assertThrows(ActionFailed::class.java) {
+            runBlocking {
+                stream(200 to first + second + quota, emit = commands::append)
+                commands.finish()
+            }
+        }
+        assertEquals(listOf("/primary"), paths)
+        assertEquals(listOf("scroll down"), completed)
+    }
+
+    @Test fun incompleteTailDoesNotReturnSuccessfully() {
+        assertThrows(ActionFailed::class.java) { runBlocking { stream(200 to first) } }
+        assertEquals(listOf("/primary"), paths)
+    }
+
+    @Test fun cancellationStopsFurtherFragmentsAndFallback() = runBlocking {
+        val job = launch {
+            val context = currentCoroutineContext()
+            stream(200 to first + second + stop) {
+                fragments += it
+                context[kotlinx.coroutines.Job]!!.cancel()
+            }
+        }
+        withTimeout(5000) { job.join() }
+        assertTrue(job.isCancelled)
+        assertEquals(listOf("scroll "), fragments)
+        assertEquals(listOf("/primary"), paths)
+    }
+}
