@@ -22,6 +22,7 @@ import kotlin.math.sqrt
 /** Microphone in (16 kHz) and speaker out (24 kHz), in phone-call mode so the agent does not hear itself. */
 class CallAudio(context: Context, private val silent: Boolean, private val onMic: (ByteArray) -> Unit, private val onError: () -> Unit, private val onSpeaking: (Boolean) -> Unit) {
     private val am = context.getSystemService(AudioManager::class.java)
+    private val routing = AudioCleanup()
     private val queue = LinkedBlockingDeque<ByteArray>(320)
     @Volatile private var running = false
     @Volatile private var speaking = false
@@ -34,84 +35,103 @@ class CallAudio(context: Context, private val silent: Boolean, private val onMic
     /** A headset that is plugged in takes over the sound; when it leaves, the sound goes back to the phone. */
     private val plugs = object : AudioDeviceCallback() {
         override fun onAudioDevicesAdded(added: Array<AudioDeviceInfo>) {
-            if (added.any { it.isSink && it.type in HEADSETS }) { Call.update { it.copy(speaker = false) }; route() }
+            if (running && added.any { it.isSink && it.type in HEADSETS }) { Call.update { it.copy(speaker = false) }; route() }
         }
 
         override fun onAudioDevicesRemoved(removed: Array<AudioDeviceInfo>) {
-            if (removed.any { it.isSink && it.type in HEADSETS }) { Call.update { it.copy(speaker = true) }; route() }
+            if (running && removed.any { it.isSink && it.type in HEADSETS }) { Call.update { it.copy(speaker = true) }; route() }
         }
     }
 
     @SuppressLint("MissingPermission") // checked before a call starts
     fun start() {
-        val mono = AudioFormat.CHANNEL_IN_MONO
-        val pcm = AudioFormat.ENCODING_PCM_16BIT
-        val rec = AudioRecord(
-            if (silent) MediaRecorder.AudioSource.VOICE_RECOGNITION else MediaRecorder.AudioSource.VOICE_COMMUNICATION, 16000, mono, pcm,
-            maxOf(AudioRecord.getMinBufferSize(16000, mono, pcm), 6400),
-        )
-        check(rec.state == AudioRecord.STATE_INITIALIZED) { "microphone unavailable" }
-        running = true
-        if (!silent) {
-            am.mode = AudioManager.MODE_IN_COMMUNICATION
-            route()
-            am.registerAudioDeviceCallback(plugs, Handler(Looper.getMainLooper()))
-        }
-        val aec = if (!silent && AcousticEchoCanceler.isAvailable()) {
-            AcousticEchoCanceler.create(rec.audioSessionId)?.apply { enabled = true }
-        } else null
-        thread(name = "mic") {
-            val buf = ByteArray(1280) // 40 ms
-            try {
-                rec.startRecording()
-                check(rec.recordingState == AudioRecord.RECORDSTATE_RECORDING)
-                while (running) {
-                    val n = rec.read(buf, 0, buf.size)
-                    check(n >= 0)
-                    if (n == 0) { Thread.sleep(20); continue }
-                    if (running) onMic(if (muted) ByteArray(n) else buf.copyOf(n))
-                }
-            } catch (_: RuntimeException) {
-                if (running) onError()
-            } finally {
-                aec?.release()
-                rec.release()
+        val input = AudioCleanup()
+        val output = AudioCleanup()
+        var micStarted = false
+        try {
+            val mono = AudioFormat.CHANNEL_IN_MONO
+            val pcm = AudioFormat.ENCODING_PCM_16BIT
+            val rec = AudioRecord(
+                if (silent) MediaRecorder.AudioSource.VOICE_RECOGNITION else MediaRecorder.AudioSource.VOICE_COMMUNICATION, 16000, mono, pcm,
+                maxOf(AudioRecord.getMinBufferSize(16000, mono, pcm), 6400),
+            )
+            input.add { rec.release() }
+            check(rec.state == AudioRecord.STATE_INITIALIZED) { "microphone unavailable" }
+            running = true
+            if (!silent) {
+                am.mode = AudioManager.MODE_IN_COMMUNICATION
+                routing.add { am.mode = AudioManager.MODE_NORMAL }
+                if (Build.VERSION.SDK_INT >= 31) routing.add { am.clearCommunicationDevice() }
+                route()
+                am.registerAudioDeviceCallback(plugs, Handler(Looper.getMainLooper()))
+                routing.add { am.unregisterAudioDeviceCallback(plugs) }
             }
-        }
-        if (silent) return // nothing to play: the rest of the phone keeps its sound as it is
-        val track = AudioTrack.Builder()
-            .setAudioAttributes(
-                AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
-            )
-            .setAudioFormat(
-                AudioFormat.Builder().setSampleRate(24000).setEncoding(pcm).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build()
-            )
-            .setBufferSizeInBytes(maxOf(AudioTrack.getMinBufferSize(24000, AudioFormat.CHANNEL_OUT_MONO, pcm), 9600))
-            .build()
-        thread(name = "speaker") {
-            try {
-                track.play()
-                while (running) {
-                    val chunk = queue.poll(250, TimeUnit.MILLISECONDS)
-                    if (chunk == null) { say(false); continue }
-                    if (chunk.isEmpty()) { track.pause(); track.flush(); track.play(); say(false); continue }
-                    say(true)
-                    // Small writes, so an interruption is heard at once.
-                    var i = 0
-                    while (i < chunk.size && running && queue.peekFirst()?.isEmpty() != true) {
-                        val size = minOf(1920, chunk.size - i)
-                        Call.voice.value = (loudness(chunk, i, size) / 6000).toFloat().coerceIn(0f, 1f)
-                        val n = track.write(chunk, i, size)
-                        if (n <= 0) break
-                        i += n
+            if (!silent && AcousticEchoCanceler.isAvailable()) {
+                AcousticEchoCanceler.create(rec.audioSessionId)?.apply {
+                    input.add { release() }
+                    enabled = true
+                }
+            }
+            val track = if (silent) null else AudioTrack.Builder()
+                .setAudioAttributes(
+                    AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
+                )
+                .setAudioFormat(
+                    AudioFormat.Builder().setSampleRate(24000).setEncoding(pcm).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build()
+                )
+                .setBufferSizeInBytes(maxOf(AudioTrack.getMinBufferSize(24000, AudioFormat.CHANNEL_OUT_MONO, pcm), 9600))
+                .build()
+            track?.let { output.add { it.release() } }
+            thread(name = "mic") {
+                val buf = ByteArray(1280) // 40 ms
+                try {
+                    if (!running) return@thread
+                    rec.startRecording()
+                    check(rec.recordingState == AudioRecord.RECORDSTATE_RECORDING)
+                    while (running) {
+                        val n = rec.read(buf, 0, buf.size)
+                        check(n >= 0)
+                        if (n == 0) { Thread.sleep(20); continue }
+                        if (running) onMic(if (muted) ByteArray(n) else buf.copyOf(n))
                     }
+                } catch (_: RuntimeException) {
+                    if (running) onError()
+                } finally {
+                    input.close()
                 }
-            } catch (_: RuntimeException) {
-                if (running) onError()
-            } finally {
-                track.release()
             }
+            micStarted = true
+            if (track == null) return
+            thread(name = "speaker") {
+                try {
+                    track.play()
+                    while (running) {
+                        val chunk = queue.poll(250, TimeUnit.MILLISECONDS)
+                        if (chunk == null) { say(false); continue }
+                        if (chunk.isEmpty()) { track.pause(); track.flush(); track.play(); say(false); continue }
+                        say(true)
+                        // Small writes, so an interruption is heard at once.
+                        var i = 0
+                        while (i < chunk.size && running && queue.peekFirst()?.isEmpty() != true) {
+                            val size = minOf(1920, chunk.size - i)
+                            Call.voice.value = (loudness(chunk, i, size) / 6000).toFloat().coerceIn(0f, 1f)
+                            val n = track.write(chunk, i, size)
+                            if (n <= 0) break
+                            i += n
+                        }
+                    }
+                } catch (_: RuntimeException) {
+                    if (running) onError()
+                } finally {
+                    output.close()
+                }
+            }
+        } catch (failure: Throwable) {
+            stop()
+            if (!micStarted) input.close() // otherwise the recording thread owns it
+            output.close()
+            throw failure
         }
     }
 
@@ -153,9 +173,15 @@ class CallAudio(context: Context, private val silent: Boolean, private val onMic
 
     fun stop() {
         running = false
-        if (silent) return
-        am.unregisterAudioDeviceCallback(plugs)
-        if (Build.VERSION.SDK_INT >= 31) am.clearCommunicationDevice()
-        am.mode = AudioManager.MODE_NORMAL
+        routing.close()
+    }
+}
+
+/** Release resources in reverse acquisition order, even if one platform call fails. */
+internal class AudioCleanup : AutoCloseable {
+    private val actions = ArrayDeque<() -> Unit>()
+    fun add(action: () -> Unit) { actions.addFirst(action) }
+    override fun close() {
+        while (actions.isNotEmpty()) runCatching { actions.removeFirst().invoke() }
     }
 }
