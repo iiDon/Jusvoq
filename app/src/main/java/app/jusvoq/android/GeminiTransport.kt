@@ -93,7 +93,16 @@ internal suspend fun geminiStream(
                     ensureActive()
                     val event = source.nextEvent()
                     if (event.has("error")) throw ActionFailed("Model stream interrupted")
-                    val candidate = event.optJSONArray("candidates")?.optJSONObject(0) ?: continue
+                    // One planner request has one candidate. Never splice pending text across
+                    // malformed events or alternative candidates, even if the first looks valid.
+                    if (!event.has("candidates")) continue
+                    val candidates = event.getJSONArray("candidates")
+                    if (candidates.length() == 0) continue // metadata only
+                    if (candidates.length() != 1) throw ActionFailed("Unexpected model candidates")
+                    val candidate = candidates.getJSONObject(0)
+                    if (candidate.has("index") && candidate.opt("index") != 0) {
+                        throw ActionFailed("Unexpected model candidate index")
+                    }
                     val reason = candidate.optString("finishReason")
                     if (reason.isNotEmpty() && reason != "STOP") throw ActionFailed("Incomplete model response")
                     for (fragment in streamFragments(candidate)) {

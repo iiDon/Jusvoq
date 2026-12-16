@@ -207,6 +207,39 @@ class ProviderParityTest {
         }
     }
 
+    @Test fun malformedOrSwitchedCandidatesNeverCompleteAPendingCommandOrRetry() {
+        val suffix = """{"content":{"parts":[{"text":"down\n"}]}}"""
+        for (candidates in listOf(
+            "null", "{}", "[null]", "[42]", "[$suffix,null]", "[$suffix,$suffix]",
+            """[{"index":1,"content":{"parts":[{"text":"down\n"}]}}]""",
+            """[{"index":"0"}]""", """[{"index":null}]""",
+        )) {
+            paths.clear()
+            val invalid = """data: {"candidates":$candidates}""" + "\n\n"
+            val commands = PlannerLines { fragments += it }
+            assertThrows(ActionFailed::class.java) {
+                runBlocking {
+                    stream(200 to first + invalid + second + stop, 200 to first + second + stop,
+                        emit = commands::append)
+                    commands.finish()
+                }
+            }
+            assertTrue(candidates, fragments.isEmpty())
+            assertEquals(candidates, listOf("/primary"), paths)
+        }
+    }
+
+    @Test fun metadataBetweenFragmentsKeepsTheSameCandidate() = runBlocking {
+        val metadata = """data: {"usageMetadata":{"totalTokenCount":7}}""" + "\n\n" +
+            """data: {"candidates":[],"usageMetadata":{"totalTokenCount":8}}""" + "\n\n"
+        val indexed = second.replace("""{"content":""", """{"index":0,"content":""")
+        val commands = PlannerLines { fragments += it }
+        stream(200 to first + metadata + indexed + stop, emit = commands::append)
+        commands.finish()
+        assertEquals(listOf("scroll down", "مرحبا"), fragments)
+        assertEquals(listOf("/primary"), paths)
+    }
+
     @Test fun incompleteTailDoesNotReturnSuccessfully() {
         assertThrows(ActionFailed::class.java) { runBlocking { stream(200 to first) } }
         assertEquals(listOf("/primary"), paths)
