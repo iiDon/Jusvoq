@@ -34,6 +34,6 @@ Run `./gradlew :app:lintRelease` and inspect `app/build/reports/lint-results-rel
 | --- | --- | --- |
 | OldTargetApi | 1 | Validate foreground calls, permission flows and audio on the next target before changing targetSdk. |
 | GradleDependency | 1 | Upgrade the Compose BOM in isolation and recheck caption scrolling and RTL layout. |
-| DataExtractionRules | 1 | Verify legacy Android 11 backup exclusions as well as newer transfer rules in [#77](https://github.com/iiDon/Jusvoq/issues/77). |
+| DataExtractionRules | 1 | Resolved after Alpha 8 with legacy exclusions and [compiled policy checks](docs/release-verification.md). |
 | ObsoleteSdkInt | 1 | Consolidate the launcher resource qualifier after checking adaptive icon masks on API 30 and newer. |
 | UseKtx | 7 | Convert canvas and bitmap helpers with side-by-side pointer, drawing and call overlay captures in [#74](https://github.com/iiDon/Jusvoq/issues/74). |
