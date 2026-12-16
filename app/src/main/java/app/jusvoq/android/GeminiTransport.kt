@@ -43,10 +43,45 @@ private suspend fun okio.BufferedSource.nextEvent(): JSONObject {
     }
 }
 
+// Blocked feedback can arrive without candidates. Check it before skipping metadata.
+private fun JSONObject.singleCandidate(): JSONObject? {
+    if (has("error")) throw ActionFailed("Model response interrupted")
+    if (has("promptFeedback")) {
+        val feedback = optJSONObject("promptFeedback") ?: throw ActionFailed("Invalid model feedback")
+        if (feedback.has("blockReason")) throw ActionFailed("Model request blocked")
+    }
+    if (!has("candidates")) return null
+    val candidates = optJSONArray("candidates") ?: throw ActionFailed("Invalid model candidates")
+    if (candidates.length() == 0) return null
+    if (candidates.length() != 1) throw ActionFailed("Unexpected model candidates")
+    val candidate = candidates.optJSONObject(0) ?: throw ActionFailed("Invalid model candidate")
+    if (candidate.has("index") && candidate.opt("index") != 0) {
+        throw ActionFailed("Unexpected model candidate index")
+    }
+    return candidate
+}
+
+private fun JSONArray.checkedPart(index: Int): JSONObject {
+    val part = optJSONObject(index) ?: throw ActionFailed("Invalid model part")
+    if (part.has("thought") && part.opt("thought") !is Boolean) throw ActionFailed("Invalid model part")
+    if (part.has("text") && part.opt("text") !is String) throw ActionFailed("Invalid model part")
+    return part
+}
+
 internal fun geminiContent(reply: JSONObject): JSONObject? {
-    val candidate = reply.optJSONArray("candidates")?.optJSONObject(0) ?: return null
+    val candidate = reply.singleCandidate() ?: return null
     if (candidate.optString("finishReason") != "STOP") throw ActionFailed("Incomplete model response")
-    return candidate.optJSONObject("content")
+    val content = candidate.optJSONObject("content") ?: return null
+    val parts = content.optJSONArray("parts") ?: throw ActionFailed("Invalid model response")
+    for (i in 0 until parts.length()) {
+        val part = parts.checkedPart(i)
+        if (!part.has("functionCall")) continue
+        val call = part.optJSONObject("functionCall") ?: throw ActionFailed("Invalid tool call")
+        if (part.optBoolean("thought") || part.has("text") || (call.opt("name") as? String).isNullOrBlank() ||
+            (call.has("args") && call.optJSONObject("args") == null)
+        ) throw ActionFailed("Invalid tool call")
+    }
+    return content
 }
 
 // A callback can execute a command immediately. Validate the entire parts array
@@ -59,9 +94,8 @@ private suspend fun streamFragments(candidate: JSONObject): List<String> {
     val context = kotlinx.coroutines.currentCoroutineContext()
     return (0 until parts.length()).mapNotNull { i ->
         context.ensureActive()
-        val part = parts.getJSONObject(i)
-        if (part.has("thought") && part.opt("thought") !is Boolean) throw ActionFailed("Invalid model event")
-        if (part.has("text") && part.opt("text") !is String) throw ActionFailed("Invalid model event")
+        val part = parts.checkedPart(i)
+        if (part.has("functionCall")) throw ActionFailed("Unexpected planner tool call")
         if (part.optBoolean("thought")) null else part.optString("text").takeIf(String::isNotEmpty)
     }
 }
@@ -91,18 +125,7 @@ internal suspend fun geminiStream(
                 val source = it.body.source()
                 while (true) {
                     ensureActive()
-                    val event = source.nextEvent()
-                    if (event.has("error")) throw ActionFailed("Model stream interrupted")
-                    // One planner request has one candidate. Never splice pending text across
-                    // malformed events or alternative candidates, even if the first looks valid.
-                    if (!event.has("candidates")) continue
-                    val candidates = event.getJSONArray("candidates")
-                    if (candidates.length() == 0) continue // metadata only
-                    if (candidates.length() != 1) throw ActionFailed("Unexpected model candidates")
-                    val candidate = candidates.getJSONObject(0)
-                    if (candidate.has("index") && candidate.opt("index") != 0) {
-                        throw ActionFailed("Unexpected model candidate index")
-                    }
+                    val candidate = source.nextEvent().singleCandidate() ?: continue
                     val reason = candidate.optString("finishReason")
                     if (reason.isNotEmpty() && reason != "STOP") throw ActionFailed("Incomplete model response")
                     for (fragment in streamFragments(candidate)) {
