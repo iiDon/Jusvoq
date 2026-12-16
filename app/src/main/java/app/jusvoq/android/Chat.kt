@@ -15,7 +15,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /** One entry of the conversation, as the API wants it, and which model wrote it. */
-class Turn(val content: JSONObject, val model: String?)
+class Turn(val content: JSONObject, val model: String?, val observation: String? = null)
 
 /**
  * The call without a voice: the user talks, a stronger text model hears the recording itself, works, and writes back.
@@ -194,8 +194,8 @@ internal class Chat(
                 ?: if (prefs.english) "I couldn't verify that step."
                 else "ما قدرت أتأكد من تنفيذ الخطوة."
         }
-        first.put(words("[the screen now]\n" + agent.seen()))
-        now += Turn(JSONObject().put("role", "user").put("parts", first), null)
+        now += Turn(JSONObject().put("role", "user").put("parts", first), null,
+            "[the screen now]\n" + agent.seen())
         val system = agent.systemPrompt(text = true)
         val tools = agent.tools(text = true)
         val before = if (readOnly) emptyList() else history()
@@ -206,8 +206,8 @@ internal class Chat(
             if (corrected()) {
                 val updated = JSONArray()
                 listen(updated)
-                updated.put(words("[updated request, use the current screen]\n" + agent.seen()))
-                now += Turn(JSONObject().put("role", "user").put("parts", updated), null)
+                now += Turn(JSONObject().put("role", "user").put("parts", updated), null,
+                    "[updated request, use the current screen]\n" + agent.seen())
                 continue
             }
             now += out
