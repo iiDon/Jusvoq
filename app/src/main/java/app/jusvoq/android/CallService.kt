@@ -199,7 +199,7 @@ class CallService : Service() {
     private fun startAudio(): Boolean = try {
         check(!stopped)
         val ears = chat?.let { Ears(it::hear) }
-        audio = CallAudio(this, silent = Call.state.value.written, onMic = { pcm ->
+        val session = CallAudio(this, silent = Call.state.value.written, onMic = { pcm ->
             val loud = CallAudio.loudness(pcm)
             if (loud > 330) busyAt = SystemClock.elapsedRealtime()
             Call.level.value = (loud / 4000).toFloat().coerceIn(0f, 1f)
@@ -214,12 +214,12 @@ class CallService : Service() {
             finish(local("Audio device disconnected", "انقطع الاتصال بجهاز الصوت"))
         }, onSpeaking = { on ->
             phase(if (on) Phase.Speaking else if (jobs.isEmpty()) Phase.Listening else Phase.Acting)
-        }).also {
-            it.muted = Call.state.value.muted
-            it.speaker = prefs.speaker && !it.headset
-            Call.update { s -> s.copy(speaker = it.speaker) }
-            it.start()
-        }
+        })
+        audio = session
+        session.muted = Call.state.value.muted
+        session.speaker = prefs.speaker && !session.headset
+        Call.update { it.copy(speaker = session.speaker) }
+        session.start()
         true
     } catch (_: Exception) {
         finish(local("Microphone unavailable. End other calls and try again.", "المايك غير متاح. سكّر أي مكالمة ثانية وجرب"))
