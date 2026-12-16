@@ -103,7 +103,7 @@ class ProviderParityTest {
     }
 
     @Test fun inBandQuotaAfterACompletedLineNeverRestarts() {
-        val quota = """data: {"error":{"code":429}}""" + "\n"
+        val quota = """data: {"error":{"code":429}}""" + "\n\n"
         val completed = mutableListOf<String>()
         val commands = PlannerLines { line ->
             val command = Lines.parse(line)
@@ -125,6 +125,29 @@ class ProviderParityTest {
         stream(200 to first + last, emit = commands::append)
         commands.finish()
         assertEquals(listOf("scroll down"), fragments)
+    }
+
+    @Test fun truncatedTerminalEventCannotDispatchACompleteLookingCommand() {
+        val last = """data: {"candidates":[{"content":{"parts":[{"text":"down\n"}]},"finishReason":"STOP"}]}"""
+        val joinedError = "\ndata: {\"error\":{\"code\":429}}\n\n"
+        for (suffix in listOf("", "\n", "\r\n", "\r\n\r", joinedError)) {
+            paths.clear()
+            val commands = PlannerLines { fragments += it }
+            assertThrows(ActionFailed::class.java) {
+                runBlocking {
+                    stream(200 to first + last + suffix, emit = commands::append)
+                    commands.finish()
+                }
+            }
+            assertTrue(fragments.isEmpty())
+            assertEquals(listOf("/primary"), paths)
+        }
+    }
+
+    @Test fun multilineDataAndCommentsCommitOnlyOneEvent() = runBlocking {
+        val split = first.replace("data: {", ": heartbeat\r\ndata: {\r\ndata: ")
+        stream(200 to split + second + stop)
+        assertEquals("scroll down\nمرحبا", fragments.joinToString(""))
     }
 
     @Test fun incompleteTailDoesNotReturnSuccessfully() {
