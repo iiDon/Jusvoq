@@ -9,8 +9,8 @@ android {
         applicationId = "app.jusvoq.android"
         minSdk = 30 // AccessibilityService.takeScreenshot and IME enter need Android 11
         targetSdk = 36
-        versionCode = 8
-        versionName = "0.2.0-alpha07"
+        versionCode = 9
+        versionName = "0.2.0-alpha08"
     }
     buildTypes {
         debug { applicationIdSuffix = ".debug" }
