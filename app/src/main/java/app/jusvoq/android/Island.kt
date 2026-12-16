@@ -24,8 +24,12 @@ import androidx.core.graphics.PathParser
 import androidx.core.view.ViewCompat
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.ceil
 import kotlin.math.hypot
 import kotlin.math.sin
+
+internal fun islandTouchHalfHeight(visualHeight: Float, density: Float, collapsed: Boolean): Float =
+    if (collapsed) maxOf(visualHeight / 2, 24f * density) else visualHeight / 2
 
 /**
  * The call, living around the front camera. Small: sound waves and the call time. A tap opens it with
@@ -82,6 +86,7 @@ class Island(context: Context, private val wm: WindowManager, private val onOuts
         SweepGradient(0f, 0f, intArrayOf(color and 0x00FFFFFF, color, color and 0x00FFFFFF), floatArrayOf(0.1f, 0.5f, 0.9f))
     }
     private val body = RectF()
+    private var speakerAction = View.NO_ID
     private val close = Runnable { set(false) }
     private val later = Runnable { invalidate() } // one planned redraw at most: they must not pile up
     private val shrink = Runnable { if (open.goal == 0f) fit(false) }
@@ -101,11 +106,21 @@ class Island(context: Context, private val wm: WindowManager, private val onOuts
         contentDescription = if (english) "Jusvoq call" else "مكالمة Jusvoq"
         setOnClickListener { set(open.goal == 0f, hand = true) }
         ViewCompat.addAccessibilityAction(this, (if (english) "Toggle microphone" else "كتم الميكروفون أو تشغيله")) { _, _ -> mute(); true }
-        ViewCompat.addAccessibilityAction(this, (if (english) "Toggle speaker" else "تبديل مكبّر الصوت")) { _, _ ->
-            if (!state.written) Call.flipSpeaker(context)
-            !state.written
-        }
         ViewCompat.addAccessibilityAction(this, (if (english) "End call" else "إنهاء المكالمة")) { _, _ -> CallService.stop(context); true }
+        updateSpeakerAction()
+    }
+
+    private fun updateSpeakerAction() {
+        if (state.written) {
+            if (speakerAction != View.NO_ID) ViewCompat.removeAccessibilityAction(this, speakerAction)
+            speakerAction = View.NO_ID
+        } else if (speakerAction == View.NO_ID) {
+            val label = if (english) "Toggle speaker" else "تبديل مكبّر الصوت"
+            speakerAction = ViewCompat.addAccessibilityAction(this, label) { _, _ ->
+                if (!state.written) Call.flipSpeaker(context)
+                !state.written
+            }
+        }
     }
 
     private val smallW get() = minOf(190 * d, screenWidth * 0.46f)
@@ -153,7 +168,9 @@ class Island(context: Context, private val wm: WindowManager, private val onOuts
                 if (!s.written && s.speaker) append(if (english) ", speaker on" else "، مكبّر الصوت يعمل")
             }
         }
+        val modeChanged = state.written != s.written
         state = s
+        if (modeChanged) updateSpeakerAction()
         postInvalidateOnAnimation()
     }
 
@@ -185,7 +202,9 @@ class Island(context: Context, private val wm: WindowManager, private val onOuts
             params.height = 1
         } else {
             params.width = ((if (large) bigW else smallW) + 16 * d).toInt()
-            params.height = (camera + (if (large) BIG_H - SMALL_H / 2 + 16 else SMALL_H / 2 + 6) * d).toInt()
+            val belowCenter = if (large) (BIG_H - SMALL_H / 2 + 16) * d
+                else maxOf((SMALL_H / 2 + 6) * d, islandTouchHalfHeight(SMALL_H * d, d, true))
+            params.height = ceil(camera + belowCenter).toInt()
         }
         if (isAttachedToWindow) wm.updateViewLayout(this, params)
     }
@@ -215,7 +234,9 @@ class Island(context: Context, private val wm: WindowManager, private val onOuts
                 onOutside(e)
             }
             MotionEvent.ACTION_UP -> {
-                if (sessionVisible || !body.contains(e.x, e.y)) return true
+                if (sessionVisible || body.isEmpty || e.x < body.left || e.x >= body.right) return true
+                val halfHeight = islandTouchHalfHeight(body.height(), d, open.goal == 0f)
+                if (e.y < body.centerY() - halfHeight || e.y >= body.centerY() + halfHeight) return true
                 performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
                 when {
                     open.goal == 0f -> performClick()
