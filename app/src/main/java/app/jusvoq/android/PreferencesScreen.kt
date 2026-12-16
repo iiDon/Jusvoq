@@ -25,6 +25,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -39,6 +40,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -64,13 +66,14 @@ internal fun Profile.title() = when (id) {
 }
 
 // Keep directional controls in display strings only, never in editable IDs or requests.
-internal fun displayIdentifier(value: String): String {
-    // Pasted overrides or an early PDI can reorder punctuation or escape the isolate.
-    val plain = value.filterNot {
-        it == '\u061c' || it in '\u200e'..'\u200f' || it in '\u202a'..'\u202e' || it in '\u2066'..'\u2069'
-    }
-    return "\u2066$plain\u2069"
+private fun String.withoutDirectionControls() = filterNot {
+    it == '\u061c' || it in '\u200e'..'\u200f' || it in '\u202a'..'\u202e' || it in '\u2066'..'\u2069'
 }
+
+internal fun displayIdentifier(value: String) = "\u2066${value.withoutDirectionControls()}\u2069"
+
+// Unlike a model identifier, a saved profile name may start in either direction.
+internal fun Profile.deletionLabel() = "\u2068${name.withoutDirectionControls()}\u2069"
 
 private fun Modifier.pickerButton(actionLabel: String) = semantics {
     role = Role.Button
@@ -191,7 +194,8 @@ internal fun PreferencesScreen(p: Prefs, close: () -> Unit) {
         window?.addFlags(secure)
         onDispose { if (!alreadySecure) window?.clearFlags(secure) }
     }
-    var profile by remember { mutableStateOf(Profile.current(p)) }
+    val initial = remember { Profile.current(p) }
+    var profile by remember { mutableStateOf(initial) }
     var advanced by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     var naming by remember { mutableStateOf(false) }
@@ -241,7 +245,6 @@ internal fun PreferencesScreen(p: Prefs, close: () -> Unit) {
     }
 
     val nameUsed = existingProfiles.any { it.name.equals(name.trim(), true) }
-    val initial = remember { Profile.current(p) }
     val nameInvalid = initial.custom && (profile.name.isBlank() || existingProfiles.any {
         it.id != profile.id && it.name.equals(profile.name.trim(), true)
     })
@@ -390,9 +393,8 @@ internal fun PreferencesScreen(p: Prefs, close: () -> Unit) {
         }
         if (key.any { it.code !in 33..126 }) Text(tr("Check your key for spaces.", "تأكد من خلو المفتاح من المسافات."), color = colors.error)
         if (failed) Text(tr("Could not save securely. Try again.", "تعذّر الحفظ الآمن. حاول مجددًا."), color = colors.error)
-        Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            OutlinedButton({ naming = true }, Modifier.weight(1.4f), enabled = canSave) { Text(tr("Save as new", "حفظ كملف جديد")) }
-            Button({ save(profile.copy(name = profile.name.trim())) }, Modifier.weight(1f), enabled = canSave && !nameInvalid) { Text(tr("Save", "حفظ")) }
+        ProfileActions(canSave, canSave && !nameInvalid, { naming = true }) {
+            save(profile.copy(name = profile.name.trim()))
         }
     }
     if (confirmClearMemory) AlertDialog(
@@ -426,12 +428,45 @@ internal fun PreferencesScreen(p: Prefs, close: () -> Unit) {
             save(profile.copy(id = UUID.randomUUID().toString(), name = name.trim()))
         }, enabled = name.isNotBlank() && !nameUsed) { Text(tr("Save", "حفظ")) } },
         dismissButton = { TextButton({ naming = false }) { Text(tr("Cancel", "إلغاء")) } })
-    if (remove) AlertDialog(onDismissRequest = { remove = false }, title = { Text(tr("Delete this profile?", "حذف هذا الملف؟")) },
+    if (remove) AlertDialog(onDismissRequest = { remove = false },
+        title = { Text(tr("Delete this profile?", "حذف هذا الملف؟")) },
+        text = {
+            val savedName = initial.deletionLabel()
+            Text(tr("You’ll delete “$savedName” and switch to Everyday.",
+                "سيُحذف الملف «$savedName» وسيتفعّل الملف «يومي»."))
+        },
         confirmButton = { TextButton({
-            p.saveProfiles(p.customProfiles().filterNot { it.id == profile.id })
+            p.saveProfiles(p.customProfiles().filterNot { it.id == initial.id })
             Profile("everyday").applyTo(p)
             close()
         }) { Text(tr("Delete", "حذف")) } }, dismissButton = { TextButton({ remove = false }) { Text(tr("Cancel", "إلغاء")) } })
+}
+
+@Composable
+private fun ProfileActions(canCopy: Boolean, canSave: Boolean, onCopy: () -> Unit, onSave: () -> Unit) {
+    val copyLabel = tr("Save as new", "حفظ كملف جديد")
+    val saveLabel = tr("Save", "حفظ")
+    val measure = rememberTextMeasurer()
+    val style = MaterialTheme.typography.labelLarge
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(vertical = 12.dp)) {
+        val gap = 10.dp
+        val padding = ButtonDefaults.ContentPadding
+        val direction = LocalLayoutDirection.current
+        val density = LocalDensity.current
+        val insets = padding.calculateLeftPadding(direction) + padding.calculateRightPadding(direction)
+        fun fits(text: String, width: Dp) =
+            measure.measure(text, style, softWrap = false).size.width <= with(density) { (width - insets).roundToPx() }
+        val saveWidth = (maxWidth - gap) / 2.4f
+        val copyWidth = maxWidth - gap - saveWidth
+        val stacked = !fits(copyLabel, copyWidth) || !fits(saveLabel, saveWidth)
+        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gap),
+            verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            OutlinedButton(onCopy, if (stacked) Modifier.fillMaxWidth() else Modifier.weight(1.4f),
+                enabled = canCopy) { Text(copyLabel) }
+            Button(onSave, if (stacked) Modifier.fillMaxWidth() else Modifier.weight(1f),
+                enabled = canSave) { Text(saveLabel) }
+        }
+    }
 }
 
 @Composable
