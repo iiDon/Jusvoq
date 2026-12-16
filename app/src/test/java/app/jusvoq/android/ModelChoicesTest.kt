@@ -5,6 +5,13 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ModelChoicesTest {
+    @Test fun pastedDirectionalControlsCannotCloseOrOverrideTheDisplayIsolate() {
+        val id = "\u200f123/نسخة\u200cخاصة\u2069-\u202e2.0\u202c:alpha\u061c"
+        val profile = ModelRole.Planner.select(Profile("test"), id)
+        assertEquals("\u2066123/نسخة\u200cخاصة-2.0:alpha\u2069", displayIdentifier(profile.planner))
+        assertEquals(id, profile.planner)
+    }
+
     @Test fun isolateDisplayValuesWithoutChangingTheSelectedModel() {
         val id = "123/نسخة-2.0:alpha"
         val profile = ModelRole.Planner.select(Profile("test"), id)
