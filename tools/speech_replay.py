@@ -10,8 +10,9 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from e2e import adb, fixture_notifications_denied, start_call
+from e2e import ADB, adb, fixture_notifications_denied, start_call
 from read_only_e2e import memory_state
+from speech_evidence import read_samples, verify_change
 
 APP = "app.jusvoq.android.debug"
 SIDE = "app.jusvoq.fixture/app.jusvoq.fixture.SideTest"
@@ -63,9 +64,12 @@ def start_fixture():
 
 def exercise(server, rounds):
     pid = start_fixture()
+
     def dispatches():
-        logs = adb("logcat", "--pid=" + pid, "-d", "-v", "raw", "-s", "Jusvoq:D")
-        return re.findall(rb"Speech final to first tool: (\d+)ms, prepared=(true|false)", logs)
+        current = read_samples(ADB, pid)
+        if adb("shell", "pidof", APP).decode().strip() != pid:
+            raise RuntimeError("Debug process changed or unavailable")
+        return current
 
     samples = {"en": [], "ar": []}
     previous = dispatches()
@@ -77,21 +81,23 @@ def exercise(server, rounds):
             if index:
                 assert event("partial-" + lang)
                 assert event("cancel") and idle()
-                assert SIDE.encode() in focus() and dispatches() == previous, "action after cancellation"
+                assert SIDE.encode() in focus(), "action after cancellation"
+                verify_change(previous, dispatches(), final=False)
                 assert fixture_notifications_denied(), "fixture permission changed"
             assert event(("partial-" if index else "stable-") + lang)
-            assert SIDE.encode() in focus() and dispatches() == previous, "action before final"
+            assert SIDE.encode() in focus(), "action before final"
+            verify_change(previous, dispatches(), final=False)
             assert event("final-" + lang)
             wait(idle)
             wait(display)
             current = dispatches()
-            assert current[:-1] == previous and current, "unexpected dispatch count"
-            ms, reused = current[-1]
-            assert reused == (b"false" if index else b"true"), "wrong draft"
+            verify_change(previous, current, final=True)
+            _, ms, reused = current[-1]
+            assert reused == (index == 0), "wrong draft"
             assert not server.hit.is_set(), "unexpected HTTP connection"
             assert fixture_notifications_denied(), "fixture permission changed"
             if index:
-                samples[lang].append(int(ms))
+                samples[lang].append(ms)
             previous = current
     assert adb("shell", "pidof", APP).decode().strip() == pid
     return samples

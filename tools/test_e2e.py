@@ -1,10 +1,43 @@
 """Offline checks for the inert confirmation fixture."""
 import asyncio
+import subprocess
 import unittest
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock, call, patch
 
 import e2e
+from speech_evidence import read_samples, verify_change
+
+
+class SpeechEvidenceTest(unittest.TestCase):
+    @patch("speech_evidence.subprocess.run")
+    def test_extracts_only_expected_process_and_dispatch_fields(self, run):
+        row = b"    101.017 27   33 D Jusvoq  : Speech final to first tool: 4ms, prepared=false\r\n"
+        run.return_value = subprocess.CompletedProcess([], 0, b"unrelated\n" + row)
+        self.assertEqual(read_samples("adb", "27"), [(b"101.017", 4, False)])
+        with self.assertRaisesRegex(RuntimeError, "unrelated"):
+            read_samples("adb", "28")
+        run.return_value = subprocess.CompletedProcess([], 0, row.replace(b"4ms", b"unknown"))
+        with self.assertRaisesRegex(RuntimeError, "Malformed"):
+            read_samples("adb", "27")
+
+    @patch("speech_evidence.subprocess.run")
+    def test_failed_read_is_not_an_empty_history(self, run):
+        run.return_value = subprocess.CompletedProcess([], 1, b"private", b"private")
+        with self.assertRaisesRegex(RuntimeError, r"^Speech evidence read failed \(exit 1\)$"):
+            read_samples("adb", "27")
+        run.side_effect = subprocess.TimeoutExpired("private", 8, output=b"private")
+        with self.assertRaisesRegex(RuntimeError, "^Speech evidence read timed out$"):
+            read_samples("adb", "27")
+
+    def test_missing_duplicate_premature_or_reordered_dispatch(self):
+        a, b = (b"1.000", 2, False), (b"2.000", 2, False)
+        verify_change([a], [a], final=False)
+        verify_change([a], [a, b], final=True)
+        for rows, final, reason in (([a], True, "missing"), ([a, b, b], True, "extra"),
+                                    ([a, b], False, "extra"), ([b, a], True, "reordered")):
+            with self.subTest(rows=rows, final=final), self.assertRaisesRegex(RuntimeError, reason):
+                verify_change([a], rows, final=final)
 
 
 class ChainBenchmarkTest(unittest.IsolatedAsyncioTestCase):
