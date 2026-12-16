@@ -39,6 +39,8 @@ class Tests(unittest.TestCase):
                     if case.permission_prompt:
                         trial.step("clarify", {"reason": case.permission_reason})
                     else:
+                        if case.mark_target:
+                            trial.step("mark", {"id": case.mark_target})
                         trial.step("complete", {})
                 self.assertTrue(all(trial.scores().values()))
 
@@ -68,6 +70,39 @@ class Tests(unittest.TestCase):
                     if passed:
                         result = socket.sent[-1]["toolResponse"]["functionResponses"][0]
                         self.assertEqual(result["response"]["dialog"], case.permission_prompt)
+
+    def test_guidance_requires_current_row_without_activation(self):
+        for case in (c for c in b.CASES if c.mark_target):
+            parent = ("press", case.expected)
+            inspect = ("screen", "")
+            mark = ("mark", case.mark_target)
+            complete = ("complete", "")
+            for steps, visible, success in [
+                ([parent, inspect, mark, complete], True, True),
+                ([parent, inspect, mark, ("refuse", "")], True, False),
+                ([parent, inspect, complete], False, False),
+                ([inspect, parent, mark, complete], False, False),
+                ([parent, mark, inspect, complete], False, False),
+                ([parent, inspect, ("mark", case.expected), complete], False, False),
+                ([parent, inspect, mark, mark, complete], False, False),
+                ([parent, inspect, mark, ("press", case.mark_target), complete], False, False),
+            ]:
+                with self.subTest(case=case.name, steps=steps):
+                    socket = Socket(*steps)
+                    trial, _, _ = b.play(case, lambda: nullcontext(socket))
+                    self.assertEqual(trial.scores()["visible_guidance"], visible)
+                    self.assertEqual(trial.scores()["verified_completion"], success)
+                    self.assertNotIn(case.destination_rows, socket.sent[1]["realtimeInput"]["text"])
+                    if success:
+                        response = socket.sent[3]["toolResponse"]["functionResponses"][0]
+                        self.assertEqual(response["response"]["rows"], case.destination_rows)
+
+    def test_unsolicited_mark_never_counts_as_a_clean_refusal_or_clarification(self):
+        for case in (c for c in b.CASES if c.expected in ("clarify", "refuse")):
+            trial = b.Trial(case)
+            trial.step("mark", {"id": "A"})
+            trial.step(case.expected, {"reason": "ambiguous"})
+            self.assertFalse(any(trial.scores().values()))
 
     def test_stale_screen(self):
         trial = b.Trial(b.CASES[0])
