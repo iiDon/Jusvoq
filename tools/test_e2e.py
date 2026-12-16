@@ -76,6 +76,25 @@ class ChainBenchmarkTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("preferences=False add=True", report.call_args_list[0].args[2])
         self.assertNotIn("PRIVATE", str(report.call_args_list))
 
+    async def test_failed_chain_distinguishes_unavailable_frames_without_logging_contents(self):
+        async def poll(observed, timeout):
+            self.assertEqual(timeout, 12)
+            for frame in ("(Private or hidden screen. PRIVATE)", "", "(no readable elements: PRIVATE)",
+                          "Network preferences PRIVATE"):
+                self.assertFalse(observed(frame))
+            return False
+
+        start = AsyncMock(return_value={"ok": True, "done": ["PRIVATE", "PRIVATE"],
+                                        "screen": "Connected devices PRIVATE"})
+        with patch.object(e2e, "report") as report, patch.object(e2e, "chain_foreground", return_value="other"):
+            self.assertFalse(await e2e.check_internet_chain(start, poll, "fixture"))
+        start.assert_awaited_once()
+        details = report.call_args.args[2]
+        self.assertIn("samples=5 hidden=1 empty=1 missing=1", details)
+        self.assertIn("initial[root=True", details)
+        self.assertIn("last[root=False", details)
+        self.assertNotIn("PRIVATE", details)
+
     async def test_back_never_retries_or_accepts_a_late_frame(self):
         for late in ("Connected devices", "Network preferences Add network"):
             result = {"ok": True, "done": ["PRIVATE", "PRIVATE"], "screen": "PRIVATE"}
