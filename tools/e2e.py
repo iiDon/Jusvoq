@@ -349,7 +349,7 @@ async def takeover(start, *, fixture=False):
 
 def launch_events():
     log = adb("logcat", "-d", "-v", "raw", "-s", "JusvoqLaunch:D")
-    return [(kind, int(t)) for kind, t in re.findall(rb"(?m)^(dispatch|commit|settled|checked|skipped) (\d+)\r?$", log)]
+    return [(kind, int(t)) for kind, t in re.findall(rb"(?m)^(dispatch|commit|probe|ready|settled|checked|skipped) (\d+)\r?$", log)]
 
 
 def frame_delay(events, after):
@@ -359,12 +359,16 @@ def frame_delay(events, after):
     return (fresh[1][1] - fresh[0][1]) / 1_000_000
 
 
-def observation_delay(events, after, watch):
+def launch_timings(events, after, watch):
     fresh = [(kind, t) for kind, t in events if t > after and kind != b"commit"]
-    expected = [b"dispatch", b"settled", b"checked" if watch else b"skipped"]
-    if [kind for kind, _ in fresh] != expected or not fresh[0][1] < fresh[1][1] <= fresh[2][1]:
+    probes = len(fresh) - 4
+    expected = [b"dispatch"] + [b"probe"] * probes + [b"ready", b"settled", b"checked" if watch else b"skipped"]
+    if probes < 1 or [kind for kind, _ in fresh] != expected:
         raise RuntimeError("Missing, ambiguous or mismatched launch observation")
-    return (fresh[2][1] - fresh[1][1]) / 1_000_000
+    times = [t for _, t in fresh]
+    if times != sorted(times) or times[0] >= times[-3] or times[-3] >= times[-2]:
+        raise RuntimeError("Invalid launch event order")
+    return (times[-3] - times[0]) / 1e6, probes, (times[-1] - times[-2]) / 1e6
 
 
 def fixture_notifications_denied():
@@ -436,7 +440,8 @@ async def benchmark_launch(start):
     pid = process()
     context = launch_context()
     times, frames, observations = [], [], []
-    previous = None
+    ready, polls = [], []
+    last_event = 0
     for i in range(31):
         adb("shell", "input", "keyevent", "KEYCODE_HOME")
         await asyncio.sleep(.6)
@@ -444,6 +449,11 @@ async def benchmark_launch(start):
             raise RuntimeError("Fixture process restarted")
         if not re.search(rb"mCurrentFocus=.*[Ll]auncher", adb("shell", "dumpsys", "window")):
             raise RuntimeError("Expected the emulator launcher before opening the fixture")
+        # A previous attempt can still submit a frame while returning home.
+        previous = max((t for _, t in launch_events()), default=0)
+        if previous < last_event:
+            raise RuntimeError("Launch log lost previous evidence")
+        last_event = previous
         began = time.perf_counter_ns()
         response = await start("act", lines=['open "Jusvoq fixture"'])
         elapsed = time.perf_counter_ns() - began
@@ -452,17 +462,22 @@ async def benchmark_launch(start):
         if not response.get("ok") or "Stores" not in response.get("screen", ""):
             if not i:
                 raise RuntimeError("Warm-up did not reach fixture")
-            previous = max((t for _, t in launch_events()), default=previous)
             continue
         require_fixture()
         if process() != pid:
             raise RuntimeError("Cold start during measured launch")
-        events = launch_events()
         if i:
+            events = launch_events()
+            frame = frame_delay(events, previous)
+            verified, probes, observation = launch_timings(events, previous, watch)
+            last_event = max(t for _, t in events)
             times.append(elapsed)
-            frames.append(frame_delay(events, previous))
-            observations.append(observation_delay(events, previous, watch))
-        previous = max((t for _, t in events), default=0)
+            frames.append(frame)
+            observations.append(observation)
+            ready.append(verified)
+            polls.append(probes)
+    ready.sort()
+    polls.sort()
     frames.sort()
     observations.sort()
     times.sort()
@@ -474,6 +489,9 @@ async def benchmark_launch(start):
                   f" dispatch_to_frame_p95={frames[math.ceil(len(frames)*.95)-1]:.1f}ms")
         stats += (f" observation_p50={observations[math.ceil(len(observations)*.5)-1]:.1f}ms"
                   f" observation_p95={observations[math.ceil(len(observations)*.95)-1]:.1f}ms")
+        for q in (50, 95):
+            index = math.ceil(len(times) * q / 100) - 1
+            stats += f" verified_p{q}={ready[index]:.1f}ms probes_p{q}={polls[index]}"
         if context != launch_context():
             raise RuntimeError("Launch environment changed during benchmark")
         stats += f" context={context} host_p95_ns={p95}"

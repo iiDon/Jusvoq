@@ -362,12 +362,14 @@ class PhoneControl : AccessibilityService() {
         val end = SystemClock.uptimeMillis() + 12_000
         var firstContent: Long? = null
         while (SystemClock.uptimeMillis() < end) {
+            if (benchmark) android.util.Log.d("JusvoqLaunch", "probe ${SystemClock.elapsedRealtimeNanos()}")
             val root = rootInActiveWindow
             if (isController(root?.packageName)) break
             if (root?.packageName == target && root.childCount > 0) {
                 val observed = SystemClock.uptimeMillis()
                 if (reader.read().app == target) {
                     firstContent = observed
+                    if (benchmark) android.util.Log.d("JusvoqLaunch", "ready ${SystemClock.elapsedRealtimeNanos()}")
                     break
                 }
             }
