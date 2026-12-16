@@ -8,6 +8,18 @@ internal object QuickRequest {
     private fun normalized(text: String) = text.lowercase().trim().trimEnd('.', '!')
         .replace(marks, "").replace('إ', 'ا').replace('أ', 'ا').replace(spaces, " ").trim()
 
+    data class Clarification(val text: String, val speak: Boolean)
+
+    fun clarification(english: Boolean, quiet: Boolean, silent: Boolean, busy: Boolean): Clarification? {
+        if (silent || busy) return null
+        val text = if (english) "What would you like me to do?" else "وش تبغاني أسوي؟"
+        return Clarification(text, speak = !quiet)
+    }
+
+    fun followUp(text: String) = normalized(text) in setOf(
+        "again", "one more time", "a little more", "مرة ثانية", "مرة اخرى", "شوي زيادة"
+    )
+
     fun stop(text: String) = normalized(text) in setOf(
         "توقف", "وقف", "وقف التنفيذ", "الغ التنفيذ", "stop", "stop now", "cancel task"
     )
