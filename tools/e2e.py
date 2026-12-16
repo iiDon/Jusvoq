@@ -822,11 +822,21 @@ async def session(ws):
     for page, label in [("about", "Android version"), ("apps", "All apps"),
                         ("language", "App languages"),
                         ("storage", "Free up space"),
-                        ("location", "Use location"), ("default_apps", "Browser app"),
+                        ("location", "Use location"),
                         ("battery", "Battery usage"), ("notifications", "Notification history"),
                         ("battery", "Battery usage")]:
         result = await start("settings", target=page)
         report(ok(result) and await wait_for_screen(label, 10), f"{page} overview shows {label}")
+    # API 37 hosts Default apps in PermissionController. Its rows can be hidden
+    # from accessibility, so verify only the foreground destination via ADB.
+    result = await start("settings", target="default_apps")
+    destination = rb"mCurrentFocus=.*com\.(?:google\.)?android\.permissioncontroller/.*\.DefaultAppListActivity\}"
+    for _ in range(20):
+        focused = re.search(destination, adb("shell", "dumpsys", "window"))
+        if focused:
+            break
+        await asyncio.sleep(.25)
+    report(ok(result) and bool(focused), "default apps overview in front")
     result = await start("settings", target="date_time")
     report(ok(result) and await wait_for_screen(
         lambda screen: "Date & time" in screen and "Use location for time zone" in screen, 10
