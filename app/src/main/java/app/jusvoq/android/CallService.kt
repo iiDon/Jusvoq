@@ -534,8 +534,15 @@ class CallService : Service() {
         /** Debug only: a recording in place of the microphone. */
         fun play(c: Context) {
             if (!BuildConfig.DEBUG) return
-            val f = java.io.File(c.getExternalFilesDir(null), "say.pcm")
-            if (f.exists()) running?.chat?.hear(f.readBytes())
+            val f = java.io.File(c.getExternalFilesDir(null) ?: return, "say.pcm")
+            val pcm = try {
+                f.readBytes()
+            } catch (_: java.io.IOException) {
+                return
+            } catch (_: SecurityException) {
+                return
+            }
+            running?.chat?.hear(pcm)
         }
 
         /** What the model did, for testing: only on the emulator, never in a real phone's log. */

@@ -1,12 +1,17 @@
 package app.jusvoq.android
 
-/** Fixed synthetic callbacks for the debug emulator. No recognition service or audio. */
+/** Fixed synthetic callbacks for the debug emulator. No recognition service or microphone. */
 internal class SpeechReplay(private val chat: Chat) {
     private val cycles = RecognitionCycles({ Unit }, {}, android.os.SystemClock::elapsedRealtime)
 
     fun accept(event: String): Boolean {
         if (chat.busy || Call.state.value.muted) return false
         if (event == "idle") return cycles.draft == null
+        if (event == "silence") {
+            if (cycles.draft != null) return false
+            chat.hear(ByteArray(3200)) // 100 ms of synthetic 16 kHz mono PCM16
+            return true
+        }
         val arabic = event.endsWith("-ar")
         val target = when (event) {
             "network-en" -> "Open network settings"

@@ -12,7 +12,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from e2e import adb
 from read_only_e2e import memory_state
-from speech_replay import APP, DISPLAY, SIDE, display, focus, idle, require_emulator, start_fixture, wait
+from speech_replay import APP, DISPLAY, SIDE, display, event, focus, idle, require_emulator, start_fixture, wait
 
 
 class Planner(BaseHTTPRequestHandler):
@@ -20,7 +20,14 @@ class Planner(BaseHTTPRequestHandler):
         pass
 
     def do_POST(self):
-        parts = json.loads(self.rfile.read(int(self.headers["content-length"])))["contents"][-1]["parts"]
+        payload = json.loads(self.rfile.read(int(self.headers["content-length"])))
+        parts = payload["contents"][-1]["parts"]
+        if payload.get("generationConfig", {}).get("responseMimeType") == "application/json":
+            self.server.transcriptions.put(self.path)
+            self.send_response(429)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
         if any(part.get("text") == "fixture-quota" for part in parts):
             self.server.quota.put(self.path)
             self.send_response(429)
@@ -29,7 +36,10 @@ class Planner(BaseHTTPRequestHandler):
             return
         responses = [part["functionResponse"]["response"] for part in parts if "functionResponse" in part]
         changed = any(part.get("text") == "fixture-correction" for part in parts)
-        if responses:
+        if any(part.get("inline_data", {}).get("mime_type") == "audio/wav" for part in parts):
+            self.server.audio_chat.put(True)
+            reply = {"text": "Fixture finished"}
+        elif responses:
             # Keep only fixed flags, never screen data or generated text.
             receipt = responses[0]
             self.server.results.put((changed, receipt.get("ok"), len(receipt.get("done", [])),
@@ -110,7 +120,18 @@ def exercise(server):
         assert len(attempted) == len(set(attempted)), "retried a rate-limited model in the same turn"
         assert server.requests.empty() and server.results.empty()
         assert display() and adb("shell", "pidof", APP).decode().strip() == pid
-    return 4 + len(corrections)
+    # The audio chat and its optional transcript are separate requests.
+    assert event("silence")
+    first = server.transcriptions.get(timeout=10)
+    server.audio_chat.get(timeout=10)
+    wait(idle)
+    paths = [first]
+    while not server.transcriptions.empty():
+        paths.append(server.transcriptions.get_nowait())
+    assert len(paths) == len(set(paths)), "repeated transcription after quota rejection"
+    assert server.audio_chat.empty() and server.requests.empty() and server.results.empty()
+    assert display() and adb("shell", "pidof", APP).decode().strip() == pid
+    return 5 + len(corrections)
 
 
 def main():
@@ -120,6 +141,8 @@ def main():
         server.requests = queue.Queue()
         server.results = queue.Queue()
         server.quota = queue.Queue()
+        server.transcriptions = queue.Queue()
+        server.audio_chat = queue.Queue()
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
             adb("reverse", "tcp:8766", "tcp:28766")

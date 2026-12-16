@@ -145,8 +145,15 @@ class Brain(http: OkHttpClient, private val prefs: Prefs, private val base: Stri
             .put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", parts)))
             .put("generationConfig", JSONObject().put("maxOutputTokens", 800).put("responseMimeType", "application/json")
                 .put("thinkingConfig", JSONObject().put("thinkingLevel", "minimal"))).toString()
+        val primary = prefs.fastModel
+        val fallback = prefs.plannerModel
         val c = kotlinx.coroutines.withTimeoutOrNull(9000) {
-            try { once(prefs.fastModel, b) } catch (_: Busy) { once(prefs.plannerModel, b) }
+            try {
+                once(primary, b)
+            } catch (e: Busy) {
+                if (e.limit && primary == fallback) return@withTimeoutOrNull null
+                once(fallback, b)
+            }
         } ?: return ""
         val p = c.optJSONArray("parts") ?: return ""
         val all = (0 until p.length()).map(p::getJSONObject).filter { !it.optBoolean("thought") }.joinToString("") { it.optString("text") }
