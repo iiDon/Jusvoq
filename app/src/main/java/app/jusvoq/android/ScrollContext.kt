@@ -53,7 +53,11 @@ internal class ScrollContext(private val now: () -> Long, private val window: ()
         step.window != null && step.window == window() && step.expires != null && now() < step.expires
 
     @Synchronized
-    fun valid(step: Attempt, guide: Boolean) = !guide && pending === step && matches(step)
+    fun valid(step: Attempt, guide: Boolean): Boolean {
+        if (guide || pending !== step) return false
+        if (step.repeat) return matches(step)
+        return step.window == null || step.window == window()
+    }
 
     @Synchronized
     fun finish(step: Attempt, success: Boolean) {
