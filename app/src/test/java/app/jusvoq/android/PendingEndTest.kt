@@ -6,6 +6,25 @@ import org.junit.Test
 class PendingEndTest {
     private val end = PendingEnd()
 
+    @Test fun privateChatEndRequiresTheOriginalWindowAtConsumption() {
+        val session = SessionAccess(restrictedPackage = "fixture.selected")
+        var epoch: Any? = Any()
+        fun schedule(): PendingEnd.Ticket {
+            val guard = ReadOnlyTurn(session, { session }) { epoch }
+            guard.requireCurrent()
+            return end.schedule(end.snapshot(), null, guard)!!
+        }
+        val switched = schedule()
+        epoch = Any()
+        assertFalse(end.consume(switched))
+        assertFalse(end.consume(switched))
+        val locked = schedule()
+        epoch = null
+        assertFalse(end.consume(locked))
+        epoch = Any()
+        assertTrue(end.consume(schedule()))
+    }
+
     @Test fun localCorrectionRepliesOnceAndServerCancellationDoesNotReply() {
         var replies = 0
         end.schedule(end.snapshot(), "cancelled") { replies++ }
