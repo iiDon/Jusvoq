@@ -129,7 +129,8 @@ class ProviderParityTest {
 
     @Test fun truncatedTerminalEventCannotDispatchACompleteLookingCommand() {
         val last = """data: {"candidates":[{"content":{"parts":[{"text":"down\n"}]},"finishReason":"STOP"}]}"""
-        for (suffix in listOf("", "\n", "\r\n", "\r\n\r")) {
+        val joinedError = "\ndata: {\"error\":{\"code\":429}}\n\n"
+        for (suffix in listOf("", "\n", "\r\n", "\r\n\r", joinedError)) {
             paths.clear()
             val commands = PlannerLines { fragments += it }
             assertThrows(ActionFailed::class.java) {
