@@ -37,6 +37,8 @@ Accessibility is powerful. During a session, requests can include microphone aud
 
 Keys and optional saved memories are encrypted using Android Keystore. Use a trusted endpoint and a limited key. Keep private screens closed and handle login yourself. Review every confirmation. The assistant can misinterpret a screen or miss a sensitive action. Avoid financial, medical and other high-impact tasks. Secure windows, custom controls and manufacturer settings can limit access.
 
+[Roadmap](ROADMAP.md) · [Contributing](CONTRIBUTING.md)
+
 ### Development
 
 Use JDK 21, the Android SDK with platform 37.0, platform-tools and the included Gradle wrapper. On Windows use gradlew.bat.

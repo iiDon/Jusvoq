@@ -2,7 +2,7 @@
 
 مساعد صوتي لأندرويد 11 وأحدث. ابدأ مكالمة، وافتح التطبيق اللي تحتاج فيه مساعدة. تقدر تطلب من المساعد يوضّح لك مكان الخيار على الشاشة أو ينفّذ الخطوات معك. تظل أدوات المكالمة متاحة فوق التطبيق.
 
-[تحميل النسخة التجريبية](https://github.com/iiDon/Jusvoq/releases) · [English](README.md)
+[تحميل النسخة التجريبية](https://github.com/iiDon/Jusvoq/releases) · [English](README.md) · [خطة التطوير](ROADMAP.md) · [دليل المساهمة](CONTRIBUTING.md)
 
 <p align="center"><img src="docs/images/arabic.png" width="32%" alt="واجهة المكالمة بالعربية"> &nbsp; <img src="docs/images/english.png" width="32%" alt="واجهة المكالمة بالإنجليزية"></p>
 

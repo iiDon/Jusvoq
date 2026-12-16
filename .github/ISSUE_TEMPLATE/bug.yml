@@ -1,0 +1,29 @@
+name: Android bug
+description: Report a reproducible problem using synthetic data
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: Do not post keys, private screen contents, personal transcripts or raw logs.
+  - type: input
+    id: environment
+    attributes:
+      label: App version, Android version and device family
+    validations:
+      required: true
+  - type: input
+    id: mode
+    attributes:
+      label: Language, call mode and provider name
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce with sample data
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: Expected and observed behavior
+    validations:
+      required: true
