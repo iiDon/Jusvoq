@@ -12,7 +12,8 @@ Use --bench-planner on API 37 to compare 30 pairs of direct and delegated reques
 Use --bench-chain to repeat the two-click Internet navigation check 30 times.
 Use --check-marks with Pillow and the portrait Jusvoq_QA fixture at 100% font
 scale and vision enabled. Check outline pixels and visual lookup across a
-fixture restart. No screenshots are saved by this mode.
+fixture restart. With motion enabled, temporarily disable animator duration
+scale during a stroke and restore it afterward. No screenshots are saved.
 Only fixed marker flags and a foreground category are reported on failure.
 Install matching debug and fixture builds. Dispatch-to-frame uses elapsed realtime
 on the emulator and measures buffer submission, not physical display or speech.
@@ -243,6 +244,39 @@ async def check_marks(start, wait_for_screen):
     report(after[0] == 0 and after[1] > 100, "idle board expires only temporary ink",
            f"before={before} after={after}")
     await start("draw", lines=["clear"])
+
+    key = "animator_duration_scale"
+    original = adb("shell", "settings", "get", "global", key).strip()
+    if original == b"null" or float(original) > 0:
+        require_fixture()
+        slow = await start("draw", lines=[f"stroke 100 {y1} 900 {y1} color=pink speed=50"])
+        assert slow.get("ok")
+        await asyncio.sleep(.8)
+        # Schedule the next check after the first frame measured the slow path.
+        reference = await start("draw", lines=[f"line 100 {y2} 900 {y2} color=pink keep"])
+        assert reference.get("ok")
+        await asyncio.sleep(.8)
+        partial, baseline = counts()
+        assert 100 < partial < baseline, f"stroke must still be drawing ({partial}, {baseline})"
+        try:
+            adb("shell", "settings", "put", "global", key, "0")
+            await asyncio.sleep(1)
+            complete, _ = counts()
+            assert complete > partial * 1.5, "motion change did not complete stroke"
+            await asyncio.sleep(8.5)
+            after = counts()
+            report(after[0] == 0 and after[1] > 100, "mid-stroke reduced motion resets expiry",
+                   f"partial={partial} complete={complete} after={after}")
+        finally:
+            if original == b"null":
+                # Deleting a zero override alone can leave WindowManager at zero until reboot.
+                adb("shell", "settings", "put", "global", key, "1.0")
+                await asyncio.sleep(.5)
+                adb("shell", "settings", "delete", "global", key)
+            else:
+                adb("shell", "settings", "put", "global", key, original.decode())
+            assert adb("shell", "settings", "get", "global", key).strip() == original
+        await start("draw", lines=["clear"])
 
 
 async def confirmations(start, wait_for_screen, previous, rtl, *, include_timeout=True):
