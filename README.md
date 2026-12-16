@@ -1,0 +1,58 @@
+<p align="center"><img src="brand/jusvoq/png/dark/icon-192.png" width="88" alt=""></p>
+<h1 align="center">Jusvoq</h1>
+<p align="center">Ask out loud. See where to tap. Stay in the app you’re using.</p>
+<p align="center"><a href="README.ar.md">العربية</a> · <a href="https://github.com/iiDon/Jusvoq/releases">Download for Android</a> · <a href="#development">Development</a></p>
+
+<p align="center">
+  <img src="docs/images/english.png" width="32%" alt="English call screen in light mode">
+  &nbsp;&nbsp;
+  <img src="docs/images/arabic.png" width="32%" alt="Arabic call screen in dark mode">
+</p>
+
+Jusvoq is a Kotlin voice assistant for Android 11 and newer. Start a call, leave the app and ask for help in English or Arabic. A compact overlay keeps the session within reach. Jusvoq connects directly to the model provider you choose. There is no Jusvoq server.
+
+### First call
+
+1. Install the signed APK from [Releases](https://github.com/iiDon/Jusvoq/releases). Check the download against the attached SHA256SUMS.txt.
+2. Choose **Connect a model** and enter your own provider key. Start with Gemini Live for native streaming voice. Provider availability, quotas and charges apply.
+3. Allow microphone access and enable the Jusvoq accessibility service if you trust it to read and operate your screen. Allow notifications for ongoing call controls. Android may restrict accessibility for sideloaded apps.
+4. Choose a guidance profile, start a call and try “Show me where to change screen timeout, without changing it.” End the session when finished.
+
+### Make it yours
+
+- Choose spoken replies, captions or silent operation. Silent mode still listens during the call.
+- Use guidance to follow along or allow the assistant to operate controls. Switch drawing and screenshots off independently.
+- Save a built-in profile as a new one. Update your copy or save another variant. Credentials stay separate from profiles.
+- Choose Gemini, OpenAI, Claude, Kimi, Qwen or a compatible HTTPS endpoint. Check the model ID, region and tool-calling support. Image input requires a vision-capable model. Chat models rely on Android speech services for voice interaction.
+
+### Privacy and limits
+
+Accessibility is powerful. During a session, requests can include microphone audio or transcripts, visible text and controls, installed app labels, tool results and screenshots. **Disabling screenshots still allows accessibility text to reach the provider.** Optional contact lookups can expose matching details. Android speech services may process speech remotely. Check your providers’ retention policies.
+
+Keys and optional saved memories are encrypted using Android Keystore. Use a trusted endpoint and a limited key. Keep private screens closed and handle login yourself. Review every confirmation. The assistant can misinterpret a screen or miss a sensitive action. Avoid financial, medical and other high-impact tasks. Secure windows, custom controls and manufacturer settings can limit access.
+
+### Development
+
+Use JDK 21, the Android SDK with platform 37.0, platform-tools and the included Gradle wrapper. On Windows use gradlew.bat.
+
+~~~sh
+./gradlew :app:assembleDebug :app:testDebugUnitTest :app:lintRelease :app:assembleRelease
+~~~
+
+The release build is unsigned by default. Signing material belongs outside the repository.
+
+For the integration suite use a **disposable English Pixel emulator** with an unlocked screen. The suite navigates Settings, takes screenshots and exercises a local confirmation fixture. It uses mock model servers and requires no provider key.
+
+~~~sh
+./gradlew -PwithFixture :fixture:installDebug :app:installDebug
+python -m pip install websockets
+# Grant microphone and notification permissions and enable Jusvoq (debug) in Accessibility.
+# Set ANDROID_SERIAL if more than one device is attached. Put adb on PATH.
+python tools/e2e.py
+~~~
+
+See [Android sources](app/src/main/java/app/jusvoq/android). MainActivity and PreferencesScreen manage Compose UI. CallService owns the foreground session. AssistantInstructions shares behavioral rules across Live, chat and planning. Agent and PhoneControl execute tools against fresh screen state. Tests cover prompt combinations, protocol adapters, profiles and command handling. Mock tests do not measure live model accuracy.
+
+### Credits
+
+Released under the [MIT license](LICENSE). The interaction design and assistant approach draw on [Freefall](https://github.com/walidboulanouar/freefall) ([notice](docs/Freefall-LICENSE.txt)). [Inter and Tajawal](app/src/main/assets/licenses) are distributed under the SIL Open Font License.

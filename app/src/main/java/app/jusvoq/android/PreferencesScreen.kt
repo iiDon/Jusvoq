@@ -1,0 +1,389 @@
+package app.jusvoq.android
+
+import android.Manifest
+import android.app.Activity
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.view.WindowManager
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextDirection
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.SecureFlagPolicy
+import androidx.core.net.toUri
+import java.util.UUID
+
+@Composable
+internal fun Reply.title() = when (this) {
+    Reply.Voice -> tr("Voice", "صوت")
+    Reply.Captions -> tr("Captions", "نص")
+    Reply.Silent -> tr("Silent", "صامت")
+}
+
+@Composable
+internal fun Profile.title() = when (id) {
+    "guide" -> tr("Guide", "مرشد")
+    "focus" -> tr("Focus", "تركيز")
+    "voice" -> tr("Conversation", "محادثة")
+    else -> name.ifBlank { tr("Everyday", "يومي") }
+}
+
+private const val QWEN_SUFFIX = ".ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1"
+private val workspace = Regex("[a-zA-Z0-9][a-zA-Z0-9-]{0,61}[a-zA-Z0-9]")
+
+private enum class ProviderPreset(val label: String, val adapter: String, val base: String, val planner: String) {
+    Gemini("Gemini", "gemini", "", Prefs.DEFAULT_PLANNER),
+    OpenAI("OpenAI", "openai", Prefs.defaultEndpoint("openai"), "gpt-4.1-mini"),
+    Claude("Claude", "anthropic", Prefs.defaultEndpoint("anthropic"), "claude-sonnet-4-6"),
+    Kimi("Kimi", "openai", "https://api.moonshot.ai/v1", "kimi-k3.1-pro"),
+    Qwen("Qwen", "openai", "", "qwen3-vl-plus"),
+    Custom("OpenAI compatible", "openai", "", "")
+}
+
+private fun Profile.service(): ProviderPreset = when {
+    provider == "gemini" -> ProviderPreset.Gemini
+    provider == "anthropic" -> ProviderPreset.Claude
+    endpoint == ProviderPreset.OpenAI.base -> ProviderPreset.OpenAI
+    endpoint == ProviderPreset.Kimi.base -> ProviderPreset.Kimi
+    endpoint.startsWith("https://") && endpoint.endsWith(QWEN_SUFFIX) -> ProviderPreset.Qwen
+    else -> ProviderPreset.Custom
+}
+
+@Composable
+private fun ProviderPreset.title() = if (this == ProviderPreset.Custom) tr("Custom endpoint", "خدمة مخصّصة") else label
+
+@Composable
+private fun ProviderPreset.detail() = when (this) {
+    ProviderPreset.Gemini -> tr("Google · Live audio", "Google · مكالمة مباشرة")
+    ProviderPreset.Claude -> "Anthropic"
+    ProviderPreset.Kimi -> "Moonshot AI"
+    ProviderPreset.Qwen -> tr("Alibaba Cloud · Singapore", "Alibaba Cloud · سنغافورة")
+    ProviderPreset.Custom -> tr("OpenAI-compatible API", "خدمة متوافقة مع OpenAI")
+    ProviderPreset.OpenAI -> "GPT"
+}
+
+@Composable
+private fun ChoiceDialog(title: String, close: () -> Unit, body: @Composable ColumnScope.() -> Unit) {
+    Dialog(onDismissRequest = close, properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn)) {
+        Surface(shape = RoundedCornerShape(28.dp), color = colors.surface) {
+            Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                Text(title, Modifier.padding(8.dp), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(4.dp), content = body)
+                TextButton(close, Modifier.align(Alignment.End)) { Text(tr("Close", "إغلاق")) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Choice(title: String, hint: String, selected: Boolean, choose: () -> Unit) {
+    Surface(color = if (selected) colors.secondaryContainer else colors.surface, shape = RoundedCornerShape(18.dp)) {
+        Row(Modifier.fillMaxWidth().selectable(selected, role = Role.RadioButton, onClick = choose)
+            .padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(title, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Note(hint)
+            }
+            RadioButton(selected, onClick = null)
+        }
+    }
+}
+
+@Composable
+internal fun ProfilePicker(p: Prefs, current: Profile, close: () -> Unit, choose: (Profile) -> Unit) {
+    val base = current.copy(id = "everyday", name = "", guide = false, drawing = true, deep = false, reply = Reply.Captions)
+    val presets = listOf(base, base.copy(id = "voice", reply = Reply.Voice), base.copy(id = "guide", guide = true),
+        base.copy(id = "focus", drawing = false, reply = Reply.Silent))
+    val custom = remember { p.customProfiles() }
+    ChoiceDialog(tr("Profiles", "الملفات الشخصية"), close) {
+        Text(tr("Presets · same model", "ملفات جاهزة بنفس النموذج"), Modifier.padding(8.dp), color = colors.primary,
+            style = MaterialTheme.typography.labelLarge)
+        presets.forEach { entry ->
+            val hint = when (entry.id) {
+                "voice" -> tr("Speak replies and show targets", "رد صوتي مع توضيح مكان الضغط")
+                "guide" -> tr("Show the steps without acting", "شرح الخطوات دون تحكّم")
+                "focus" -> tr("Control without replies or drawing", "تحكّم بلا ردود أو رسم")
+                else -> tr("Captions and visual guidance", "ردود مكتوبة وإرشادات مرئية")
+            }
+            Choice(entry.title(), hint, entry.id == current.id) { choose(entry) }
+        }
+        if (custom.isNotEmpty()) {
+            Text(tr("Saved profiles", "ملفاتي"), Modifier.padding(8.dp), color = colors.primary,
+                style = MaterialTheme.typography.labelLarge)
+            custom.forEach { entry ->
+                Choice(entry.title(), entry.reply.title() + " · " + entry.endpoint.toUri().host.orEmpty().ifBlank { "Gemini" },
+                    entry.id == current.id) { choose(entry) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Field(label: String, value: String, password: Boolean = false, change: (String) -> Unit) =
+    OutlinedTextField(value, change, Modifier.fillMaxWidth(), singleLine = true,
+        textStyle = LocalTextStyle.current.copy(textDirection = TextDirection.ContentOrLtr),
+        shape = RoundedCornerShape(16.dp), label = { Text(label) },
+        colors = OutlinedTextFieldDefaults.colors(unfocusedBorderColor = colors.onSurfaceVariant.copy(alpha = .36f)),
+        keyboardOptions = KeyboardOptions(keyboardType = if (password) KeyboardType.Password else KeyboardType.Text, autoCorrectEnabled = false),
+        visualTransformation = if (password) PasswordVisualTransformation() else VisualTransformation.None)
+
+@Composable
+private fun Toggle(name: String, detail: String, on: Boolean, change: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth().toggleable(on, role = Role.Switch, onValueChange = change).padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f).padding(end = 10.dp)) {
+            Text(name, fontWeight = FontWeight.Medium)
+            Note(detail)
+        }
+        Switch(on, null)
+    }
+}
+
+@Composable
+private fun Group(title: String, body: @Composable ColumnScope.() -> Unit) {
+    Surface(Modifier.fillMaxWidth(), color = colors.surface, shape = RoundedCornerShape(24.dp)) {
+        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(title, color = colors.primary, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            body()
+        }
+    }
+}
+
+@Composable
+internal fun PreferencesScreen(p: Prefs, close: () -> Unit) {
+    val ctx = LocalContext.current
+    DisposableEffect(ctx) {
+        val window = (ctx as? Activity)?.window
+        val secure = WindowManager.LayoutParams.FLAG_SECURE
+        val alreadySecure = ((window?.attributes?.flags ?: 0) and secure) != 0
+        window?.addFlags(secure)
+        onDispose { if (!alreadySecure) window?.clearFlags(secure) }
+    }
+    var profile by remember { mutableStateOf(Profile.current(p)) }
+    var advanced by remember { mutableStateOf(false) }
+    var menu by remember { mutableStateOf(false) }
+    var naming by remember { mutableStateOf(false) }
+    var remove by remember { mutableStateOf(false) }
+    var name by remember { mutableStateOf("") }
+    val existingProfiles = remember { p.customProfiles() }
+    var rememberCalls by remember { mutableStateOf(p.remember) }
+    var speaker by remember { mutableStateOf(p.speaker) }
+    var forgot by remember { mutableStateOf(false) }
+    var failed by remember { mutableStateOf(false) }
+    var service by remember { mutableStateOf(profile.service()) }
+    var workspaceId by remember {
+        mutableStateOf(if (service == ProviderPreset.Qwen) profile.endpoint.removePrefix("https://").removeSuffix(QWEN_SUFFIX) else "")
+    }
+    val provider = profile.provider
+    val gemini = provider == "gemini"
+    val url = profile.endpoint.trim().trimEnd('/')
+    val valid = gemini || runCatching {
+        if (service == ProviderPreset.Qwen && (!workspace.matches(workspaceId) ||
+            !url.equals("https://$workspaceId$QWEN_SUFFIX", ignoreCase = true))) return@runCatching false
+        val uri = java.net.URI(url)
+        uri.scheme == "https" && !uri.host.isNullOrBlank() && uri.userInfo == null && uri.query == null && uri.fragment == null
+    }.getOrDefault(false)
+    val saved = remember(provider, url, valid) { valid && p.keyFor(provider, url).isNotEmpty() }
+    var key by remember(provider, url) { mutableStateOf("") }
+    var forgetKey by remember(provider, url) { mutableStateOf(false) }
+
+    fun save(next: Profile) {
+        if (!valid) return
+        runCatching {
+            if (forgetKey || key.isNotBlank()) p.setKeyFor(provider, url, key)
+            val clean = next.copy(endpoint = url, planner = next.planner.trim(), model = next.model.trim(), fast = next.fast.trim())
+            if (clean.custom) p.saveProfiles(p.customProfiles().filterNot { it.id == clean.id } + clean)
+            clean.applyTo(p)
+            if (!rememberCalls && p.remember) Memory(ctx).clear()
+            p.remember = rememberCalls
+            p.speaker = speaker
+        }.onSuccess { close() }.onFailure { failed = true }
+    }
+
+    val nameUsed = existingProfiles.any { it.name.equals(name.trim(), true) }
+    val initial = remember { Profile.current(p) }
+    val nameInvalid = initial.custom && (profile.name.isBlank() || existingProfiles.any {
+        it.id != profile.id && it.name.equals(profile.name.trim(), true)
+    })
+    val canSave = key.none { it.code !in 33..126 } && valid && profile.planner.isNotBlank() && (!gemini || (profile.fast.isNotBlank() && (profile.text || profile.model.isNotBlank())))
+    var discard by remember { mutableStateOf(false) }
+    fun back() {
+        if (profile != initial || key.isNotEmpty() || forgetKey || rememberCalls != p.remember || speaker != p.speaker) {
+            discard = true
+        } else close()
+    }
+    BackHandler { back() }
+    if (discard) AlertDialog(onDismissRequest = { discard = false },
+        title = { Text(tr("Discard changes?", "تجاهل التغييرات؟")) },
+        confirmButton = { TextButton(close) { Text(tr("Discard", "تجاهل"), color = colors.error) } },
+        dismissButton = { TextButton({ discard = false }) { Text(tr("Keep editing", "متابعة التعديل")) } })
+    Column(Modifier.fillMaxSize()) {
+        Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(tr("Settings", "الإعدادات"), Modifier.weight(1f), fontWeight = FontWeight.Bold, fontSize = 25.sp)
+            TextButton({ back() }) { Text(tr("Cancel", "إلغاء")) }
+        }
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Group(tr("Connection", "الاتصال")) {
+                Surface(onClick = { menu = true }, shape = RoundedCornerShape(18.dp), color = colors.background) {
+                    Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Surface(shape = CircleShape, color = colors.secondaryContainer) {
+                            Box(Modifier.size(42.dp), contentAlignment = Alignment.Center) {
+                                Text(if (service == ProviderPreset.Custom) "+" else service.label.take(1),
+                                    color = colors.primary, fontWeight = FontWeight.Bold, fontSize = 20.sp)
+                            }
+                        }
+                        Column(Modifier.weight(1f)) {
+                            Text(service.title(), fontWeight = FontWeight.Bold)
+                            Note(service.detail())
+                        }
+                        Text(tr("Change", "تغيير"), color = colors.primary, style = MaterialTheme.typography.labelLarge)
+                    }
+                }
+                if (service == ProviderPreset.Qwen) {
+                    Field(tr("Singapore workspace ID", "معرّف مساحة عمل سنغافورة"), workspaceId) {
+                        workspaceId = it.trim()
+                        val host = workspaceId.lowercase(java.util.Locale.ROOT)
+                        profile = profile.copy(endpoint = if (workspace.matches(workspaceId)) "https://$host$QWEN_SUFFIX" else "")
+                    }
+                    if (!valid && workspaceId.isNotEmpty()) {
+                        Text(tr("Enter only the workspace ID.", "أدخل معرّف مساحة العمل فقط."), color = colors.error)
+                    }
+                    Note(tr("For another region choose Custom endpoint.", "لمنطقة أخرى اختر خدمة مخصّصة."))
+                }
+                if (service == ProviderPreset.Custom || (service == ProviderPreset.Claude && profile.endpoint != service.base)) {
+                    Field(tr("HTTPS base URL", "رابط الخدمة الآمن"), profile.endpoint) { profile = profile.copy(endpoint = it) }
+                    if (!valid) Text(tr("Use HTTPS without credentials or query parameters.", "استخدم HTTPS بدون مفاتيح أو معاملات بحث."), color = colors.error)
+                    Field(tr("Model ID", "معرّف النموذج"), profile.planner) { profile = profile.copy(planner = it) }
+                }
+                if (valid) {
+                    Field(if (saved && !forgetKey) tr("Key saved · Enter to replace", "المفتاح محفوظ · اكتب لتغييره")
+                        else tr("API key", "مفتاح API"), key, true) { key = it; forgetKey = false }
+                    val host = if (gemini) "Google Gemini" else url.toUri().host.orEmpty()
+                    Note(tr("Your key stays encrypted on this device. Keys and screen content go to $host.",
+                        "يُحفظ المفتاح مشفّرًا على جهازك. يُرسل المفتاح ومحتوى الشاشة إلى $host."))
+                    if (saved) TextButton({ key = ""; forgetKey = !forgetKey }) {
+                        Text(if (forgetKey) tr("Undo removal", "تراجع عن الإزالة") else tr("Remove key on save", "إزالة المفتاح عند الحفظ"))
+                    }
+                }
+                if (gemini && !saved) TextButton({
+                    runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, "https://aistudio.google.com/apikey".toUri())) }
+                }) { Text(tr("Get a Gemini key", "احصل على مفتاح Gemini")) }
+                if (!gemini) Note(tr("Android speech services may process audio.", "قد تعالج خدمات النطق في أندرويد الصوت."))
+            }
+            if (menu) ChoiceDialog(tr("Choose a provider", "اختر مزوّد الخدمة"), { menu = false }) {
+                ProviderPreset.entries.forEach { option ->
+                    Choice(option.title(), option.detail(), option == service) {
+                        menu = false
+                        if (option != service) {
+                            workspaceId = ""
+                            service = option
+                            profile = profile.copy(provider = option.adapter, endpoint = if (option == ProviderPreset.Qwen) "" else option.base,
+                                text = option != ProviderPreset.Gemini, planner = option.planner)
+                        }
+                    }
+                }
+            }
+            Group(initial.title()) {
+                if (initial.custom) {
+                    Field(tr("Profile name", "اسم الملف"), profile.name) { profile = profile.copy(name = it.take(40)) }
+                    if (nameInvalid) Text(tr("Enter a unique name.", "اختر اسمًا غير مستخدم."), color = colors.error)
+                }
+                Text(tr("Replies", "طريقة الرد"))
+                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                    Reply.entries.forEachIndexed { i, reply ->
+                        SegmentedButton(profile.reply == reply, { profile = profile.copy(reply = reply) },
+                            SegmentedButtonDefaults.itemShape(i, 3)) { Text(reply.title()) }
+                    }
+                }
+                Toggle(tr("Guide only", "إرشاد فقط"), tr("Explain without controlling the phone.", "شرح الخطوات دون التحكم بالجوال."), profile.guide) { profile = profile.copy(guide = it) }
+                Toggle(tr("Draw on screen", "الرسم على الشاشة"), tr("Point out where to tap.", "توضيح مكان الضغط تلقائيًا."), profile.drawing) { profile = profile.copy(drawing = it) }
+                if (profile.reply == Reply.Voice && !profile.text && gemini) Toggle(tr("Speaker", "مكبّر الصوت"), tr("Play replies aloud.", "تشغيل الردود بصوت مرتفع."), speaker) { speaker = it }
+            }
+            OutlinedButton({ advanced = !advanced }, Modifier.fillMaxWidth()) {
+                Text(if (advanced) tr("Hide advanced settings", "إخفاء الإعدادات المتقدمة") else tr("Advanced settings", "الإعدادات المتقدمة"))
+            }
+            AnimatedVisibility(advanced) {
+                Group(tr("Advanced", "متقدّم")) {
+                    if (gemini) {
+                        Toggle(tr("Planner mode", "استخدام المخطط"), tr("Use separate requests instead of Gemini Live.", "استخدام طلبات منفصلة بدل الاتصال المباشر."), profile.text) { profile = profile.copy(text = it) }
+                        if (!profile.text) Field(tr("Live model", "نموذج المكالمة"), profile.model) { profile = profile.copy(model = it) }
+                        Field(tr("Planner model", "نموذج التخطيط"), profile.planner) { profile = profile.copy(planner = it) }
+                        Field(tr("Fast model", "النموذج السريع"), profile.fast) { profile = profile.copy(fast = it) }
+                        if (!profile.text) Toggle(tr("Deep thinking", "تفكير أعمق"), tr("Can increase latency.", "قد يطيل وقت الاستجابة."), profile.deep) { profile = profile.copy(deep = it) }
+                    }
+                    if (!gemini && service != ProviderPreset.Custom && (profile.endpoint == service.base || service == ProviderPreset.Qwen)) {
+                        Field(tr("Model ID", "معرّف النموذج"), profile.planner) { profile = profile.copy(planner = it) }
+                    }
+                    Toggle(tr("Send screenshots", "إرسال صور الشاشة"), tr("Turn off for text-only models. Screen text is still sent.", "أوقفه للنماذج النصية. سيستمر إرسال نص الشاشة."), profile.vision) { profile = profile.copy(vision = it) }
+                    Toggle(tr("Memory", "الذاكرة"), tr("Store recent dialogue and notes encrypted, and share them in future calls to this provider.", "حفظ آخر المحادثات والملاحظات مشفّرة ومشاركتها في مكالماتك القادمة مع نفس المزوّد."), rememberCalls) { rememberCalls = it }
+                    TextButton({ Memory(ctx).clear(); forgot = true }) {
+                        Text(if (forgot) tr("Memory cleared", "مُسحت الذاكرة") else tr("Clear memory", "مسح الذاكرة"))
+                    }
+                    ContactPermission()
+                    if (initial.custom) TextButton({ remove = true }) { Text(tr("Delete profile", "حذف الملف"), color = colors.error) }
+                }
+            }
+        }
+        if (key.any { it.code !in 33..126 }) Text(tr("Check your key for spaces.", "تأكد من خلو المفتاح من المسافات."), color = colors.error)
+        if (failed) Text(tr("Could not save securely. Try again.", "تعذّر الحفظ الآمن. حاول مجددًا."), color = colors.error)
+        Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            OutlinedButton({ naming = true }, Modifier.weight(1.4f), enabled = canSave) { Text(tr("Save as new", "حفظ كملف جديد")) }
+            Button({ save(profile.copy(name = profile.name.trim())) }, Modifier.weight(1f), enabled = canSave && !nameInvalid) { Text(tr("Save", "حفظ")) }
+        }
+    }
+    if (naming) AlertDialog(onDismissRequest = { naming = false }, title = { Text(tr("New profile", "ملف جديد")) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Note(tr("This saves a copy with the current model and reply settings.", "تُحفظ نسخة بالنموذج الحالي وإعدادات الرد."))
+                Field(tr("Name", "الاسم"), name) { name = it.take(40) }
+                if (nameUsed) Text(tr("This name is in use.", "الاسم مستخدم بالفعل."), color = colors.error)
+            }
+        },
+        confirmButton = { TextButton({
+            naming = false
+            save(profile.copy(id = UUID.randomUUID().toString(), name = name.trim()))
+        }, enabled = name.isNotBlank() && !nameUsed) { Text(tr("Save", "حفظ")) } },
+        dismissButton = { TextButton({ naming = false }) { Text(tr("Cancel", "إلغاء")) } })
+    if (remove) AlertDialog(onDismissRequest = { remove = false }, title = { Text(tr("Delete this profile?", "حذف هذا الملف؟")) },
+        confirmButton = { TextButton({
+            p.saveProfiles(p.customProfiles().filterNot { it.id == profile.id })
+            Profile("everyday").applyTo(p)
+            close()
+        }) { Text(tr("Delete", "حذف")) } }, dismissButton = { TextButton({ remove = false }) { Text(tr("Cancel", "إلغاء")) } })
+}
+
+@Composable
+private fun ContactPermission() {
+    val ctx = LocalContext.current
+    var granted by remember { mutableStateOf(ctx.checkSelfPermission(Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED) }
+    val request = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted = it }
+    TextButton({ if (granted) ctx.appInfo() else request.launch(Manifest.permission.READ_CONTACTS) }) {
+        Text(if (granted) tr("Manage contacts access", "إدارة إذن جهات الاتصال") else tr("Allow contacts lookup", "السماح بالبحث في جهات الاتصال"))
+    }
+}

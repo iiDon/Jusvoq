@@ -1,0 +1,7 @@
+<resources>
+    <color name="launch_canvas">#0D111C</color>
+    <color name="launch_top">#FFFFFF</color>
+    <color name="launch_mid">#F4F8FF</color>
+    <color name="launch_end">#BAC9E5</color>
+    <bool name="launch_light">false</bool>
+</resources>

@@ -1,0 +1,10 @@
+<resources>
+    <style name="Theme.Dive" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/launch_canvas</item>
+        <item name="android:windowSplashScreenBackground">@color/launch_canvas</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/jusvoq_arrival</item>
+        <item name="android:windowSplashScreenAnimationDuration">400</item>
+        <item name="android:windowLightStatusBar">@bool/launch_light</item>
+        <item name="android:windowLightNavigationBar">@bool/launch_light</item>
+    </style>
+</resources>

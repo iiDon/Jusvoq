@@ -1,0 +1,5 @@
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:drawable="@color/launch_canvas" />
+    <item android:width="164dp" android:height="164dp" android:gravity="center"
+        android:drawable="@drawable/jusvoq_symbol" />
+</layer-list>

@@ -1,0 +1,439 @@
+package app.jusvoq.android
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.os.IBinder
+import android.os.SystemClock
+import android.util.Base64
+import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
+import androidx.core.graphics.scale
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import okio.ByteString
+import org.json.JSONException
+import org.json.JSONObject
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
+import kotlin.math.abs
+
+/** Keeps one call alive: model connection, audio, screen pictures and tool calls. */
+class CallService : Service() {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default +
+        kotlinx.coroutines.CoroutineExceptionHandler { _, _ ->
+            finish(local("Session stopped after an unexpected error", "توقفت الجلسة بسبب خطأ غير متوقع"))
+        })
+    private var speech: SystemSpeech? = null
+    private val main = android.os.Handler(android.os.Looper.getMainLooper())
+    @Volatile private var stopped = false
+    private fun local(en: String, ar: String) = if (prefs.english) en else ar
+    private val http = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false).pingInterval(15, TimeUnit.SECONDS).readTimeout(0, TimeUnit.SECONDS).build()
+    private lateinit var prefs: Prefs
+    private lateinit var agent: Agent
+    private var audio: CallAudio? = null
+    private var chat: Chat? = null // set when the agent answers in writing
+    private lateinit var memory: Memory
+    @Volatile private var socket: WebSocket? = null // only set while the server is ready
+    private var handle: String? = null
+    @Volatile private var busyAt = 0L // last time someone talked or a tool ran
+    private var loggedAt = 0L
+    private var acting: String? = null // the call that has its hands on the phone
+    private val jobs = ConcurrentHashMap<String, Job>()
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent == null || intent.action == STOP) { finish(""); return START_NOT_STICKY }
+        if (Call.active || stopped) return START_NOT_STICKY
+        prefs = Prefs(this)
+        val test = intent.getStringExtra("ws")?.takeIf {
+            BuildConfig.DEBUG && android.os.Build.HARDWARE == "ranchu" && it == "ws://127.0.0.1:8765"
+        }
+        try {
+            ServiceCompat.startForeground(this, 1, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+        } catch (_: Exception) {
+            finish(local("Could not start the microphone", "ما قدرت أشغل المايك"))
+            return START_NOT_STICKY
+        }
+        val rest = if (test != null) "http://127.0.0.1:8766" else Brain.URL
+        memory = Memory(this)
+        val brain = Brain(http, prefs, rest, ::trace)
+        agent = Agent(this, prefs, brain, scope, memory) { socket?.send(LiveProtocol.text(it)) }
+        PhoneControl.instance?.judgeRisk = agent::risky
+        running = this
+        val own = (prefs.textMode || prefs.provider != "gemini") && test == null
+        val written = own || ((prefs.quiet || prefs.silent) && test == null)
+        Call.update { CallState(phase = Phase.Connecting, written = written, silent = prefs.silent, controlReady = it.controlReady, startedAt = System.currentTimeMillis()) }
+        PhoneControl.instance?.overlay?.show()
+        scope.launch {
+            Call.state.collect { s ->
+                audio?.muted = s.muted
+                speech?.let { main.post { it.mute(s.muted) } }
+                audio?.speaker = s.speaker
+                PhoneControl.instance?.overlay?.render(s)
+            }
+        }
+        if (own) {
+            val systemInput = prefs.provider != "gemini"
+            speech = SystemSpeech(this, prefs.english) { chat?.ask(it) }
+            chat = Chat(scope, brain, agent, memory, prefs, { speech?.speak(it) }, ::trace) { scope.launch { delay(300); finish("") } }
+            speech?.start(listen = systemInput, read = !prefs.quiet && !prefs.silent)
+            if (systemInput || startAudio()) phase(Phase.Listening)
+            return START_NOT_STICKY
+        }
+        val url = test ?: LiveProtocol.URL
+        scope.launch { connection(url) }
+        if (prefs.vision) scope.launch { pictures() }
+        return START_NOT_STICKY
+    }
+
+    private sealed interface Event {
+        class Message(val text: String) : Event
+        class Gone(val code: Int, val reason: String) : Event
+    }
+
+    /** Connects, and reconnects into the same conversation when the network or the socket changes. */
+    private suspend fun connection(url: String) {
+        var everReady = false
+        var failures = 0
+        while (scope.isActive) {
+            val events = Channel<Event>(256)
+            val request = Request.Builder().url(url)
+                .header("x-goog-api-key", if (url == LiveProtocol.URL) prefs.apiKey else "test").build()
+            val ws = http.newWebSocket(request, object : WebSocketListener() {
+                override fun onMessage(webSocket: WebSocket, text: String) { if (events.trySend(Event.Message(text)).isFailure) events.close() }
+                override fun onMessage(webSocket: WebSocket, bytes: ByteString) { if (events.trySend(Event.Message(bytes.utf8())).isFailure) events.close() }
+                override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                    events.trySend(Event.Gone(code, reason))
+                    webSocket.close(1000, null)
+                }
+                override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                    events.trySend(Event.Gone(response?.code ?: 0, t.message.orEmpty()))
+                }
+            })
+            val cancellation = scope.launch {
+                try { kotlinx.coroutines.awaitCancellation() } finally { if (!scope.isActive) ws.cancel() }
+            }
+            ws.send(LiveProtocol.setup(prefs.model, agent.systemPrompt(), agent.tools(), if (prefs.deepThinking) "MEDIUM" else "MINIMAL", handle))
+            var gone: Event.Gone? = null
+            var readyHere = false
+            var tokens = 0
+            while (gone == null) {
+                // A server that accepts the socket but never answers must not hang the call.
+                val e = if (readyHere) events.receive()
+                else withTimeoutOrNull(15_000) { events.receive() } ?: Event.Gone(0, "timeout")
+                when (e) {
+                    is Event.Gone -> gone = e
+                    is Event.Message -> {
+                        val m = try { LiveProtocol.parse(e.text) } catch (_: JSONException) { continue }
+                        if (m.ready) {
+                            readyHere = true
+                            failures = 0
+                            socket = ws
+                            if (stopped) { ws.cancel(); return }
+                            if (!everReady) {
+                                everReady = true
+                                if (!startAudio()) return
+                                // Like someone picking up the phone: the user hears at once that sound works.
+                                if (!Call.state.value.written) ws.send(LiveProtocol.text("[note] The call just connected. Greet the user in one very short sentence, in ${if (prefs.english) "English" else "Arabic"}. Do not act yet."))
+                            }
+                            phase(Phase.Listening)
+                        }
+                        handle(m)
+                        if (m.error != null) gone = Event.Gone(0, m.error)
+                        if (m.goAway) gone = Event.Gone(0, "goAway")
+                        if (m.tokens > 0) tokens = m.tokens
+                        // Old screens fill the model's memory until it drops the start of the talk. Before that happens,
+                        // go on in a clean session that gets every word said so far, without the old screens.
+                        if (m.turnDone && tokens > FULL && jobs.isEmpty() && !agent.planning) {
+                            trace("fresh session after $tokens tokens")
+                            handle = null
+                            gone = Event.Gone(0, "fresh")
+                        }
+                    }
+                }
+            }
+            socket = null
+            cancellation.cancel()
+            ws.close(1000, null)
+            failures++
+            if (!everReady || failures > 6) { finish(explain(gone)); return }
+            // The saved conversation itself may be what the server rejects: start fresh.
+            if (failures == 3) handle = null
+            phase(Phase.Connecting)
+            if (failures > 1) delay(500L * failures * failures)
+        }
+    }
+
+    private fun explain(g: Event.Gone): String {
+        val r = g.reason.lowercase()
+        return when {
+            "api key" in r || "api_key" in r || g.code == 401 || g.code == 403 -> local("Check your Gemini key and its permissions", "مفتاح Gemini غير صحيح أو ما له صلاحية")
+            "quota" in r || g.code == 429 -> local("Gemini quota reached", "انتهى الحد المسموح لمفتاح Gemini")
+            g.code == 0 -> local("Check your connection and try again", "تعذر الاتصال. تأكد من الإنترنت")
+            else -> local("Call disconnected (${g.code})", "انقطعت المكالمة (${g.code})")
+        }
+    }
+
+    @Synchronized
+    private fun startAudio(): Boolean = try {
+        check(!stopped)
+        val ears = chat?.let { Ears(it::hear) }
+        audio = CallAudio(this, silent = Call.state.value.written, onMic = { pcm ->
+            val loud = CallAudio.loudness(pcm)
+            if (loud > 330) busyAt = SystemClock.elapsedRealtime()
+            Call.level.value = (loud / 4000).toFloat().coerceIn(0f, 1f)
+            if (BuildConfig.DEBUG && SystemClock.elapsedRealtime() - loggedAt > 2000) {
+                loggedAt = SystemClock.elapsedRealtime()
+                android.util.Log.i("Jusvoq", "mic loudness ${loud.toInt()}")
+            }
+            if (speech?.speaking != true) ears?.hear(pcm)
+            // If the network is stuck, drop sound instead of delivering it late.
+            socket?.takeIf { it.queueSize() < 400_000 }?.send(LiveProtocol.audio(Base64.encodeToString(pcm, Base64.NO_WRAP)))
+        }, onError = {
+            finish(local("Audio device disconnected", "انقطع الاتصال بجهاز الصوت"))
+        }, onSpeaking = { on ->
+            phase(if (on) Phase.Speaking else if (jobs.isEmpty()) Phase.Listening else Phase.Acting)
+        }).also {
+            it.muted = Call.state.value.muted
+            it.speaker = prefs.speaker && !it.headset
+            Call.update { s -> s.copy(speaker = it.speaker) }
+            it.start()
+        }
+        true
+    } catch (_: Exception) {
+        finish(local("Microphone unavailable. End other calls and try again.", "المايك غير متاح. سكّر أي مكالمة ثانية وجرب"))
+        false
+    }
+
+    private fun handle(m: ServerMessage) {
+        m.handle?.let { handle = it }
+        if (m.interrupted) {
+            audio?.interrupt()
+            stopActions()
+        }
+        if (m.userText.isNotEmpty()) Call.transcript(true, m.userText)
+        if (!prefs.silent && m.agentText.isNotEmpty()) Call.transcript(false, m.agentText)
+        if (m.turnDone || m.interrupted) {
+            Call.state.value.lines.lastOrNull()?.takeIf { !it.fromUser && !it.closed }?.let {
+                trace("said: ${it.text}")
+                val words = Call.plain(it.text)
+                if (prefs.drawing && !prefs.silent && Call.state.value.written && words.length > 110) scope.launch { runCatching { agent.write(words) } }
+            }
+            Call.endLine()
+        }
+        if (!Call.state.value.written && !prefs.silent) m.audio.forEach { audio?.play(Base64.decode(it, Base64.DEFAULT)) }
+        m.cancelled.forEach { jobs.remove(it)?.cancel() }
+        val stop = m.calls.firstOrNull { it.name == "end_call" }
+            ?: m.calls.firstOrNull { it.name == "task" && it.args.optString("op") == "stop" }
+        if (stop != null) {
+            stopActions()
+            m.calls.filterNot { it === stop }.forEach {
+                reply(it, JSONObject().put("ok", false).put("error", "stopped"), socket)
+            }
+            runTool(stop)
+        } else m.calls.forEach(::runTool)
+    }
+
+    private fun runTool(call: ToolCall) {
+        val from = socket
+        // Stopping must not wait behind the thing it stops.
+        if (call.name == "task" && call.args.optString("op") == "stop") {
+            stopActions()
+            return reply(call, JSONObject().put("ok", true).put("stopped", true), from)
+        }
+        // A step chosen before the last one's result is a guess about a screen that has already changed.
+        if (call.name in ONE_AT_A_TIME) {
+            if (acting?.let(jobs::containsKey) == true) {
+                trace("too early: ${call.args}")
+                return reply(call, JSONObject().put("ok", false).put("error", "not run: the step before it was still working. Wait for its result, then choose the next step from the new screen."), from)
+            }
+            acting = call.id
+        }
+        when (call.name) {
+            "end_call" -> scope.launch {
+                delay(400)
+                withTimeoutOrNull(6000) { while (audio?.idle == false) delay(100) }
+                finish("")
+            }
+            else -> {
+                val job = scope.launch(start = CoroutineStart.LAZY) {
+                    phase(Phase.Acting)
+                    var result = JSONObject().put("error", "stopped by the user")
+                    try {
+                        result = agent.run(call)
+                        trace("${call.name} ${call.args} -> ${result.toString().take(700)}")
+                    } finally {
+                        busyAt = SystemClock.elapsedRealtime()
+                        // A call the server cancelled was already removed and wants no answer.
+                        if (jobs.remove(call.id) != null) reply(call, result, from)
+                        if (Call.state.value.phase == Phase.Acting && jobs.isEmpty()) phase(Phase.Listening)
+                    }
+                }
+                jobs[call.id] = job
+                job.start()
+            }
+        }
+    }
+
+    private fun stopActions() {
+        agent.stop()
+        chat?.stop()
+        jobs.values.forEach { it.cancel() }
+    }
+
+    /** Your input wins: a touch on the screen while the agent acts stops it. */
+    private fun takeover() {
+        if (jobs.isEmpty() && !agent.planning && chat?.busy != true) return
+        if (BuildConfig.DEBUG) android.util.Log.i("Jusvoq", "takeover by a touch")
+        stopActions()
+        socket?.send(LiveProtocol.text("[note] The user touched the screen and took over. Your actions were stopped. Wait for what they say."))
+    }
+
+    private fun reply(call: ToolCall, result: JSONObject, from: WebSocket?) {
+        val now = socket ?: return
+        // After a reconnect the server may not know the old call id, so tell it in words.
+        now.send(if (now === from) LiveProtocol.toolResult(call, result) else LiveProtocol.text("[result of ${call.name}] $result"))
+    }
+
+    /** Sends a screen picture at most once per second, and only when the screen changed. */
+    private suspend fun pictures() {
+        var last: IntArray? = null
+        var sentOn: WebSocket? = null
+        var sentAt = 0L
+        while (scope.isActive) {
+            delay(1050)
+            val ws = socket ?: continue
+            // Freefall's pacing: one picture a second while someone talks or acts, one every 3 s otherwise.
+            val now = SystemClock.elapsedRealtime()
+            if (now - busyAt > 4000 && jobs.isEmpty() && !agent.planning && now - sentAt < 2900) continue
+            if (ws.queueSize() > 300_000 || jobs.isNotEmpty() || agent.planning) continue
+            val shot = withTimeoutOrNull(3000) { PhoneControl.instance?.screenshot() } ?: continue
+            try {
+                val px = IntArray(24 * 48)
+                shot.scale(24, 48).getPixels(px, 0, 24, 0, 0, 24, 48)
+                val old = last
+                val changed = old == null || ws !== sentOn || px.indices.count { abs(luma(px[it]) - luma(old[it])) > 10 } > 6
+                if (changed) {
+                    last = px
+                    sentOn = ws
+                    sentAt = now
+                    ws.send(LiveProtocol.image(Agent.jpeg(shot)))
+                }
+            } finally {
+                shot.recycle()
+            }
+        }
+    }
+
+    private fun luma(c: Int) = ((c shr 16 and 255) * 3 + (c shr 8 and 255) * 6 + (c and 255)) / 10
+
+    private fun phase(p: Phase) = Call.update { if (it.phase == Phase.Idle) it else it.copy(phase = p) }
+
+    private fun finish(error: String) {
+        if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) {
+            main.post { finish(error) }
+            return
+        }
+        if (stopped) return
+        synchronized(this) { stopped = true }
+        speech?.close()
+        speech = null
+        if (chat == null && ::memory.isInitialized) memory.add(Call.state.value.lines.takeLast(20))
+        Call.update { CallState(controlReady = it.controlReady, error = error) }
+        scope.cancel()
+        socket?.close(1000, null)
+        socket = null
+        running = null
+        PhoneControl.instance?.judgeRisk = null
+        runCatching { audio?.stop() }
+        Call.voice.value = 0f
+        Call.level.value = 0f
+        PhoneControl.instance?.overlay?.hide()
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
+    override fun onDestroy() {
+        if (Call.active) finish("")
+        scope.cancel()
+        http.dispatcher.cancelAll()
+        http.connectionPool.evictAll()
+        http.dispatcher.executorService.shutdown()
+        super.onDestroy()
+    }
+
+    private fun notification(): Notification {
+        getSystemService(NotificationManager::class.java)
+            .createNotificationChannel(NotificationChannel("call", local("Call", "المكالمة"), NotificationManager.IMPORTANCE_LOW))
+        val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+        val stop = PendingIntent.getService(
+            this, 1, Intent(this, CallService::class.java).setAction(STOP), PendingIntent.FLAG_IMMUTABLE
+        )
+        return NotificationCompat.Builder(this, "call")
+            .setSmallIcon(R.drawable.ic_dive).setContentTitle(local("Jusvoq session active", "المكالمة شغالة")).setContentText(local("Microphone and screen access active", "Jusvoq يسمعك ويشوف الشاشة"))
+            .setOngoing(true).setContentIntent(open).addAction(0, local("End", "إنهاء"), stop).build()
+    }
+
+    companion object {
+        private const val STOP = "stop"
+        private const val FULL = 60_000 // tokens; the model starts to forget at about 100,000
+        private val ONE_AT_A_TIME = setOf("act", "settings", "find", "draw", "find_contact")
+        @Volatile private var running: CallService? = null
+
+        /** Typed prompt in the current session. */
+        fun ask(text: String) {
+            if (!Call.active || text.isBlank()) return
+            val c = running?.chat
+            if (c != null) c.ask(text) else if (running?.socket?.send(LiveProtocol.text(text)) == true) {
+                Call.endLine()
+                Call.transcript(true, text)
+                Call.endLine()
+            }
+        }
+
+        /** Debug only: a recording in place of the microphone. */
+        fun play(c: Context) {
+            if (!BuildConfig.DEBUG) return
+            val f = java.io.File(c.getExternalFilesDir(null), "say.pcm")
+            if (f.exists()) running?.chat?.hear(f.readBytes())
+        }
+
+        /** What the model did, for testing: only on the emulator, never in a real phone's log. */
+        private fun trace(what: String) {
+            if (BuildConfig.DEBUG && android.os.Build.HARDWARE == "ranchu") {
+                android.util.Log.d("Jusvoq", "Agent event (${what.length} chars)")
+            }
+        }
+
+        fun userTouched() { running?.takeover() }
+
+        fun start(c: Context, testServer: String?) {
+            c.startForegroundService(Intent(c, CallService::class.java).putExtra("ws", testServer))
+        }
+
+        fun stop(c: Context) {
+            if (Call.active) c.startService(Intent(c, CallService::class.java).setAction(STOP))
+        }
+    }
+}

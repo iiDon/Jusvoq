@@ -16,3 +16,6 @@ install-qr.png
 brand/concepts/
 captures/
 __pycache__/
+*.p12
+*.dpapi
+setup.json

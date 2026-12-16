@@ -1,0 +1,141 @@
+package app.jusvoq.android
+
+import android.content.Context
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
+import androidx.core.content.edit
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+
+/** Settings. The API key is encrypted with a key that never leaves the Android Keystore. */
+class Prefs(context: Context) {
+    private val p = context.applicationContext.getSharedPreferences("jusvoq", Context.MODE_PRIVATE)
+
+    var apiKey: String
+        get() = p.getString("key", null)?.let { runCatching { decrypt(it) }.getOrNull() }.orEmpty()
+        set(v) = p.edit { if (v.isBlank()) remove("key") else putString("key", encrypt(v.trim())) }
+    var model: String
+        get() = p.getString("model", null) ?: DEFAULT_MODEL
+        set(v) = p.edit { putString("model", v.trim().ifEmpty { DEFAULT_MODEL }) }
+    var plannerModel: String
+        get() = p.getString("planner", null) ?: DEFAULT_PLANNER
+        set(v) = p.edit { putString("planner", v.trim().ifEmpty { DEFAULT_PLANNER }) }
+    var fastModel: String
+        get() = p.getString("fast", null) ?: DEFAULT_FAST
+        set(v) = p.edit { putString("fast", v.trim().ifEmpty { DEFAULT_FAST }) }
+
+    /** Explain and draw only, never act. */
+    var guide: Boolean
+        get() = p.getBoolean("guide", false)
+        set(v) = p.edit { putBoolean("guide", v) }
+    var deepThinking: Boolean
+        get() = p.getBoolean("deep", false)
+        set(v) = p.edit { putBoolean("deep", v) }
+    /** The agent's words are shown, not played. */
+    var quiet: Boolean
+        get() = p.getBoolean("quiet", true)
+        set(v) = p.edit { putBoolean("quiet", v) }
+
+    /** Work with the planner model instead of the live one. Needs a paid key: the free limit is a few requests a day. */
+    var textMode: Boolean
+        get() = p.getBoolean("text", false)
+        set(v) = p.edit { putBoolean("text", v) }
+    var speaker: Boolean
+        get() = p.getBoolean("speaker", true)
+        set(v) = p.edit { putBoolean("speaker", v) }
+    var confirmRisky: Boolean
+        get() = p.getBoolean("confirm", true)
+        set(v) = p.edit { putBoolean("confirm", v) }
+
+    var english: Boolean
+        get() = p.getBoolean("english", java.util.Locale.getDefault().language != "ar")
+        set(v) = p.edit { putBoolean("english", v) }
+    var remember: Boolean
+        get() = p.getBoolean("remember", false)
+        set(v) = p.edit { putBoolean("remember", v) }
+    var vision: Boolean
+        get() = p.getBoolean("vision", true)
+        set(v) = p.edit { putBoolean("vision", v) }
+    var drawing: Boolean
+        get() = p.getBoolean("drawing", true)
+        set(v) = p.edit { putBoolean("drawing", v) }
+    var silent: Boolean
+        get() = p.getBoolean("silent", false)
+        set(v) = p.edit { putBoolean("silent", v) }
+    var provider: String
+        get() = p.getString("provider", null) ?: "gemini"
+        set(v) = p.edit { putString("provider", v) }
+    var endpoint: String
+        get() = p.getString("endpoint.$provider", null) ?: defaultEndpoint(provider)
+        set(v) = p.edit { putString("endpoint.$provider", v.trim().trimEnd('/')) }
+    var providerKey: String
+        get() = keyFor(provider, endpoint)
+        set(v) = setKeyFor(provider, endpoint, v)
+
+    private fun keySlot(type: String, url: String) =
+        if (type == "gemini") "key" else "credential.$type.${url.trim().trimEnd('/')}"
+
+    fun keyFor(type: String, url: String): String =
+        p.getString(keySlot(type, url), null)?.let { runCatching { decrypt(it) }.getOrNull() }.orEmpty()
+
+    fun setKeyFor(type: String, url: String, key: String) {
+        val slot = keySlot(type, url)
+        p.edit { if (key.isBlank()) remove(slot) else putString(slot, encrypt(key.trim())) }
+    }
+
+    var activeProfile: String
+        get() = p.getString("activeProfile", null) ?: "everyday"
+        set(v) = p.edit { putString("activeProfile", v) }
+
+    fun customProfiles() = runCatching {
+        val profiles = org.json.JSONArray(p.getString("profiles", "[]"))
+        List(profiles.length()) { Profile.fromJson(profiles.getJSONObject(it)) }
+    }.getOrDefault(emptyList())
+
+    fun saveProfiles(profiles: List<Profile>) {
+        val json = org.json.JSONArray()
+        profiles.forEach { json.put(it.toJson()) }
+        p.edit { putString("profiles", json.toString()) }
+    }
+
+    private fun secret(): SecretKey {
+        val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        (ks.getKey(ALIAS, null) as? SecretKey)?.let { return it }
+        return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").run {
+            init(
+                KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                    .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                    .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).build()
+            )
+            generateKey()
+        }
+    }
+
+    internal fun encrypt(s: String): String {
+        val c = Cipher.getInstance(AES).apply { init(Cipher.ENCRYPT_MODE, secret()) }
+        return Base64.encodeToString(c.iv + c.doFinal(s.toByteArray()), Base64.NO_WRAP)
+    }
+
+    internal fun decrypt(s: String): String {
+        val b = Base64.decode(s, Base64.NO_WRAP)
+        val c = Cipher.getInstance(AES).apply { init(Cipher.DECRYPT_MODE, secret(), GCMParameterSpec(128, b, 0, 12)) }
+        return String(c.doFinal(b, 12, b.size - 12))
+    }
+
+    companion object {
+        fun defaultEndpoint(provider: String) = when (provider) {
+            "openai" -> "https://api.openai.com/v1"
+            "anthropic" -> "https://api.anthropic.com/v1"
+            else -> ""
+        }
+        const val DEFAULT_MODEL = "gemini-4-live"
+        const val DEFAULT_PLANNER = "gemini-3.8-flash"
+        const val DEFAULT_FAST = "gemini-3.5-flash-lite"
+        private const val ALIAS = "jusvoq-keystore"
+        private const val AES = "AES/GCM/NoPadding"
+    }
+}

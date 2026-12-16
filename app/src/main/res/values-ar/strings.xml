@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">Jusvoq</string>
+    <string name="control_description">أثناء الجلسة فقط، يقرأ Jusvoq الشاشة ويتحكم بها. تُرسل لقطات الشاشة والنصوص إلى مزوّد النموذج، وقد يصل الصوت إلى Gemini أو خدمة التعرّف على الكلام. للإيقاف اضغط خفض الصوت ثلاث مرات بسرعة.</string>
+</resources>

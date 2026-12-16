@@ -1,0 +1,233 @@
+package app.jusvoq.android
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.graphics.Color
+import android.graphics.PixelFormat
+import android.graphics.Rect
+import android.graphics.drawable.GradientDrawable
+import android.os.Handler
+import android.os.Looper
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.view.WindowManager
+import android.view.WindowManager.LayoutParams
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.coroutines.resume
+
+/** The call island, captions and the dot that shows where the agent presses. */
+@SuppressLint("ClickableViewAccessibility", "RtlHardcoded")
+class Overlay(private val context: Context) {
+    private val wm = context.getSystemService(WindowManager::class.java)
+    private val main = Handler(Looper.getMainLooper())
+    private val density = context.resources.displayMetrics.density
+    private fun dp(v: Int) = (v * density).toInt()
+
+    private var stage: Board? = null
+    private var island: Island? = null
+
+    private fun params(w: Int, h: Int, extra: Int = 0) = LayoutParams(
+        w, h, LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+        LayoutParams.FLAG_NOT_FOCUSABLE or LayoutParams.FLAG_LAYOUT_IN_SCREEN or extra, PixelFormat.TRANSLUCENT,
+    ).apply {
+        // Start at the real top-left pixel, so drawings land exactly on what they mark.
+        fitInsetsTypes = 0
+        layoutInDisplayCutoutMode = LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+    }
+
+    private fun round(color: Int, radius: Int) =
+        GradientDrawable().apply { setColor(color); cornerRadius = dp(radius).toFloat() }
+
+    private fun button(text: String, color: Int, onClick: () -> Unit) = TextView(context).apply {
+        this.text = text
+        setTextColor(Color.WHITE)
+        textSize = 14f
+        gravity = Gravity.CENTER
+        minHeight = dp(48)
+        minWidth = dp(64)
+        setPadding(dp(14), 0, dp(14), 0)
+        background = round(color, 24)
+        setOnClickListener { onClick() }
+    }
+
+    fun show() {
+        main.post {
+            if (island != null) return@post
+            stage = Board(context).also {
+                val flags = LayoutParams.FLAG_NOT_TOUCHABLE or LayoutParams.FLAG_KEEP_SCREEN_ON or LayoutParams.FLAG_LAYOUT_NO_LIMITS
+                wm.addView(it, params(-1, -1, flags))
+            }
+            island = Island(context, wm) { e ->
+                // The agent's own presses also arrive here, but not as a finger or a pen.
+                val person = e.getToolType(0) == MotionEvent.TOOL_TYPE_FINGER || e.getToolType(0) == MotionEvent.TOOL_TYPE_STYLUS
+                if (person && PhoneControl.instance?.gesturing == false) {
+                    val at = e.eventTime
+                    // Wait a moment: our own cards report their touches separately, in any order.
+                    main.postDelayed({ if (asking == 0 && ownTouch < at) CallService.userTouched() }, 100)
+                }
+            }.also { it.show(); it.render(Call.state.value) }
+        }
+    }
+
+    fun hide() {
+        main.post {
+            closeAnswer()
+            island?.let { i -> i.hide { runCatching { wm.removeViewImmediate(i) } } }
+            island = null
+            stage?.let(wm::removeView)
+            stage = null
+        }
+    }
+
+    fun render(s: CallState) {
+        main.post {
+            island?.render(s)
+            stage?.caption(if (s.silent) "" else s.caption)
+        }
+    }
+
+    fun point(x: Int, y: Int) { main.post { stage?.point(x.toFloat(), y.toFloat()) } }
+
+    fun drag(x1: Int, y1: Int, x2: Int, y2: Int, ms: Long) {
+        main.post { stage?.drag(x1.toFloat(), y1.toFloat(), x2.toFloat(), y2.toFloat(), ms) }
+    }
+
+    suspend fun setTouchable(on: Boolean) = withContext(NonCancellable + Dispatchers.Main) {
+        val v = island ?: return@withContext
+        val p = v.params
+        p.flags = if (on) p.flags and LayoutParams.FLAG_NOT_TOUCHABLE.inv() else p.flags or LayoutParams.FLAG_NOT_TOUCHABLE
+        wm.updateViewLayout(v, p)
+        if (!on) delay(50) // let the window manager apply it before the touch lands
+    }
+
+    /** A drawing, or the written answer card. */
+    suspend fun draw(ink: Ink, places: List<Place>, things: List<Rect> = emptyList()) = withContext(Dispatchers.Main) {
+        val board = stage ?: throw ActionFailed("drawing works only during a call")
+        if (ink.shape == "answer") {
+            showAnswer(ink.text)
+        } else {
+            board.obstacles = things
+            board.draw(ink, places)
+            if (ink.shape == "clear") closeAnswer()
+        }
+        placeAnswer()
+    }
+
+    private var ownTouch = 0L // last touch on one of our cards
+    private var asking = 0 // open questions
+    private var answer: LinearLayout? = null
+    private var answerParams: LayoutParams? = null
+
+    private fun closeAnswer() {
+        answer?.let(wm::removeView)
+        answer = null
+    }
+
+    private fun showAnswer(text: String) {
+        closeAnswer()
+        val rtl = text.firstOrNull { it.isLetter() }?.let { Character.getDirectionality(it) == Character.DIRECTIONALITY_RIGHT_TO_LEFT_ARABIC } == true
+        val screen = wm.maximumWindowMetrics.bounds
+        val words = TextView(context).apply {
+            this.text = Markdown.render(text)
+            textSize = 16f
+            setTextColor(Color.WHITE)
+            setLineSpacing(dp(4).toFloat(), 1f)
+            textDirection = if (rtl) View.TEXT_DIRECTION_RTL else View.TEXT_DIRECTION_LTR
+        }
+        val width = screen.width() - dp(24)
+        words.measure(
+            View.MeasureSpec.makeMeasureSpec(width - dp(32), View.MeasureSpec.EXACTLY), View.MeasureSpec.UNSPECIFIED
+        )
+        val view = object : LinearLayout(context) {
+            override fun dispatchTouchEvent(e: MotionEvent): Boolean {
+                ownTouch = e.eventTime
+                return super.dispatchTouchEvent(e)
+            }
+        }.apply {
+            orientation = LinearLayout.VERTICAL
+            layoutDirection = if (rtl) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
+            background = round(0xF7121826.toInt(), 24)
+            setPadding(dp(16), dp(16), dp(16), dp(8))
+            val scroll = ScrollView(context).apply { addView(words) }
+            addView(scroll, LinearLayout.LayoutParams(-1, minOf(words.measuredHeight, screen.height() * 36 / 100)))
+            addView(button(if (rtl) "تم" else "Done", 0xFF263149.toInt()) { closeAnswer() }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
+        }
+        val p = params(width, -2)
+        wm.addView(view, p)
+        answer = view
+        answerParams = p
+    }
+
+    /** Keeps the card on the half of the screen without drawings. */
+    private fun placeAnswer() {
+        val v = answer ?: return
+        val p = answerParams ?: return
+        val top = stage?.let { it.marksIn(0f, 0.45f) < it.marksIn(0.55f, 1f) } == true
+        p.gravity = (if (top) Gravity.TOP else Gravity.BOTTOM) or Gravity.CENTER_HORIZONTAL
+        p.y = dp(if (top) 60 else 32)
+        wm.updateViewLayout(v, p)
+    }
+
+    private val english get() = Prefs(context).english
+
+    suspend fun confirm(what: String) = if (english)
+        question("Allow this sensitive action?", what, "Allow", "Decline")
+    else question("السماح بهذه الخطوة الحساسة؟", what, "اسمح", "ارفض")
+
+    suspend fun confirmSend(what: String) = if (english)
+        question("Send now?", what, "Send", "Cancel")
+    else question("إرسال الآن؟", what, "أرسل", "إلغاء")
+
+    /** The agent's own actions wait while this is open, so it can never answer itself. */
+    private suspend fun question(
+        title: String, what: String, allow: String, refuse: String, seconds: Int = 30,
+    ): Boolean = withContext(Dispatchers.Main) {
+        var card: View? = null
+        asking++
+        try {
+            withTimeoutOrNull(seconds * 1000L) {
+                suspendCancellableCoroutine { cont ->
+                    var answered = false
+                    fun answer(v: Boolean) { if (!answered) { answered = true; cont.resume(v) } }
+                    val row = LinearLayout(context).apply {
+                        addView(button(allow, 0xFF2F6BFF.toInt()) { answer(true) }, LinearLayout.LayoutParams(0, -2, 1f))
+                        addView(
+                            button(refuse, 0xFF263149.toInt()) { answer(false) },
+                            LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(8) },
+                        )
+                    }
+                    val view = LinearLayout(context).apply {
+                        orientation = LinearLayout.VERTICAL
+                        layoutDirection = if (english) View.LAYOUT_DIRECTION_LTR else View.LAYOUT_DIRECTION_RTL
+                        background = round(0xFF121826.toInt(), 24)
+                        setPadding(dp(20), dp(20), dp(20), dp(20))
+                        addView(TextView(context).apply { text = title; textSize = 18f; setTextColor(Color.WHITE) })
+                        addView(TextView(context).apply {
+                            text = what
+                            textSize = 15f
+                            setTextColor(0xFFB8C2D9.toInt())
+                            setPadding(0, dp(8), 0, dp(16))
+                        })
+                        addView(row)
+                    }
+                    val width = wm.maximumWindowMetrics.bounds.width() - dp(32)
+                    wm.addView(view, params(width, -2).apply { gravity = Gravity.CENTER })
+                    card = view
+
+                }
+            } ?: false
+        } finally {
+            main.postDelayed({ asking-- }, 300) // the answering touch itself is still on its way
+            card?.let(wm::removeView)
+        }
+    }
+}

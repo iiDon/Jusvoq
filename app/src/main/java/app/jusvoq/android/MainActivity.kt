@@ -1,0 +1,414 @@
+package app.jusvoq.android
+
+import android.Manifest
+import android.animation.ValueAnimator
+import android.view.animation.DecelerateInterpolator
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.Bundle
+import android.provider.Settings
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.net.toUri
+import kotlinx.coroutines.delay
+
+class MainActivity : ComponentActivity() {
+    private var testServer by mutableStateOf<String?>(null)
+    private var resumes by mutableIntStateOf(0)
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            splashScreen.setOnExitAnimationListener { splash ->
+                if (ValueAnimator.areAnimatorsEnabled()) {
+                    splash.animate().alpha(0f).setDuration(170)
+                        .setInterpolator(DecelerateInterpolator())
+                        .withEndAction { splash.remove() }.start()
+                } else {
+                    splash.remove()
+                }
+            }
+        }
+        window.setBackgroundDrawableResource(R.color.launch_canvas)
+        enableEdgeToEdge()
+        readTestServer(intent)
+        setContent { Jusvoq(testServer, resumes) }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        readTestServer(intent)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        resumes++
+    }
+
+    private fun readTestServer(i: Intent) {
+        if (BuildConfig.DEBUG && Build.HARDWARE in setOf("ranchu", "goldfish")) {
+            testServer = i.getStringExtra("ws")?.takeIf { it == "ws://127.0.0.1:8765" }
+        }
+    }
+}
+
+internal val colors @Composable get() = MaterialTheme.colorScheme
+
+@Composable
+internal fun tr(en: String, ar: String) =
+    if (LocalLayoutDirection.current == LayoutDirection.Rtl) ar else en
+
+@Composable
+private fun Jusvoq(server: String?, resumes: Int) {
+    val ctx = LocalContext.current
+    val prefs = remember { Prefs(ctx) }
+    var english by remember { mutableStateOf(prefs.english) }
+    var settings by rememberSaveable { mutableStateOf(false) }
+    val state by Call.state.collectAsState()
+    val active = state.phase != Phase.Idle
+    val dark = isSystemInDarkTheme()
+    val palette = if (dark) darkColorScheme(
+        background = Color(0xff0d111c), surface = Color(0xff171e2c),
+        primary = Color(0xff9fc1ff), onPrimary = Color(0xff062355),
+        secondaryContainer = Color(0xff20396a), onSecondaryContainer = Color(0xffdae8ff),
+        onSurfaceVariant = Color(0xffbdc8db)
+    ) else lightColorScheme(
+        background = Color(0xfff3f6fc), surface = Color.White,
+        primary = Color(0xff1455dc), onPrimary = Color.White,
+        secondaryContainer = Color(0xffe1ebff), onSecondaryContainer = Color(0xff072968),
+        onSurfaceVariant = Color(0xff52617a)
+    )
+    MaterialTheme(colorScheme = palette, typography = remember(english) { sessionType(english) }) {
+        CompositionLocalProvider(LocalLayoutDirection provides if (english) LayoutDirection.Ltr else LayoutDirection.Rtl) {
+            Surface(Modifier.fillMaxSize(), color = colors.background, contentColor = colors.onBackground) {
+                BackHandler(settings && !active) { settings = false }
+                Box(Modifier.safeDrawingPadding().imePadding().padding(horizontal = 20.dp), contentAlignment = Alignment.TopCenter) {
+                    Box(Modifier.widthIn(max = 560.dp).fillMaxSize()) {
+                        when {
+                            active -> Session(state, prefs)
+                            settings -> PreferencesScreen(prefs) { settings = false }
+                            else -> Home(state, server, resumes, prefs, {
+                                english = !english
+                                prefs.english = english
+                            }) { settings = true }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+internal fun Context.appInfo() = startActivity(
+    Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, "package:${packageName}".toUri())
+)
+
+@Composable
+private fun Home(state: CallState, server: String?, resumes: Int, p: Prefs, language: () -> Unit, settings: () -> Unit) {
+    val ctx = LocalContext.current
+    var refresh by remember { mutableIntStateOf(0) }
+    val request = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { refresh++ }
+    val mic = remember(resumes, refresh) {
+        ctx.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+    }
+    val profile = remember(refresh) { Profile.current(p) }
+    val key = remember(refresh, server) { server != null || p.providerKey.isNotEmpty() }
+    val ready = key && mic && state.controlReady
+    var profiles by remember { mutableStateOf(false) }
+    var permissionDetails by remember { mutableStateOf(false) }
+    if (profiles) ProfilePicker(p, profile, { profiles = false }) {
+        it.applyTo(p)
+        profiles = false
+        refresh++
+    }
+
+    var privacy by remember { mutableStateOf(false) }
+    val disclosure = tr(
+        "During calls your model provider receives your requests, screen content and possibly audio. Speech services may also process audio.",
+        "أثناء المكالمات تُرسل طلباتك ومحتوى الشاشة وقد تشمل صوتك إلى مزوّد النموذج. قد تعالج خدمات النطق الصوت أيضًا."
+    )
+    val stop = tr("Press volume down three times quickly to end a call.", "لإنهاء المكالمة اضغط زر خفض الصوت ثلاث مرات بسرعة.")
+    val restricted = tr(
+        "If access is restricted, open App info and look for Allow restricted settings in the top menu. Only continue with a trusted app.",
+        "إذا كان الإعداد مقيّدًا، ابحث عن السماح بالإعدادات المقيّدة في القائمة العلوية لمعلومات التطبيق. تابع فقط إذا وثقت بالتطبيق."
+    )
+    if (privacy) AlertDialog(onDismissRequest = { privacy = false },
+        title = { Text(tr("Privacy & controls", "الخصوصية والتحكّم")) },
+        text = { Text("$disclosure\n\n$stop") },
+        dismissButton = { TextButton({ ctx.appInfo() }) { Text(tr("App info", "معلومات التطبيق")) } },
+        confirmButton = { TextButton({ privacy = false }) { Text(tr("Done", "تم")) } })
+
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val viewport = maxHeight
+        val orbSize = if (ready) minOf(maxWidth * .91f, (viewport * .36f).coerceIn(148.dp, 312.dp))
+            else (viewport * .19f).coerceIn(98.dp, 182.dp)
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).heightIn(min = viewport),
+            horizontalAlignment = Alignment.CenterHorizontally) {
+            Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Jusvoq", Modifier.weight(1f), fontFamily = wordmark, fontWeight = FontWeight.Bold,
+                    fontSize = 25.sp, letterSpacing = (-1.2).sp, maxLines = 1)
+                TextButton(language, contentPadding = PaddingValues(horizontal = 12.dp)) {
+                    SessionGlyph(Glyph.Globe, 17.dp)
+                    Spacer(Modifier.width(6.dp))
+                    Text(tr("العربية", "English"), fontFamily = if (p.english) arabic else wordmark)
+                }
+                Surface(settings, shape = CircleShape, color = colors.surface,
+                    border = BorderStroke(1.dp, colors.onBackground.copy(alpha = .07f))) {
+                    Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                        SessionGlyph(Glyph.Settings, label = tr("Settings", "الإعدادات"))
+                    }
+                }
+            }
+            Spacer(Modifier.weight(.85f))
+            Beacon(orbSize)
+            Spacer(Modifier.height(if (ready) 18.dp else 8.dp))
+            Text(if (ready) tr("How can I help?", "كيف أقدر أساعدك؟") else tr("Set up Jusvoq", "جهّز مساعدك"),
+                style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold,
+                fontSize = if (ready) 31.sp else 27.sp, textAlign = TextAlign.Center,
+                letterSpacing = if (p.english) (-1).sp else 0.sp)
+            Spacer(Modifier.height(9.dp))
+            if (ready) {
+                Text(if (profile.guide) tr("Guidance only. You’re in control.", "إرشاد فقط، والتحكّم بيدك.")
+                    else tr("Try “Show me how to change my wallpaper.”", "جرّب تقول «ورّني كيف أغيّر الخلفية»"),
+                    style = MaterialTheme.typography.bodyLarge, color = colors.onSurfaceVariant, textAlign = TextAlign.Center)
+            } else {
+                val complete = listOf(key, mic, state.controlReady).count { it }
+                Text(tr("$complete of 3 steps complete", "اكتملت $complete من 3 خطوات"), color = colors.onSurfaceVariant)
+                Row(Modifier.padding(vertical = 14.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    repeat(3) { step ->
+                        Spacer(Modifier.size(38.dp, 4.dp).background(
+                            if (step < complete) colors.primary else colors.onBackground.copy(alpha = .12f), CircleShape))
+                    }
+                }
+                Surface(shape = RoundedCornerShape(28.dp), color = colors.surface) {
+                    Column(Modifier.padding(vertical = 4.dp)) {
+                        Step(Glyph.Key, tr("Connect a model", "ربط النموذج"), tr("Your key is encrypted here.", "مفتاحك مشفّر على جهازك."), key, settings)
+                        Step(Glyph.Mic, tr("Microphone", "الميكروفون"), tr("For voice requests.", "لسماع طلباتك أثناء المكالمة."), mic) {
+                            request.launch(buildList {
+                                add(Manifest.permission.RECORD_AUDIO)
+                                if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS)
+                            }.toTypedArray())
+                        }
+                        Step(Glyph.Screen, tr("Screen access", "الوصول للشاشة"), tr("Control via Accessibility.", "للتحكّم عبر إمكانية الوصول."), state.controlReady) {
+                            permissionDetails = true
+                        }
+                    }
+                }
+                Spacer(Modifier.height(14.dp))
+                Text(disclosure, color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium,
+                    textAlign = TextAlign.Center)
+            }
+            Spacer(Modifier.height(20.dp))
+            Spacer(Modifier.weight(1.25f))
+            if (state.error.isNotBlank()) ErrorPanel(state.error)
+            Surface(onClick = { profiles = true }, modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(24.dp), color = colors.surface,
+                border = BorderStroke(1.dp, colors.onBackground.copy(alpha = .065f))) {
+                Row(Modifier.padding(horizontal = 18.dp, vertical = 15.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(13.dp)) {
+                    SessionGlyph(Glyph.Profile, 24.dp, colors.primary)
+                    Column(Modifier.weight(1f)) {
+                        Text(profile.title(), maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Bold)
+                        Text(if (profile.guide) tr("Guide only", "إرشاد فقط") else tr("Phone control", "التحكّم بالجوال"),
+                            color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                    }
+                    Text(profile.reply.title(), color = colors.primary, style = MaterialTheme.typography.labelLarge)
+                    SessionGlyph(Glyph.Down, 18.dp, colors.onSurfaceVariant)
+                }
+            }
+            if (ready) {
+                Spacer(Modifier.height(14.dp))
+                Surface({ CallService.start(ctx, server) }, shape = CircleShape, color = Color(0xff1254df)) {
+                    Row(Modifier.fillMaxWidth().background(Brush.linearGradient(listOf(Color(0xff246bfa), Color(0xff104dd2))))
+                        .heightIn(min = 68.dp).padding(12.dp), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally)) {
+                        SessionGlyph(Glyph.Phone, 23.dp, Color.White)
+                        Text(tr("Start call", "ابدأ المكالمة"), color = Color.White, fontSize = 19.sp, lineHeight = 30.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            } else TextButton({ ctx.appInfo() }) { Text(tr("Review app permissions", "مراجعة أذونات التطبيق")) }
+            TextButton({ privacy = true }, Modifier.padding(vertical = 6.dp)) {
+                SessionGlyph(Glyph.Shield, 16.dp, colors.onSurfaceVariant)
+                Spacer(Modifier.width(6.dp))
+                Text(tr("Privacy & controls", "الخصوصية والتحكّم"), color = colors.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodySmall)
+            }
+        }
+    }
+
+    if (permissionDetails) {
+        val maker = Build.MANUFACTURER
+        val menu = when {
+            maker.equals("Samsung", true) -> tr("Installed apps", "التطبيقات المثبّتة")
+            maker.equals("OnePlus", true) || maker.equals("Xiaomi", true) -> tr("Downloaded apps", "التطبيقات التي تم تنزيلها")
+            else -> tr("Downloaded apps or Services", "التطبيقات التي تم تنزيلها أو الخدمات")
+        }
+        AlertDialog(onDismissRequest = { permissionDetails = false }, title = { Text(tr("Accessibility", "إمكانية الوصول")) },
+            text = { Column(Modifier.verticalScroll(rememberScrollState())) { Text(tr("Jusvoq uses Accessibility to read screen text, capture screenshots, tap, type and swipe for you. This may expose sensitive content to your model.\n\nOn $maker, look for Jusvoq under $menu. Names vary by device. Only grant access if you trust the app.",
+                "يستخدم Jusvoq إمكانية الوصول لقراءة الشاشة وتصويرها والنقر والكتابة والسحب نيابة عنك. قد يكشف ذلك محتوى حساسًا للنموذج.\n\nعلى $maker ابحث عن Jusvoq ضمن $menu. تختلف الأسماء حسب الجهاز. لا تمنح الإذن إلا إذا وثقت بالتطبيق.")); if (Build.VERSION.SDK_INT >= 33) { Spacer(Modifier.height(12.dp)); Note(restricted) } } },
+            confirmButton = { TextButton({
+                permissionDetails = false
+                runCatching { ctx.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+                    .onFailure { ctx.startActivity(Intent(Settings.ACTION_SETTINGS)) }
+            }) { Text(tr("Open settings", "فتح الإعدادات")) } },
+            dismissButton = { TextButton({ permissionDetails = false }) { Text(tr("Cancel", "إلغاء")) } })
+    }
+}
+
+@Composable
+internal fun Note(label: String) {
+    Text(label, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+}
+
+@Composable
+private fun Step(icon: Glyph, name: String, why: String, done: Boolean, click: () -> Unit) {
+    Surface(onClick = click, enabled = !done, modifier = Modifier.fillMaxWidth()) {
+        Row(Modifier.padding(horizontal = 15.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Box(Modifier.size(38.dp).background(colors.secondaryContainer, CircleShape), contentAlignment = Alignment.Center) {
+                SessionGlyph(icon, 20.dp, colors.primary)
+            }
+            Column(Modifier.weight(1f)) {
+                Text(name, fontWeight = FontWeight.SemiBold)
+                Note(why)
+            }
+            if (done) SessionGlyph(Glyph.Check, tint = colors.primary, label = tr("Ready", "جاهز"))
+            else Text(tr("Set up", "إعداد"), color = colors.primary, style = MaterialTheme.typography.labelLarge)
+        }
+    }
+}
+
+@Composable
+private fun ErrorPanel(message: String) {
+    Row(Modifier.fillMaxWidth().padding(bottom = 12.dp).background(colors.errorContainer, RoundedCornerShape(18.dp))
+        .padding(15.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        SessionGlyph(Glyph.Alert, 20.dp, colors.onErrorContainer)
+        Text(message, style = MaterialTheme.typography.bodyMedium, color = colors.onErrorContainer,
+            modifier = Modifier.heightIn(max = 100.dp).verticalScroll(rememberScrollState()))
+    }
+}
+
+@Composable
+private fun Session(s: CallState, p: Prefs) {
+    val ctx = LocalContext.current
+    val silent = remember { p.silent }
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    var draft by remember { mutableStateOf("") }
+    LaunchedEffect(Unit) { while (true) { now = System.currentTimeMillis(); delay(500) } }
+    val sec = ((now - s.startedAt) / 1000).coerceAtLeast(0)
+    val status = when (s.phase) {
+        Phase.Connecting -> tr("Connecting…", "جارٍ الاتصال…")
+        Phase.Speaking -> tr("Responding", "يرد عليك")
+        Phase.Acting -> tr("Working", "ينفّذ")
+        else -> if (s.muted) tr("Muted", "الميكروفون مكتوم") else tr("Listening", "يسمعك")
+    }
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val compact = maxHeight < 440.dp
+        val orb = minOf(maxWidth * .75f, maxHeight * .32f)
+        Column(Modifier.fillMaxSize().padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 12.dp)) {
+            val list = rememberLazyListState()
+            val lines = if (silent) s.lines.filter { it.fromUser } else s.lines
+            val centered = lines.isEmpty() && !compact
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                if (!centered) Beacon(48.dp, active = true)
+                Text(if (centered) "Jusvoq" else status, Modifier.weight(1f).padding(horizontal = 8.dp),
+                    fontSize = 21.sp, fontWeight = FontWeight.Bold,
+                    fontFamily = if (centered) wordmark else LocalTextStyle.current.fontFamily)
+                Surface(color = colors.secondaryContainer, shape = CircleShape) {
+                    Text("${sec / 60}:${(sec % 60).toString().padStart(2, '0')}",
+                        Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                        color = colors.onSecondaryContainer, fontFamily = wordmark)
+                }
+            }
+            if (centered) Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center) {
+                Beacon(orb, active = true)
+                Text(status, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(8.dp))
+                Note(tr("Say something or type below.", "تكلّم أو اكتب طلبك بالأسفل."))
+            } else {
+                LaunchedEffect(lines.lastOrNull()) {
+                    if (lines.isNotEmpty()) list.scrollToItem(lines.lastIndex)
+                }
+                LazyColumn(Modifier.weight(1f).fillMaxWidth(), list, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    items(lines) { line ->
+                        Box(Modifier.fillMaxWidth(), contentAlignment = if (line.fromUser) Alignment.CenterEnd else Alignment.CenterStart) {
+                            Surface(shape = RoundedCornerShape(22.dp),
+                                color = if (line.fromUser) colors.secondaryContainer else colors.surface) {
+                                Text(Call.plain(line.text), Modifier.padding(horizontal = 16.dp, vertical = 12.dp))
+                            }
+                        }
+                    }
+                }
+            }
+            if (s.error.isNotBlank()) ErrorPanel(s.error)
+            TextField(draft, { draft = it }, Modifier.fillMaxWidth(), maxLines = if (compact) 1 else 3,
+                shape = RoundedCornerShape(26.dp),
+                colors = TextFieldDefaults.colors(focusedContainerColor = colors.surface,
+                    unfocusedContainerColor = colors.surface, focusedIndicatorColor = Color.Transparent,
+                    unfocusedIndicatorColor = Color.Transparent),
+                placeholder = { Text(tr("Type a request", "اكتب طلبك")) },
+                trailingIcon = {
+                    IconButton({
+                        CallService.ask(draft.trim())
+                        draft = ""
+                    }, enabled = draft.isNotBlank() && s.phase != Phase.Connecting) {
+                        Box(Modifier.size(36.dp).background(colors.secondaryContainer, CircleShape), contentAlignment = Alignment.Center) {
+                            SessionGlyph(Glyph.Up, 20.dp, colors.primary, tr("Send", "إرسال"))
+                        }
+                    }
+                })
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                val size = Modifier.weight(1f).heightIn(min = if (compact) 48.dp else 62.dp)
+                val pad = PaddingValues(5.dp)
+                FilledTonalButton({ Call.update { it.copy(muted = !it.muted) } }, size, contentPadding = pad) {
+                    SessionGlyph(if (s.muted) Glyph.Muted else Glyph.Mic, label = if (s.muted) tr("Unmute", "تشغيل") else tr("Mute", "كتم"))
+                }
+                if (!s.written) FilledTonalButton({ Call.flipSpeaker(ctx) }, size, contentPadding = pad) {
+                    SessionGlyph(if (s.speaker) Glyph.Speaker else Glyph.Phone, label = if (s.speaker)
+                        tr("Speaker", "مكبّر") else tr("Earpiece", "سماعة"))
+                }
+                Button({ CallService.stop(ctx) }, Modifier.weight(1.55f).heightIn(min = if (compact) 48.dp else 62.dp), contentPadding = pad,
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xffc52c44), contentColor = Color.White)) {
+                    SessionGlyph(Glyph.End)
+                    Spacer(Modifier.width(8.dp))
+                    Text(tr("End", "إنهاء"), fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    }
+}

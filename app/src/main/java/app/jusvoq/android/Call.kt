@@ -1,0 +1,61 @@
+package app.jusvoq.android
+
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
+
+enum class Phase { Idle, Connecting, Listening, Speaking, Acting }
+
+data class Line(val fromUser: Boolean, val text: String, val closed: Boolean = false)
+
+data class CallState(
+    val phase: Phase = Phase.Idle,
+    val muted: Boolean = false,
+    /** Loudspeaker, or the earpiece / headset. */
+    val speaker: Boolean = true,
+    /** The agent answers in writing, so there is no voice to hear. */
+    val silent: Boolean = false,
+    val written: Boolean = false,
+    val controlReady: Boolean = false,
+    val startedAt: Long = 0,
+    val lines: List<Line> = emptyList(),
+    val caption: String = "",
+    val error: String = "",
+)
+
+/** The one call this app can have, shared by the screen, the service and the overlay. */
+object Call {
+    private val _state = MutableStateFlow(CallState())
+    val state: StateFlow<CallState> = _state
+
+    /** Loudness of the microphone, 0..1. Separate from [state] because it changes many times a second. */
+    val level = MutableStateFlow(0f)
+
+    /** Loudness of the agent's own voice, 0..1. */
+    val voice = MutableStateFlow(0f)
+    val active get() = _state.value.phase != Phase.Idle
+
+    fun update(f: (CallState) -> CallState) = _state.update(f)
+
+    /** Loudspeaker on or off, remembered for the next call. */
+    fun flipSpeaker(context: android.content.Context) {
+        update { it.copy(speaker = !it.speaker) }
+        Prefs(context).speaker = state.value.speaker
+    }
+
+    /** Transcripts arrive in pieces: extend the last line while the same side is talking. */
+    fun transcript(fromUser: Boolean, piece: String) = update { s ->
+        val last = s.lines.lastOrNull()?.takeIf { it.fromUser == fromUser && !it.closed }
+        val line = last?.copy(text = last.text + piece) ?: Line(fromUser, piece.trimStart())
+        val before = if (last != null) s.lines.dropLast(1) else s.lines
+        s.copy(lines = (before + line).takeLast(60), caption = if (s.silent) "" else plain(line.text))
+    }
+
+    /** The speaker finished: what comes next is a new line. */
+    fun endLine() = update { s -> s.copy(lines = s.lines.mapIndexed { i, l -> if (i == s.lines.lastIndex) l.copy(closed = true) else l }) }
+
+    private val tags = Regex("<[^<>]{0,200}(>|$)")
+
+    /** Models sometimes leak markup into what they say; people should never see it. */
+    fun plain(t: String) = t.replace(tags, " ").replace(Regex("\\s+"), " ").trim()
+}
