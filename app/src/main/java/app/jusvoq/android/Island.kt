@@ -1,5 +1,6 @@
 package app.jusvoq.android
 
+import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.res.Configuration
@@ -10,7 +11,6 @@ import android.graphics.Paint
 import android.graphics.PixelFormat
 import android.graphics.RectF
 import android.graphics.SweepGradient
-import android.graphics.Typeface
 import android.os.Build
 import android.os.SystemClock
 import android.view.Gravity
@@ -18,6 +18,7 @@ import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
+import android.view.accessibility.AccessibilityManager
 import android.view.WindowManager.LayoutParams
 import androidx.core.graphics.PathParser
 import androidx.core.view.ViewCompat
@@ -39,7 +40,9 @@ class Island(context: Context, private val wm: WindowManager, private val onOuts
         private var speed = 0f
         val still get() = at == goal && speed == 0f
 
-        fun step(dt: Float) {
+        fun step(dt: Float, animate: Boolean) {
+            if (still) return
+            if (!animate) { at = goal; speed = 0f; return }
             repeat(4) {
                 speed += ((goal - at) * 300f - speed * 25f) * dt / 4
                 at += speed * dt / 4
@@ -63,7 +66,13 @@ class Island(context: Context, private val wm: WindowManager, private val onOuts
 
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val edge = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
-    private val words = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 14 * d; typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL) }
+    private val words = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        typeface = resources.getFont(if (english) R.font.jusvoq_latin else R.font.jusvoq_arabic)
+    }
+    private val accessibility = context.getSystemService(AccessibilityManager::class.java)
+    private var screenWidth = 0f
+    private var lastSecond = -1L
+    private var elapsed = "0:00"
     private val mic = PathParser.createPathFromPathData(MIC)
     private val loudIcon = PathParser.createPathFromPathData(LOUD)
     private val hangUp = PathParser.createPathFromPathData(HANG_UP)
@@ -89,15 +98,18 @@ class Island(context: Context, private val wm: WindowManager, private val onOuts
     }
 
     init {
-        contentDescription = (if (english) "Call" else "المكالمة")
-        ViewCompat.addAccessibilityAction(this, (if (english) "Toggle microphone" else "كتم المايك أو تشغيله")) { _, _ -> mute(); true }
-        ViewCompat.addAccessibilityAction(this, (if (english) "Toggle speaker" else "سبيكر أو سماعة")) { _, _ -> Call.flipSpeaker(context); true }
+        contentDescription = if (english) "Jusvoq call" else "مكالمة Jusvoq"
+        setOnClickListener { set(open.goal == 0f, hand = true) }
+        ViewCompat.addAccessibilityAction(this, (if (english) "Toggle microphone" else "كتم الميكروفون أو تشغيله")) { _, _ -> mute(); true }
+        ViewCompat.addAccessibilityAction(this, (if (english) "Toggle speaker" else "تبديل مكبّر الصوت")) { _, _ ->
+            if (!state.written) Call.flipSpeaker(context)
+            !state.written
+        }
         ViewCompat.addAccessibilityAction(this, (if (english) "End call" else "إنهاء المكالمة")) { _, _ -> CallService.stop(context); true }
     }
 
-    private val smallW get() = minOf(190 * d, screenW() * 0.46f)
-    private val bigW get() = minOf(screenW() - 20 * d, 400 * d)
-    private fun screenW() = wm.maximumWindowMetrics.bounds.width().toFloat()
+    private val smallW get() = minOf(190 * d, screenWidth * 0.46f)
+    private val bigW get() = minOf(screenWidth - 20 * d, 400 * d)
 
     fun show() {
         measureCamera()
@@ -120,12 +132,20 @@ class Island(context: Context, private val wm: WindowManager, private val onOuts
     fun render(s: CallState) {
         // Out of the way as soon as it starts to work, unless the user has just opened it.
         if (s.phase == Phase.Acting && state.phase != Phase.Acting && !byHand) set(false)
+        if (s.phase != state.phase || s.muted != state.muted || s.speaker != state.speaker || s.written != state.written) {
+            stateDescription = buildString {
+                append(status(s))
+                if (s.muted && s.phase != Phase.Listening) append(if (english) ", muted" else "، الميكروفون مكتوم")
+                if (!s.written && s.speaker) append(if (english) ", speaker on" else "، مكبّر الصوت يعمل")
+            }
+        }
         state = s
         postInvalidateOnAnimation()
     }
 
     private fun measureCamera() {
         val m = wm.maximumWindowMetrics
+        screenWidth = m.bounds.width().toFloat()
         val hole = m.windowInsets.displayCutout?.boundingRectTop?.takeIf { !it.isEmpty }
         // Only a camera near the middle can wear the island; otherwise it sits in the middle by itself.
         val middle = hole != null && abs(hole.centerX() - m.bounds.width() / 2) < 30 * d
@@ -154,8 +174,11 @@ class Island(context: Context, private val wm: WindowManager, private val onOuts
         removeCallbacks(close)
         removeCallbacks(shrink)
         if (on) {
-            fit(true)
-            postDelayed(close, 4000)
+            if (!big) fit(true)
+            val timeout = accessibility?.getRecommendedTimeoutMillis(
+                if (hand) 4000 else 2300, AccessibilityManager.FLAG_CONTENT_CONTROLS
+            ) ?: 4000
+            postDelayed(close, timeout.toLong())
         }
         open.goal = if (on) 1f else 0f
         postInvalidateOnAnimation()
@@ -174,7 +197,7 @@ class Island(context: Context, private val wm: WindowManager, private val onOuts
                 if (!body.contains(e.x, e.y)) return true
                 performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
                 when {
-                    open.goal == 0f -> set(true, hand = true)
+                    open.goal == 0f -> performClick()
                     hypot(e.x - endX(), e.y - rowY()) < 28 * d -> CallService.stop(context)
                     hypot(e.x - muteX(), e.y - rowY()) < 28 * d -> { mute(); set(true, hand = true) }
                     !state.written && hypot(e.x - loudX(), e.y - rowY()) < 28 * d -> { Call.flipSpeaker(context); set(true, hand = true) }
@@ -186,16 +209,18 @@ class Island(context: Context, private val wm: WindowManager, private val onOuts
     }
 
     private fun rowY() = body.top + (SMALL_H + 6 + 28) * d
-    private fun endX() = width / 2f - bigW / 2 + 40 * d
-    private fun muteX() = endX() + 57 * d
-    private fun loudX() = muteX() + 57 * d
+    private val direction get() = if (english) 1f else -1f
+    private fun endX() = width / 2f + direction * (bigW / 2 - 40 * d)
+    private fun muteX() = endX() - direction * 57 * d
+    private fun loudX() = muteX() - direction * 57 * d
 
     override fun onDraw(c: Canvas) {
         val now = SystemClock.uptimeMillis()
         val dt = ((now - lastFrame) / 1000f).coerceIn(0f, 0.032f)
         lastFrame = now
-        born.step(dt)
-        open.step(dt)
+        val animate = ValueAnimator.areAnimatorsEnabled()
+        born.step(dt, animate)
+        open.step(dt, animate)
         if (born.still && born.at == 0f) gone?.let { gone = null; post(it); return }
         if (open.still && open.at == 0f && born.still && big) { removeCallbacks(shrink); post(shrink) }
 
@@ -215,7 +240,7 @@ class Island(context: Context, private val wm: WindowManager, private val onOuts
             phase == Phase.Acting -> ORANGE
             else -> GREEN
         }
-        tint = mix(tint, color, 0.15f)
+        tint = if (animate) mix(tint, color, 0.15f) else color
         glow += ((if (phase == Phase.Listening) 0f else 1f) - glow) * 0.1f
 
         val show = (born.at * 2 - 1).coerceIn(0f, 1f)
@@ -223,7 +248,7 @@ class Island(context: Context, private val wm: WindowManager, private val onOuts
         fill.alpha = (born.at * 4 * 255).toInt().coerceIn(0, 255)
         c.drawRoundRect(body, round, round, fill)
         // A light that runs around the edge while it works or talks.
-        if (glow > 0.02f) {
+        if (animate && glow > 0.02f) {
             val light = lights.getValue(color)
             spin.setRotate(now % 2400 / 2400f * 360)
             spin.postTranslate(body.centerX(), body.centerY())
@@ -237,27 +262,36 @@ class Island(context: Context, private val wm: WindowManager, private val onOuts
             edge.shader = null
         }
 
-        val loud = wave(now, phase, quiet)
+        val loud = animate && wave(now, phase, quiet)
         c.save()
         c.clipRect(body)
         val small = ((1 - o * 3).coerceIn(0f, 1f) * show)
         if (small > 0) {
-            paintBars(c, body.left + 27 * d, camera, 18 * d, small)
+            val indicatorX = if (english) body.left + 27 * d else body.right - 27 * d
+            if (state.muted) mutedIcon(c, indicatorX, camera, 17 * d, RED, Color.BLACK, (small * 255).toInt())
+            else paintBars(c, indicatorX, camera, 18 * d, small)
             words.textSize = 14 * d
             words.textAlign = Paint.Align.CENTER
             words.color = tint
             words.alpha = (small * 255).toInt()
-            c.drawText(time(), body.right - 30 * d, camera - (words.ascent() + words.descent()) / 2, words)
+            val timerX = if (english) body.right - 30 * d else body.left + 30 * d
+            c.drawText(time(), timerX, camera - (words.ascent() + words.descent()) / 2, words)
         }
         val large = ((o - 0.45f) / 0.45f).coerceIn(0f, 1f) * show
-        if (large > 0) paintOpen(c, large, quiet)
+        if (large > 0) paintOpen(c, large)
         c.restore()
 
-        if (!born.still || !open.still || loud || phase != Phase.Listening || glow > 0.02f || tint != color) postInvalidateOnAnimation()
-        else { removeCallbacks(later); postDelayed(later, 90) } // quiet: look for a voice and move the clock
+        removeCallbacks(later)
+        if (animate && (!born.still || !open.still || loud || phase != Phase.Listening || glow > 0.02f || tint != color)) {
+            postInvalidateOnAnimation()
+        } else {
+            // No microphone polling when muted. Wake up at the next elapsed second.
+            val untilTick = 1000L - (System.currentTimeMillis() - state.startedAt).coerceAtLeast(0) % 1000
+            postDelayed(later, if (animate && !state.muted) minOf(90L, untilTick) else untilTick)
+        }
     }
 
-    private fun paintOpen(c: Canvas, a: Float, quiet: Boolean) {
+    private fun paintOpen(c: Canvas, a: Float) {
         val y = rowY()
         val alpha = (a * 255).toInt()
         val pop = 0.8f + 0.2f * a
@@ -270,19 +304,8 @@ class Island(context: Context, private val wm: WindowManager, private val onOuts
         fill.color = if (state.muted) Color.WHITE else 0xFF2A2F3A.toInt()
         fill.alpha = alpha
         c.drawCircle(muteX(), y, 25 * d * pop, fill)
-        val ink = if (state.muted) Color.BLACK else Color.WHITE
-        icon(c, mic, muteX(), y, 24 * d * pop, ink, alpha)
-        if (state.muted) {
-            edge.color = Color.WHITE
-            edge.alpha = alpha
-            edge.strokeCap = Paint.Cap.ROUND
-            edge.strokeWidth = 6 * d
-            c.drawLine(muteX() - 10 * d, y - 10 * d, muteX() + 10 * d, y + 10 * d, edge)
-            edge.color = ink
-            edge.alpha = alpha
-            edge.strokeWidth = 2.5f * d
-            c.drawLine(muteX() - 10 * d, y - 10 * d, muteX() + 10 * d, y + 10 * d, edge)
-        }
+        if (state.muted) mutedIcon(c, muteX(), y, 24 * d * pop, Color.BLACK, Color.WHITE, alpha)
+        else icon(c, mic, muteX(), y, 24 * d * pop, Color.WHITE, alpha)
         // Loudspeaker: white when on
         if (!state.written) {
             fill.color = if (state.speaker) Color.WHITE else 0xFF2A2F3A.toInt()
@@ -291,25 +314,25 @@ class Island(context: Context, private val wm: WindowManager, private val onOuts
             icon(c, loudIcon, loudX(), y, 24 * d * pop, if (state.speaker) Color.BLACK else Color.WHITE, alpha)
         }
         // Who and what, on the reading side
-        val face = body.right - 36 * d
-        fill.color = tint
-        fill.alpha = alpha * 50 / 255
-        c.drawCircle(face, y, 22 * d * pop, fill)
-        paintBars(c, face, y, 21 * d, a)
-        words.textAlign = Paint.Align.RIGHT
-        words.textSize = 18 * d
+        val start = if (english) body.left else body.right
+        val nearest = if (state.written) muteX() else loudX()
+        val available = abs(start - nearest) - 33 * d
+        val showWave = available >= 165 * d
+        if (showWave) {
+            val face = start + direction * 36 * d
+            fill.color = tint
+            fill.alpha = alpha * 50 / 255
+            c.drawCircle(face, y, 22 * d * pop, fill)
+            paintBars(c, face, y, 21 * d, a)
+        }
+        val inset = (if (showWave) 68 else 22) * d
+        val x = start + direction * inset
+        val room = (available - inset).coerceAtLeast(1f)
+        words.textAlign = if (english) Paint.Align.LEFT else Paint.Align.RIGHT
+        words.textSize = 17 * d
         words.color = Color.WHITE
         words.alpha = alpha
-        val x = face - 30 * d
-        val status = when {
-                state.phase == Phase.Connecting -> (if (english) "Connecting" else "جاري الاتصال")
-                state.phase == Phase.Speaking -> (if (english) "Speaking" else "يتكلم")
-                state.phase == Phase.Acting -> (if (english) "Working" else "ينفذ")
-                quiet -> (if (english) "Muted" else "المايك مكتوم")
-                else -> (if (english) "Listening" else "يسمعك")
-            }
-        // Small phones: shrink the words rather than touch the buttons.
-        val room = x - (loudX() + 33 * d)
+        val status = status(state)
         val wide = words.measureText(status)
         if (wide > room) words.textSize *= room / wide
         c.drawText(status, x, y - 2 * d, words)
@@ -317,6 +340,28 @@ class Island(context: Context, private val wm: WindowManager, private val onOuts
         words.color = tint
         words.alpha = alpha
         c.drawText(time(), x, y + 18 * d, words)
+    }
+
+    private fun status(s: CallState) = when {
+        s.phase == Phase.Connecting -> if (english) "Connecting" else "جارٍ الاتصال"
+        s.phase == Phase.Speaking -> if (english) "Speaking" else "يتحدّث"
+        s.phase == Phase.Acting -> if (english) "Working" else "ينفّذ طلبك"
+        s.muted -> if (english) "Muted" else "مكتوم"
+        else -> if (english) "Listening" else "يستمع إليك"
+    }
+
+    private fun mutedIcon(c: Canvas, x: Float, y: Float, size: Float, ink: Int, background: Int, alpha: Int) {
+        icon(c, mic, x, y, size, ink, alpha)
+        val offset = size * 0.41f
+        edge.strokeCap = Paint.Cap.ROUND
+        edge.color = background
+        edge.alpha = alpha
+        edge.strokeWidth = size * 0.25f
+        c.drawLine(x - offset, y - offset, x + offset, y + offset, edge)
+        edge.color = ink
+        edge.alpha = alpha
+        edge.strokeWidth = size * 0.11f
+        c.drawLine(x - offset, y - offset, x + offset, y + offset, edge)
     }
 
     private fun icon(c: Canvas, path: android.graphics.Path, x: Float, y: Float, size: Float, color: Int, alpha: Int) {
@@ -361,7 +406,11 @@ class Island(context: Context, private val wm: WindowManager, private val onOuts
 
     private fun time(): String {
         val s = if (state.startedAt == 0L) 0 else ((System.currentTimeMillis() - state.startedAt) / 1000).coerceAtLeast(0)
-        return "${s / 60}:${(s % 60).toString().padStart(2, '0')}"
+        if (lastSecond != s) {
+            lastSecond = s
+            elapsed = "${s / 60}:${(s % 60).toString().padStart(2, '0')}"
+        }
+        return elapsed
     }
 
     private fun lerp(a: Float, b: Float, t: Float) = a + (b - a) * t

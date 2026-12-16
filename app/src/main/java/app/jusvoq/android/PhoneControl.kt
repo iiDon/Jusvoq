@@ -96,14 +96,21 @@ class PhoneControl : AccessibilityService() {
 
     fun isLocked() = getSystemService(KeyguardManager::class.java).isKeyguardLocked
 
-    /** Wait for the screen to react (at most half a second), then until it has been still for a moment. */
-    private suspend fun settle(quiet: Long = 250, max: Long = 1800) {
+    /** Count events delivered during dispatch, but always allow a quiet period after completion. */
+    private suspend fun settle(
+        quiet: Long = 250,
+        max: Long = 1800,
+        baseline: Long = lastChange,
+        contentReady: Boolean = false,
+    ) {
         val start = SystemClock.uptimeMillis()
-        while (lastChange <= start && SystemClock.uptimeMillis() - start < 500) delay(30)
         while (true) {
-            val now = SystemClock.uptimeMillis()
-            if (now - maxOf(lastChange, start) >= quiet || now - start > max) return
-            delay(40)
+            currentCoroutineContext().ensureActive()
+            val remaining = ScreenSettle.nextDelay(
+                start, SystemClock.uptimeMillis(), baseline, lastChange, contentReady, quiet, max
+            )
+            if (remaining == 0L) return
+            delay(remaining)
         }
     }
 
@@ -190,8 +197,9 @@ class PhoneControl : AccessibilityService() {
                         it.box.contains(a.x.toInt(), a.y.toInt()) &&
                             (Rules.isSend(it.label) || Rules.needsConfirm(it.label, screen.texts))
                     }) throw ActionFailed("Cannot drag an unidentified or sensitive control.")
+                val baseline = lastChange
                 gesture(a.x.toInt(), a.y.toInt(), z.x.toInt(), z.y.toInt(), 450)
-                settle()
+                settle(baseline = baseline)
                 "dragged"
             }
             "press" -> {
@@ -202,7 +210,11 @@ class PhoneControl : AccessibilityService() {
             "alarm", "timer" -> clock(c)
             "draw" -> {
                 val ink = c.ink!!
-                val seen = reader.read().elements.filter { it.label.isNotEmpty() && small(it.box) }
+                val (w, h) = screenSize()
+                val maxArea = w.toLong() * h / 4
+                val seen = reader.read().elements.filter {
+                    it.label.isNotEmpty() && it.box.width().toLong() * it.box.height() < maxArea
+                }
                 val places = ink.places.map { place(it) }.toMutableList()
                 if (places.isNotEmpty()) snap(ink, places.last(), seen)?.let { places[places.size - 1] = it }
                 if (ink.icon && places.isNotEmpty()) places[places.size - 1] = iconOf(places.last())
@@ -222,14 +234,13 @@ class PhoneControl : AccessibilityService() {
     private suspend fun iconOf(p: Place): Place {
         val n = p.node ?: return p
         val density = resources.displayMetrics.density
-        if (p.box.width() < p.box.height() * 1.6f && Icons.node(n, density) == null) return p // already icon-shaped
-        Icons.node(n, density)?.let { return Place(Rect().also(it::getBoundsInScreen), it, p.name, host = p.box) }
+        val icon = Icons.node(n, density)
+        if (p.box.width() < p.box.height() * 1.6f && icon == null) return p // already icon-shaped
+        icon?.let { return Place(Rect().also(it::getBoundsInScreen), it, p.name, host = p.box) }
         val found = withTimeoutOrNull(1500) { screenshot() }?.let { Icons.inPicture(it, p.box, density) }
             ?: throw ActionFailed("no icon found inside \"${p.name.take(40)}\": use box #N, or circle X Y R")
         return Place(found, n, p.name, Rect(found).apply { offset(-p.box.left, -p.box.top) }, p.box)
     }
-
-    private fun small(b: Rect) = screenSize().let { (w, h) -> b.width().toLong() * b.height() < w.toLong() * h / 4 }
 
     /** A drawing meant for an element but given as rough coordinates is put exactly on that element. */
     private fun snap(ink: Ink, p: Place, seen: List<Element>): Place? {
@@ -287,6 +298,7 @@ class PhoneControl : AccessibilityService() {
             "accessibility" -> android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS
             else -> throw ActionFailed("Unknown settings page")
         }
+        val baseline = lastChange
         try {
             val intent = Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             if (page == "home") intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)
@@ -296,7 +308,7 @@ class PhoneControl : AccessibilityService() {
             openSettings("home")
             return "Page unavailable. Opened Settings; use its search."
         }
-        settle()
+        settle(baseline = baseline)
         return "Requested settings $page; verify the resulting screen"
     }
 
@@ -310,12 +322,16 @@ class PhoneControl : AccessibilityService() {
         startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         // A splash window can already report the destination package while its content is still empty.
         val end = SystemClock.uptimeMillis() + 12_000
+        var contentReady = false
         while (SystemClock.uptimeMillis() < end) {
             val root = rootInActiveWindow
-            if (root?.packageName == apps[i].second && root.childCount > 0 && reader.read().app == apps[i].second) break
+            if (root?.packageName == apps[i].second && root.childCount > 0 && reader.read().app == apps[i].second) {
+                contentReady = true
+                break
+            }
             delay(100)
         }
-        settle()
+        settle(contentReady = contentReady)
         if (rootInActiveWindow?.packageName != apps[i].second && reader.read().app != apps[i].second)
             throw ActionFailed("Started ${apps[i].first}, but it did not come to the foreground. Inspect the screen.")
         return "opened ${apps[i].first}"
@@ -426,8 +442,9 @@ class PhoneControl : AccessibilityService() {
             generateSequence(n) { it.parent }.take(6).firstOrNull { if (long) it.isLongClickable else it.isClickable }
         }
         val action = if (long) AccessibilityNodeInfo.ACTION_LONG_CLICK else AccessibilityNodeInfo.ACTION_CLICK
+        val baseline = lastChange
         if (target?.performAction(action) != true) gesture(x, y, x, y, if (long) 650 else 60)
-        settle()
+        settle(baseline = baseline)
         return if (label.isEmpty()) "pressed" else "pressed \"${label.take(60)}\""
     }
 
@@ -524,13 +541,14 @@ class PhoneControl : AccessibilityService() {
             throw ActionFailed("Scroll target too small. Use the containing list.")
         }
         // The direction names the side whose hidden things appear, so the finger moves the other way.
+        val baseline = lastChange
         when (dir) {
             "down" -> gesture(cx, cy + dy, cx, cy - dy, 260)
             "up" -> gesture(cx, cy - dy, cx, cy + dy, 260)
             "right" -> gesture(cx + dx, cy, cx - dx, cy, 420)
             else -> gesture(cx - dx, cy, cx + dx, cy, 420)
         }
-        settle()
+        settle(baseline = baseline)
         fun inside(s: Snapshot) = s.elements.filter { !it.node.isScrollable && it.label.isNotEmpty() && box.contains(it.box.centerX(), it.box.centerY()) }
         val old = inside(before)
         val new = inside(reader.read())
@@ -564,6 +582,7 @@ class PhoneControl : AccessibilityService() {
 
     private suspend fun key(k: String): String {
         val audio = getSystemService(AudioManager::class.java)
+        val baseline = lastChange
         val ok = when (k) {
             "back" -> performGlobalAction(GLOBAL_ACTION_BACK)
             "home" -> performGlobalAction(GLOBAL_ACTION_HOME)
@@ -580,7 +599,7 @@ class PhoneControl : AccessibilityService() {
             else -> throw ActionFailed("unknown key '$k'")
         }
         if (!ok) throw ActionFailed("key $k did not work")
-        settle()
+        if (k != "volume_up" && k != "volume_down") settle(baseline = baseline)
         return "pressed $k"
     }
 

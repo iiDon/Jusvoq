@@ -30,7 +30,7 @@ class Chat(
     private val trace: (String) -> Unit,
     private val hangUp: () -> Unit,
 ) {
-    private class Said(val parts: JSONArray, val text: Deferred<String>)
+    private class Said(val parts: JSONArray, val text: Deferred<String>, val command: String? = null)
 
     private val waiting = ArrayDeque<Said>()
     private val log = ArrayList<Line>() // this call so far
@@ -50,9 +50,16 @@ class Chat(
         }))
     }
 
+    @Synchronized
     fun ask(text: String) {
         show(text)
-        add(Said(JSONArray().put(words(text)), scope.async { text }))
+        if (QuickRequest.stop(text)) {
+            stop()
+            agent.stop()
+            return
+        }
+        val command = if (!busy) QuickRequest.command(text, prefs.guide) else null
+        add(Said(JSONArray().put(words(text)), scope.async { text }, command))
     }
 
     private fun show(t: String) {
@@ -72,6 +79,9 @@ class Chat(
 
     @Synchronized
     private fun next(): Said? = waiting.removeFirstOrNull()
+
+    @Synchronized
+    private fun corrected() = waiting.isNotEmpty()
 
     /** True when nothing new was said and the work may end. Same lock as [add], so no sentence falls between. */
     @Synchronized
@@ -120,6 +130,14 @@ class Chat(
         }
         val first = JSONArray()
         listen(first)
+        heard.singleOrNull()?.command?.let { line ->
+            val args = JSONObject().put("lines", JSONArray().put(line))
+            val result = agent.run(ToolCall("", "act", args))
+            val ok = result.optBoolean("ok")
+            done += "$line: " + if (ok) "performed" else "blocked or unverified"
+            return if (ok) SILENT else if (prefs.english) "I couldn't verify that step."
+                else "ما قدرت أتأكد من تنفيذ الخطوة."
+        }
         first.put(words("[the screen now]\n" + agent.seen()))
         now += Turn(JSONObject().put("role", "user").put("parts", first), null)
         val system = agent.systemPrompt(text = true)
@@ -127,6 +145,14 @@ class Chat(
         val before = history()
         for (step in 1..40) {
             val out = brain.chat(system, before + now, tools, agent.picture())
+            // A correction during inference supersedes every pending tool, including hang-up.
+            if (corrected()) {
+                val updated = JSONArray()
+                listen(updated)
+                updated.put(words("[updated request, use the current screen]\n" + agent.seen()))
+                now += Turn(JSONObject().put("role", "user").put("parts", updated), null)
+                continue
+            }
             now += out
             val parts = out.content.optJSONArray("parts") ?: JSONArray()
             val all = (0 until parts.length()).map(parts::getJSONObject)
@@ -137,9 +163,10 @@ class Chat(
                 hangUp()
                 return text
             }
-            for (c in calls) {
+            for ((index, c) in calls.withIndex()) {
                 val call = ToolCall(c.optString("id"), c.optString("name"), c.optJSONObject("args") ?: JSONObject())
-                val result = agent.run(call)
+                val result = if (index == 0 && !corrected()) agent.run(call)
+                    else JSONObject().put("ok", false).put("error", "Not executed. Review the latest request and screen before choosing another step.")
                 trace("${call.name} ${call.args} -> ${result.toString().take(500)}")
                 done += "${call.name} ${call.args.toString().take(120)}: ${result.optString("error").ifEmpty { result.optJSONArray("done")?.join(", ") ?: result.optString("element", "ok") }.take(160)}"
                 val r = JSONObject().put("name", call.name).put("response", result)
