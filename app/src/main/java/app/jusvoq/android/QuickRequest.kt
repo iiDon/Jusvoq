@@ -32,6 +32,8 @@ internal object QuickRequest {
     private val correction = Regex(
         """(?:^|[ .,،—-])(?:(?:(?:actually|no)$separator)?i meant?|(?:لا$separator)?(?:قصدي|اقصد))$"""
     )
+    // A completed replacement needs an explicit correction. "لا أقصد" can also negate a page.
+    private val replacement = Regex("""(?:[.,،] ?| )(?:(?:no|actually)${separator}i meant|لا${separator}قصدي) """)
 
     private fun unfinishedCorrection(text: String): Boolean {
         // Most recognition updates are unrelated. Avoid scanning them with the full pattern.
@@ -86,6 +88,17 @@ internal object QuickRequest {
             request.startsWith("افتحلي ") -> request.removePrefix("افتحلي ")
             else -> return null
         }
+        settingFor(page)?.let { return it }
+        // Both sides must be exact page names. Do not recursively interpret a second correction.
+        if (page.length > 128) return null
+        val cue = replacement.find(page) ?: return null
+        val original = settingFor(page.take(cue.range.first)) ?: return null
+        val revised = settingFor(page.substring(cue.range.last + 1)) ?: return null
+        if (original == "settings home" || revised == "settings home" || original == revised) return null
+        return revised
+    }
+
+    private fun settingFor(page: String): String? {
         return when (page) {
             "settings", "الاعدادات", "اعدادات الجوال" -> "settings home"
             "about phone", "about phone settings", "حول الهاتف", "اعدادات حول الهاتف" -> "settings about"
