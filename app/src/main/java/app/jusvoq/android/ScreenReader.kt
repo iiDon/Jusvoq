@@ -161,7 +161,7 @@ class ScreenReader(private val service: PhoneControl) {
         // Text inside a clickable row is already part of that row's label.
         if (actionable || n.isScrollable || (own.isNotEmpty() && !covered)) {
             val box = Rect().also(n::getBoundsInScreen)
-            val label = if (n.isClickable || n.isLongClickable) fullLabel(n) else own
+            val label = elementLabel(n, own)
             val inside = box.centerX() in 0 until w && box.centerY() in 0 until h
             if (!box.isEmpty && inside && (label.isNotEmpty() || actionable || n.isScrollable)) {
                 val id = ids.getOrPut(n to if (n.isEditable) "" else label) { nextId++ }
@@ -228,6 +228,9 @@ class ScreenReader(private val service: PhoneControl) {
                 else -> n.hintText?.toString()?.trim().orEmpty()
             }
         }
+
+        fun elementLabel(node: AccessibilityNodeInfo, own: String = ownLabel(node)): String =
+            if (node.isClickable || node.isLongClickable) fullLabel(node) else own
 
         fun fullLabel(n: AccessibilityNodeInfo): String {
             val parts = LinkedHashSet<String>()

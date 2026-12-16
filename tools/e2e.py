@@ -1,7 +1,7 @@
 """End-to-end test on an English emulator, with fake Gemini servers instead of a key.
 
     pip install websockets
-    python tools/e2e.py [--confirm-only | --bench-find | --bench-launch | --bench-planner | --bench-chain] [--rtl] [folder for screenshots]
+    python tools/e2e.py [--confirm-only | --bench-find | --bench-launch | --bench-planner | --bench-chain | --check-marks] [--rtl] [folder for screenshots]
 
 Use --confirm-only with the current SideTest build for decisions, a resized target
 and manual takeover without the timeout drill.
@@ -10,6 +10,8 @@ searches on SideTest. Times include the local WebSocket and fake HTTP server.
 Use --bench-launch on API 33+ with the notification shortcut off and again on.
 Use --bench-planner on API 37 to compare 30 pairs of direct and delegated requests.
 Use --bench-chain to repeat the two-click Internet navigation check 30 times.
+Use --check-marks with Pillow and the portrait Jusvoq_QA fixture at 100% font
+scale. Only pixel counts are checked. No screenshots are saved by this mode.
 Only fixed marker flags and a foreground category are reported on failure.
 Install matching debug and fixture builds. Dispatch-to-frame uses elapsed realtime
 on the emulator and measures buffer submission, not physical display or speech.
@@ -40,6 +42,7 @@ def options(argv):
     mode.add_argument("--bench-find", action="store_true", help="Compare exact and default find on SideTest")
     mode.add_argument("--bench-planner", action="store_true", help="Compare direct and delegated Settings navigation")
     mode.add_argument("--bench-chain", action="store_true", help="Check 30 Settings to Internet action batches")
+    mode.add_argument("--check-marks", action="store_true", help="Check marks after a fixture label changes")
     mode.add_argument("--confirm-only", action="store_true", help="Only test SideTest confirmations and takeover")
     parser.add_argument("--rtl", action="store_true", help="Use Arabic Jusvoq confirmation layout")
     parser.add_argument("folder", nargs="?", type=pathlib.Path, default=pathlib.Path("build/emulator"))
@@ -73,6 +76,7 @@ results = []
 planner_seen = []
 BENCH_PLANNER = False
 BENCH_CHAIN = False
+CHECK_MARKS = False
 
 
 def adb(*a, timeout=None):
@@ -178,6 +182,42 @@ async def open_fixture(wait_for_screen):
     if not await wait_for_screen("Stores"):
         raise RuntimeError("Fixture unavailable")
     require_fixture()
+
+
+async def check_marks(start, wait_for_screen):
+    import io
+    from PIL import Image
+
+    await open_fixture(wait_for_screen)
+    density = int(adb("shell", "wm", "density").split()[-1]) / 160
+
+    def counts():
+        require_fixture()
+        with Image.open(io.BytesIO(adb("exec-out", "screencap", "-p"))) as image:
+            require_fixture()
+            if image.width >= image.height:
+                raise RuntimeError("Use the portrait fixture")
+
+            def pink(top, bottom):
+                # SideTest's result label and Stores heading occupy separate fixed dp bands.
+                band = image.crop((0, round(top * density), image.width, round(bottom * density)))
+                colors = band.convert("RGB").getcolors(band.width * band.height)
+                return sum(n for n, (r, g, b) in colors
+                           if abs(r - 236) < 14 and abs(g - 72) < 14 and abs(b - 153) < 14)
+
+            return pink(96, 177), pink(192, 323)
+
+    assert counts() == (0, 0), "unclean fixture"
+    drawn = await start("draw", lines=['box @"Picked: -" color=pink keep', 'box @"Stores" color=pink keep'])
+    await asyncio.sleep(1.2)
+    before = counts()
+    assert drawn.get("ok") and min(before) > 100, "missing baseline outlines"
+    tapped = await start("act", lines=['click @"Zara"'])
+    assert tapped.get("ok") and await wait_for_screen("Picked: Zara"), "fixture label did not change"
+    await asyncio.sleep(.8)
+    after = counts()
+    report(after[0] == 0 and after[1] > 100, "only the changed label loses its mark",
+           f"before={before} after={after}")
 
 
 async def confirmations(start, wait_for_screen, previous, rtl, *, include_timeout=True):
@@ -579,6 +619,12 @@ async def session(ws):
         DONE.set()
 
     ok = lambda r: r.get("ok") is True
+    if CHECK_MARKS:
+        if not first:
+            raise RuntimeError("Reconnect invalidated mark checks")
+        await check_marks(start, wait_for_screen)
+        await finish_call()
+        return
     if BENCH_CHAIN:
         if not first:
             raise RuntimeError("Reconnect invalidated chain checks")
@@ -778,6 +824,9 @@ async def main():
     global DONE
     if adb("shell", "getprop", "ro.hardware").strip() != b"ranchu":
         raise RuntimeError("Use a disposable emulator")
+    if CHECK_MARKS and (not __debug__ or adb("emu", "avd", "name").splitlines()[:1] != [b"Jusvoq_QA"]
+                        or adb("shell", "settings", "get", "system", "font_scale").strip() not in (b"1", b"1.0")):
+        raise RuntimeError("Use Jusvoq_QA with assertions enabled and the default font scale")
     OUT.mkdir(parents=True, exist_ok=True)
     DONE = asyncio.Event()
     threading.Thread(target=ThreadingHTTPServer(("127.0.0.1", 28766), Rest).serve_forever, daemon=True).start()
@@ -793,7 +842,7 @@ async def main():
             start_call()
             await asyncio.wait_for(DONE.wait(), 130 if CONFIRM_ONLY else 650)
         finally:
-            if (CONFIRM_ONLY or BENCH_LAUNCH or BENCH_PLANNER or BENCH_CHAIN) and (not DONE.is_set() or not all(results)):
+            if (CONFIRM_ONLY or BENCH_LAUNCH or BENCH_PLANNER or BENCH_CHAIN or CHECK_MARKS) and (not DONE.is_set() or not all(results)):
                 # Clear any pending prompt before another independent run.
                 adb("shell", "am", "force-stop", "app.jusvoq.android.debug")
             for p in ("8765", "8766"):
@@ -817,5 +866,6 @@ if __name__ == "__main__":
     BENCH_FIND = args.bench_find
     BENCH_PLANNER = args.bench_planner
     BENCH_CHAIN = args.bench_chain
+    CHECK_MARKS = args.check_marks
     OUT, RTL, CONFIRM_ONLY = args.folder, args.rtl, args.confirm_only
     asyncio.run(main())

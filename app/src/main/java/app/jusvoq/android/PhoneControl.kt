@@ -259,7 +259,7 @@ class PhoneControl : AccessibilityService() {
         val density = resources.displayMetrics.density
         val icon = Icons.node(n, density)
         if (p.box.width() < p.box.height() * 1.6f && icon == null) return p // already icon-shaped
-        icon?.let { return Place(Rect().also(it::getBoundsInScreen), it, p.name, host = p.box) }
+        icon?.let { return Place(Rect().also(it::getBoundsInScreen), it, p.name, host = p.box, labelOwner = n) }
         val found = withTimeoutOrNull(1500) { screenshot() }?.let { Icons.inPicture(it, p.box, density) }
             ?: throw ActionFailed("no icon found inside \"${p.name.take(40)}\": use box #N, or circle X Y R")
         return Place(found, n, p.name, Rect(found).apply { offset(-p.box.left, -p.box.top) }, p.box)
@@ -516,8 +516,7 @@ class PhoneControl : AccessibilityService() {
             !node.isEnabled -> "disabled"
             bounds?.contains(x, y) != true -> "moved"
             confirmed && bounds != item.box -> "resized"
-            item.label != (if (node.isClickable || node.isLongClickable) ScreenReader.fullLabel(node)
-                else ScreenReader.ownLabel(node)) -> "changed"
+            item.label != ScreenReader.elementLabel(node) -> "changed"
             else -> "valid"
         }
         // Diagnostic metadata only for the inert test application.

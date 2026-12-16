@@ -49,7 +49,14 @@ internal inline fun choosePlacement(
 }
 
 /** Where a drawing is anchored. With a [node] the drawing follows that element. */
-class Place(var box: Rect, val node: AccessibilityNodeInfo?, val name: String = "", private val part: Rect? = null, host: Rect? = null) {
+class Place(
+    var box: Rect,
+    val node: AccessibilityNodeInfo?,
+    val name: String = "",
+    private val part: Rect? = null,
+    host: Rect? = null,
+    private val labelOwner: AccessibilityNodeInfo? = node,
+) {
     /** The row an icon sits in, measured from the icon, so its label can go to the row's free end. */
     private val row = host?.let { Rect(it).apply { offset(-box.left, -box.top) } }
     val labelled get() = RectF(row?.let { Rect(it).apply { offset(box.left, box.top) } } ?: box)
@@ -58,6 +65,13 @@ class Place(var box: Rect, val node: AccessibilityNodeInfo?, val name: String = 
     fun now(): Rect? {
         val n = node ?: return box
         if (!n.refresh() || !n.isVisibleToUser) return null
+        // Recycled rows can keep their accessibility ID while displaying another item.
+        // An icon supplies the geometry, but its row owns the original label.
+        if (name.isNotEmpty()) {
+            val owner = labelOwner ?: return null
+            if (owner !== n && (!owner.refresh() || !owner.isVisibleToUser)) return null
+            if (ScreenReader.elementLabel(owner) != name) return null
+        }
         val r = Rect().also(n::getBoundsInScreen)
         return if (part == null) r else Rect(part).apply { offset(r.left, r.top) }
     }
