@@ -159,12 +159,22 @@ internal class PlannerLines(private val emit: (String) -> Unit) {
     private val buffer = StringBuilder()
 
     fun append(piece: String) {
-        buffer.append(piece)
-        while (true) {
-            val end = buffer.indexOf("\n")
-            if (end < 0) return
-            emit(buffer.substring(0, end))
-            buffer.delete(0, end + 1)
+        // The buffered prefix has no newline. Scan only new text and keep just the unfinished tail.
+        var start = 0
+        while (start < piece.length) {
+            val end = piece.indexOf('\n', start)
+            if (end < 0) {
+                buffer.append(piece, start, piece.length)
+                return
+            }
+            if (buffer.isEmpty()) {
+                emit(piece.substring(start, end))
+            } else {
+                buffer.append(piece, start, end)
+                emit(buffer.toString())
+                buffer.clear()
+            }
+            start = end + 1
         }
     }
 
