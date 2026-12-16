@@ -452,17 +452,16 @@ class PhoneControl : AccessibilityService() {
             .minByOrNull { it.box.width().toLong() * it.box.height() }
         val label = under?.label.orEmpty()
         overlay.point(x, y) // before the gate: the user sees at once what is about to be pressed
-        gate(label, screen, x, y, confirmRisky)
+        val window = under?.node?.windowId ?: rootInActiveWindow?.windowId
+        val confirmed = gate(label, screen, x, y, confirmRisky)
         currentCoroutineContext().ensureActive()
         if (!Call.active || privateScreen() || (rootInActiveWindow?.packageName?.toString().orEmpty() != screen.app && reader.read().app != screen.app)) {
             throw ActionFailed("The screen changed. Inspect it again.")
         }
-        if (under != null && (!under.node.refresh() || !under.node.isVisibleToUser || !under.node.isEnabled ||
-                !Rect().also(under.node::getBoundsInScreen).contains(x, y) ||
-                under.label != (if (under.node.isClickable || under.node.isLongClickable) ScreenReader.fullLabel(under.node) else ScreenReader.ownLabel(under.node)))) {
+        if (under != null && !validPress(under, window, x, y, confirmed)) {
             // A settings subtitle may load between lookup and action. Resolve the unique
             // name once more, in the same window, and repeat every safety check.
-            if (retry && t is Target.Named && !Rules.isSend(label) && !Rules.needsConfirm(label, screen.texts) &&
+            if (!confirmed && retry && t is Target.Named && !Rules.isSend(label) && !Rules.needsConfirm(label, screen.texts) &&
                 Rules.norm(label.substringBefore(" · ")) == Rules.norm(t.text)) {
                 delay(160)
                 val fresh = reader.read(keep = true)
@@ -474,6 +473,7 @@ class PhoneControl : AccessibilityService() {
                     return press(Target.Ref(item.id), confirmRisky, long, retry = false)
                 }
             }
+            if (confirmed) throw ActionFailed("Confirmed target changed. Cancelled. Do not retry.")
             throw ActionFailed("The button changed. Inspect it again.")
         }
 
@@ -482,13 +482,44 @@ class PhoneControl : AccessibilityService() {
         }
         val action = if (long) AccessibilityNodeInfo.ACTION_LONG_CLICK else AccessibilityNodeInfo.ACTION_CLICK
         val baseline = lastChange
-        if (target?.performAction(action) != true) gesture(x, y, x, y, if (long) 650 else 60)
+        if (target?.performAction(action) != true) {
+            if (confirmed && target != null) throw ActionFailed("Confirmed action failed. Do not retry.")
+            if (confirmed && !sameConfirmedWindow(window, rootInActiveWindow?.windowId)) {
+                throw ActionFailed("Confirmed window changed. Cancelled. Do not retry.")
+            }
+            gesture(x, y, x, y, if (long) 650 else 60)
+        }
         settle(baseline = baseline)
         return if (label.isEmpty()) "pressed" else "pressed \"${label.take(60)}\""
     }
 
-    /** Freefall's safety gate: rules first, the fast model only where the rules cannot see. */
-    private suspend fun gate(label: String, screen: Snapshot, x: Int, y: Int, confirmRisky: Boolean) {
+    private fun validPress(item: Element, window: Int?, x: Int, y: Int, confirmed: Boolean): Boolean {
+        val node = item.node
+        val active = if (confirmed) rootInActiveWindow?.windowId else window
+        val refreshed = node.refresh()
+        val bounds = if (refreshed) Rect().also(node::getBoundsInScreen) else null
+        val reason = when {
+            !refreshed -> "refresh"
+            window != node.windowId || (confirmed && !sameConfirmedWindow(window, active)) -> "window"
+            !node.isVisibleToUser -> "hidden"
+            !node.isEnabled -> "disabled"
+            bounds?.contains(x, y) != true -> "moved"
+            confirmed && bounds != item.box -> "resized"
+            item.label != (if (node.isClickable || node.isLongClickable) ScreenReader.fullLabel(node)
+                else ScreenReader.ownLabel(node)) -> "changed"
+            else -> "valid"
+        }
+        // Diagnostic metadata only for the inert test application.
+        if (BuildConfig.DEBUG && Build.HARDWARE == "ranchu" && confirmed &&
+            node.packageName?.toString() == "app.jusvoq.fixture") {
+            android.util.Log.d("JusvoqFixture", "window=$window current=${node.windowId} active=$active before=${item.box} " +
+                "after=$bounds refreshed=$refreshed result=$reason")
+        }
+        return reason == "valid"
+    }
+
+    /** True when the user explicitly confirmed this press. */
+    private suspend fun gate(label: String, screen: Snapshot, x: Int, y: Int, confirmRisky: Boolean): Boolean {
         val what = if (prefs.english) "Press \"${label.take(80)}\"" else "الضغط على \"${label.take(80)}\""
         when {
             isController(rootInActiveWindow?.packageName) -> ask(what)
@@ -496,8 +527,11 @@ class PhoneControl : AccessibilityService() {
             Rules.isSend(label) -> if (!overlay.confirmSend(what)) throw ActionFailed("the user cancelled $what")
             // Nothing here can be checked by name, so a person decides.
             screen.hidden -> ask(local("Press on an unreadable window", "الضغط على نافذة يخفيها أندرويد (مثل طلب صلاحية)"))
-            confirmRisky && label.isEmpty() -> if (judgeRisk?.invoke(x, y) != false) ask(local("Press an unidentified button", "الضغط على زر غير معروف"))
+            confirmRisky && label.isEmpty() && judgeRisk?.invoke(x, y) != false ->
+                ask(local("Press an unidentified button", "الضغط على زر غير معروف"))
+            else -> return false
         }
+        return true
     }
 
     private suspend fun approveEnter() {

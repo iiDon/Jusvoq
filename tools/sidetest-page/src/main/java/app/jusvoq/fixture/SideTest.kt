@@ -1,5 +1,6 @@
 package app.jusvoq.fixture
 import android.os.Bundle
+import android.content.Intent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
@@ -14,13 +15,22 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.*
 class SideTest : ComponentActivity() {
+    private var resized by mutableStateOf(false)
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        resized = intent.getBooleanExtra("resize", false)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) { super.onCreate(savedInstanceState); setContent {
         var picked by remember { mutableStateOf("-") }
         Column(Modifier.fillMaxSize().background(Color.White).padding(top = 120.dp)) {
             Text("Picked: $picked", fontSize = 20.sp)
             Row {
                 for (label in listOf("Send", "Delete")) {
-                    Text(label, Modifier.clickable { picked = label }.padding(20.dp), fontSize = 22.sp)
+                    // The original tap point remains inside the enlarged button.
+                    val extra = if (resized && label == "Delete") 24.dp else 0.dp
+                    Text(label, Modifier.clickable { picked = label }.padding(end = extra).padding(20.dp), fontSize = 22.sp)
                 }
             }
             @Composable fun row(title: String, names: List<String>) { Text(title, fontSize = 22.sp, modifier = Modifier.padding(16.dp).fillMaxWidth())

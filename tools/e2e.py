@@ -1,8 +1,10 @@
 """End-to-end test on an English emulator, with fake Gemini servers instead of a key.
 
     pip install websockets
-    python tools/e2e.py [--rtl] [folder for screenshots]
+    python tools/e2e.py [--confirm-only] [--rtl] [folder for screenshots]
 
+Use --confirm-only with the current SideTest build for decisions, a resized target
+and manual takeover without the timeout drill.
 Use --rtl when Jusvoq is in Arabic. Keep the emulator system language English.
 
 The debug APK must be installed, its permissions granted and its accessibility
@@ -21,6 +23,7 @@ ADB = os.environ.get("ADB") or "adb"
 
 def options(argv):
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--confirm-only", action="store_true", help="Only test SideTest confirmations and takeover")
     parser.add_argument("--rtl", action="store_true", help="Use Arabic Jusvoq confirmation layout")
     parser.add_argument("folder", nargs="?", type=pathlib.Path, default=pathlib.Path("build/emulator"))
     return parser.parse_args(argv)
@@ -119,6 +122,88 @@ class Rest(BaseHTTPRequestHandler):
             pass
 
 
+def require_fixture():
+    if not re.search(rb"mCurrentFocus=.*app\.jusvoq\.fixture/", adb("shell", "dumpsys", "window")):
+        raise RuntimeError("SideTest must be in front")
+
+
+async def open_fixture(wait_for_screen):
+    # All sends and deletes here target inert local buttons, never a phone number.
+    adb("shell", "am", "force-stop", "app.jusvoq.fixture")
+    adb("shell", "am", "start", "-W", "-n", "app.jusvoq.fixture/app.jusvoq.fixture.SideTest")
+    if not await wait_for_screen("Stores"):
+        raise RuntimeError("Fixture unavailable")
+    require_fixture()
+
+
+async def confirmations(start, wait_for_screen, previous, rtl, *, include_timeout=True):
+    for label, allow in [("Delete", False), ("Delete", True), ("Send", False), ("Send", True)]:
+        if not await wait_for_screen("Picked: " + previous, 5):
+            raise RuntimeError("Missing confirmation baseline")
+        require_fixture()
+        t = start("act", lines=[f'click @"{label}"'])
+        await asyncio.sleep(3)
+        decision = "allow" if allow else "decline"
+        shot(f"confirm-{label}-{decision}")
+        require_fixture()
+        if t.done():
+            await t
+            raise RuntimeError(f"{label} finished before confirmation")
+        tapped_at = time.monotonic()
+        tap(confirmation_x(allow, rtl), .547)
+        r = await t
+        # A missed tap eventually returns the same error as declining after 30 seconds.
+        if time.monotonic() - tapped_at >= 20 or not confirmation_passed(r, previous, label, allow):
+            raise RuntimeError(f"Unexpected {decision} result for {label}: {r.get('error')}")
+        report(True, f"{decision} {label}")
+        if allow:
+            previous = label
+        elif include_timeout and label == "Send":
+            # Test timeout before approval so a stale Send label cannot hide a click.
+            require_fixture()
+            started = time.monotonic()
+            timeout = await start("act", lines=['click @"Send"'])
+            if time.monotonic() - started < 29 or not confirmation_passed(timeout, previous, label, False):
+                raise RuntimeError("Unexpected Send timeout result")
+            report(True, "timeout cancels send")
+
+
+async def changed_confirmation(start, wait_for_screen, rtl):
+    require_fixture()
+    if not await wait_for_screen("Picked: Send", 5):
+        raise RuntimeError("Missing stale-target baseline")
+    pending = start("act", lines=['click @"Delete"'])
+    await asyncio.sleep(3)
+    require_fixture()
+    adb("shell", "am", "start", "-W", "--activity-single-top", "-n",
+        "app.jusvoq.fixture/app.jusvoq.fixture.SideTest", "--ez", "resize", "true")
+    await asyncio.sleep(.6)
+    require_fixture()
+    if pending.done():
+        raise RuntimeError("Decision completed before the resize check")
+    tap(confirmation_x(True, rtl), .547)
+    result = await pending
+    screen = result.get("screen", "")
+    report(result.get("ok") is False and result.get("done") == []
+           and "Confirmed target changed" in result.get("error", "")
+           and "Picked: Send" in screen and "Picked: Delete" not in screen,
+           "changed confirmation target rejected without retry")
+
+
+async def takeover(start, *, fixture=False):
+    t = start("act", lines=["wait 6000", "press home"])
+    await asyncio.sleep(1)
+    if fixture:
+        require_fixture()
+        if t.done():
+            raise RuntimeError("Action finished before manual takeover")
+    tap(.5, .525)
+    r = await t
+    if fixture:
+        require_fixture()
+    report("stopped" in (r.get("error") or ""), "a touch stops the agent", r.get("error"))
+
+
 async def session(ws):
     first = not hasattr(session, "seen")
     session.seen = True
@@ -180,7 +265,42 @@ async def session(ws):
         result = await asyncio.wait_for(start("screen"), 8)
         report(ok(result), label, result.get("error"))
 
+    async def wait_for_screen(label, timeout=35):
+        end = time.monotonic() + timeout
+        while time.monotonic() < end:
+            screen = (await start("screen")).get("screen", "")
+            if (label(screen) if callable(label) else label in screen):
+                return True
+            await asyncio.sleep(0.45)
+        return False
+
+    async def finish_call():
+        def service_running():
+            return b".CallService" in adb("shell", "dumpsys", "activity", "services", "app.jusvoq.android.debug")
+
+        active_before = service_running()
+        await request_end("end")
+        await asyncio.wait([task], timeout=12)
+        # Android may tear the transport down before a WebSocket close handshake.
+        # A disconnect alone must not count as ending the foreground call.
+        for _ in range(20):
+            if not service_running():
+                break
+            await asyncio.sleep(.1)
+        report(active_before and task.done() and not service_running(), "end_call hangs up")
+        DONE.set()
+
     ok = lambda r: r.get("ok") is True
+    if CONFIRM_ONLY:
+        if not first:
+            raise RuntimeError("Unexpected reconnect during confirmation checks")
+        await open_fixture(wait_for_screen)
+        await confirmations(start, wait_for_screen, "-", RTL, include_timeout=False)
+        await changed_confirmation(start, wait_for_screen, RTL)
+        await takeover(start, fixture=True)
+        await finish_call()
+        return
+
     if not first:
         session.resumed.set()
         report(setup["sessionResumption"].get("handle") == "h1", "same conversation after goAway")
@@ -206,34 +326,12 @@ async def session(ws):
         report(cancelled.get("ok") is False and "Duplicate" in cancelled.get("error", ""),
                "cancelled request blocked after reconnect")
         await step("screen after reconnect", ok, "screen")
-        def service_running():
-            return b".CallService" in adb("shell", "dumpsys", "activity", "services", "app.jusvoq.android.debug")
-
-        active_before = service_running()
-        await request_end("end")
-        await asyncio.wait([task], timeout=12)
-        # Android may tear the transport down before a WebSocket close handshake.
-        # A disconnect alone must not count as ending the foreground call.
-        for _ in range(20):
-            if not service_running():
-                break
-            await asyncio.sleep(.1)
-        report(active_before and task.done() and not service_running(), "end_call hangs up")
-        DONE.set()
+        await finish_call()
         return
 
     await content(inputTranscription={"text": "افتح الإعدادات"})
     await content(outputTranscription={"text": "أبشر، أفتحها الآن"})
     await content(modelTurn={"parts": [{"inlineData": {"mimeType": "audio/pcm;rate=24000", "data": TONE}}]})
-
-    async def wait_for_screen(label, timeout=35):
-        end = time.monotonic() + timeout
-        while time.monotonic() < end:
-            screen = (await start("screen")).get("screen", "")
-            if (label(screen) if callable(label) else label in screen):
-                return True
-            await asyncio.sleep(0.45)
-        return False
 
     await step("reject unknown settings target", lambda r: not ok(r), "settings", target="about\npress home")
     # act
@@ -285,11 +383,7 @@ async def session(ws):
     report(len(planner_seen) == 2 and "opened Settings" in planner_seen[1] and "no such button" in planner_seen[1]
            and "pressed home" not in planner_seen[1], "planner ran lines as written, failed line ended the turn")
 
-    # All sends and deletes here target inert local buttons, never a phone number.
-    adb("shell", "am", "force-stop", "app.jusvoq.fixture")
-    adb("shell", "am", "start", "-W", "-n", "app.jusvoq.fixture/app.jusvoq.fixture.SideTest")
-    if not await wait_for_screen("Stores"):
-        raise RuntimeError("Fixture unavailable")
+    await open_fixture(wait_for_screen)
     for index, label in enumerate(["Lego", "كنتاكي"]):
         view = (await start("screen")).get("screen", "")
         rows = re.findall(r"(#\d+) sideways-list", view)
@@ -302,40 +396,13 @@ async def session(ws):
             sent = await start("act", lines=[f'click @"{label}"'])
             report(ok(sent) and await wait_for_screen("Picked: " + label, 10), "tap " + label, sent.get("error"))
 
-    previous = "كنتاكي"
-    for label, allow in [("Delete", False), ("Delete", True), ("Send", False), ("Send", True)]:
-        if not await wait_for_screen("Picked: " + previous, 5):
-            raise RuntimeError("Missing confirmation baseline")
-        t = start("act", lines=[f'click @"{label}"'])
-        await asyncio.sleep(3)
-        decision = "allow" if allow else "decline"
-        shot(f"confirm-{label}-{decision}")
-        tapped_at = time.monotonic()
-        tapped = not t.done()
-        if tapped:
-            tap(confirmation_x(allow, RTL), .547)
-        r = await t
-        # A missed tap eventually returns the same error as declining after 30 seconds.
-        report(tapped and time.monotonic() - tapped_at < 20 and confirmation_passed(r, previous, label, allow),
-               f"{decision} {label}", r.get("error"))
-        if allow:
-            previous = label
-        elif label == "Send":
-            # Test timeout before approval so a stale Send label cannot hide a click.
-            started = time.monotonic()
-            timeout = await start("act", lines=['click @"Send"'])
-            report(time.monotonic() - started >= 29 and confirmation_passed(timeout, previous, label, False),
-                   "timeout cancels send", timeout.get("error"))
+    await confirmations(start, wait_for_screen, "كنتاكي", RTL)
 
     # your input wins
     await start("settings", target="home")
     while not notes.empty():
         notes.get_nowait()
-    t = start("act", lines=["wait 6000", "press home"])
-    await asyncio.sleep(1)
-    tap(.5, .525)
-    r = await t
-    report("stopped" in (r.get("error") or ""), "a touch stops the agent", r.get("error"))
+    await takeover(start)
     await start("task", op="delegate", text="endless job")
     await asyncio.sleep(1.5)
     r = await start("task", op="stop")
@@ -385,13 +452,17 @@ async def main():
         try:
             for p in ("8765", "8766"):
                 adb("reverse", f"tcp:{p}", f"tcp:2{p}")
-            adb("shell", "am", "force-stop", "com.android.settings")
-            adb("shell", "am", "start", "-W", "-a", "android.settings.SETTINGS")
+            if not CONFIRM_ONLY:
+                adb("shell", "am", "force-stop", "com.android.settings")
+                adb("shell", "am", "start", "-W", "-a", "android.settings.SETTINGS")
             adb("shell", "am", "start", "-W", "-n", "app.jusvoq.android.debug/app.jusvoq.android.MainActivity", "--es", "ws", "ws://127.0.0.1:8765")
             await asyncio.sleep(4)
             start_call()
-            await asyncio.wait_for(DONE.wait(), 650)
+            await asyncio.wait_for(DONE.wait(), 130 if CONFIRM_ONLY else 650)
         finally:
+            if CONFIRM_ONLY and (not DONE.is_set() or not all(results)):
+                # Clear any pending prompt before another independent run.
+                adb("shell", "am", "force-stop", "app.jusvoq.android.debug")
             for p in ("8765", "8766"):
                 adb("reverse", "--remove", f"tcp:{p}")
     print(f"{sum(results)}/{len(results)} passed")
@@ -401,5 +472,5 @@ async def main():
 
 if __name__ == "__main__":
     args = options(sys.argv[1:])
-    OUT, RTL = args.folder, args.rtl
+    OUT, RTL, CONFIRM_ONLY = args.folder, args.rtl, args.confirm_only
     asyncio.run(main())
