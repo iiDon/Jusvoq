@@ -98,9 +98,12 @@ class Brain(http: OkHttpClient, private val prefs: Prefs, private val base: Stri
             return Turn(adapter.complete(http, payload, prefs), adapter.model)
         }
         var last: Busy? = null
+        val rateLimited = mutableSetOf<String>()
         // Thinking takes a moment, but a model that hangs must not hold the user up.
         val order = listOf(prefs.plannerModel, prefs.fastModel).sortedBy { if (rested(it)) 0 else resting[it] } + prefs.fastModel
         for ((i, model) in order.withIndex()) {
+            // The delayed fast-model retry is for transient failures, not a known quota limit.
+            if (model in rateLimited) continue
             val wait = if (i == 0) 8_000L else 15_000L
             if (i == 2) kotlinx.coroutines.delay(1500)
             try {
@@ -119,6 +122,7 @@ class Brain(http: OkHttpClient, private val prefs: Prefs, private val base: Stri
                 trace("$model answered in ${android.os.SystemClock.elapsedRealtime() - from} ms")
                 return Turn(content.put("role", "model"), model)
             } catch (e: Busy) {
+                if (e.limit) rateLimited.add(model)
                 last = e
             }
         }

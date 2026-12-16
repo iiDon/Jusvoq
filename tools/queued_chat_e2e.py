@@ -21,6 +21,12 @@ class Planner(BaseHTTPRequestHandler):
 
     def do_POST(self):
         parts = json.loads(self.rfile.read(int(self.headers["content-length"])))["contents"][-1]["parts"]
+        if any(part.get("text") == "fixture-quota" for part in parts):
+            self.server.quota.put(self.path)
+            self.send_response(429)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
         responses = [part["functionResponse"]["response"] for part in parts if "functionResponse" in part]
         changed = any(part.get("text") == "fixture-correction" for part in parts)
         if responses:
@@ -92,7 +98,18 @@ def exercise(server):
         assert DISPLAY in window, "an unfinished correction did not leave Display in front"
         assert server.requests.empty() and server.results.empty(), "unexpected provider follow-up"
         assert adb("shell", "pidof", APP).decode().strip() == pid
-    return 2 + len(corrections)
+    # Each distinct model can report quota once. A new turn can try again.
+    for _ in range(2):
+        ask("fixture-quota")
+        first = server.quota.get(timeout=10)
+        wait(idle)
+        attempted = [first]
+        while not server.quota.empty():
+            attempted.append(server.quota.get_nowait())
+        assert len(attempted) == len(set(attempted)), "retried a rate-limited model in the same turn"
+        assert server.requests.empty() and server.results.empty()
+        assert display() and adb("shell", "pidof", APP).decode().strip() == pid
+    return 4 + len(corrections)
 
 
 def main():
@@ -101,6 +118,7 @@ def main():
     with ThreadingHTTPServer(("127.0.0.1", 28766), Planner) as server:
         server.requests = queue.Queue()
         server.results = queue.Queue()
+        server.quota = queue.Queue()
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
             adb("reverse", "tcp:8766", "tcp:28766")
