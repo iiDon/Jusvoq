@@ -91,7 +91,7 @@ class ProviderParityTest {
             Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(status).message("fixture")
                 .body(source.buffer().asResponseBody()).build()
         }.build()
-        geminiStream(http, "primary", "fallback", true, {
+        geminiStream(http, "primary", "fallback", {
             Request.Builder().url("https://fixture.invalid/$it").build()
         }, emit)
     }
@@ -117,6 +117,14 @@ class ProviderParityTest {
         }
         assertEquals(listOf("/primary"), paths)
         assertEquals(listOf("scroll down"), completed)
+    }
+
+    @Test fun terminalCandidateCanCarryTheLastPartOfACommand() = runBlocking {
+        val last = """data: {"candidates":[{"content":{"role":"model","parts":[{"text":"down"}]},"index":0,"finishReason":"STOP"}]}""" + "\r\n\r\n"
+        val commands = PlannerLines { fragments += it }
+        stream(200 to first + last, emit = commands::append)
+        commands.finish()
+        assertEquals(listOf("scroll down"), fragments)
     }
 
     @Test fun incompleteTailDoesNotReturnSuccessfully() {

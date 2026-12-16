@@ -58,7 +58,7 @@ class Brain(http: OkHttpClient, private val prefs: Prefs, private val base: Stri
             return
         }
         val other = if (model == prefs.fastModel) prefs.plannerModel else prefs.fastModel
-        geminiStream(http, model, other, requireStop = base == URL, request = { id ->
+        geminiStream(http, model, other, request = { id ->
             Request.Builder().url("$base/models/$id:streamGenerateContent?alt=sse")
                 .header("x-goog-api-key", geminiKey()).post(body.toRequestBody("application/json".toMediaType())).build()
         }, onText = onText)

@@ -23,7 +23,6 @@ internal suspend fun geminiStream(
     http: OkHttpClient,
     model: String,
     fallback: String,
-    requireStop: Boolean,
     request: (String) -> Request,
     onText: (String) -> Unit,
 ) = withContext(Dispatchers.IO) {
@@ -59,9 +58,7 @@ internal suspend fun geminiStream(
                     }
                     if (reason == "STOP") return@withContext
                 }
-                // The local debug fixture predates finishReason. Production always requires STOP.
-                if (requireStop) throw ActionFailed("Incomplete model stream")
-                return@withContext
+                throw ActionFailed("Incomplete model stream")
             }
         } catch (_: IOException) {
             ensureActive()
