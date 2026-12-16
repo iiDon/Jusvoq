@@ -229,7 +229,7 @@ internal class Chat(
                 val call = ToolCall(c.optString("id"), c.optString("name"), c.optJSONObject("args") ?: JSONObject())
                 val result = if (index == 0 && !corrected()) {
                     dispatch()
-                    agent.run(call)
+                    kotlinx.coroutines.withContext(ChatInputGuard(::corrected)) { agent.run(call) }
                 } else JSONObject().put("ok", false).put("error", "Not executed. Review the latest request and screen before choosing another step.")
                 trace("${call.name} ${call.args} -> ${result.toString().take(500)}")
                 done += "${call.name} ${call.args.toString().take(120)}: ${result.optString("error").ifEmpty { result.optJSONArray("done")?.join(", ") ?: result.optString("element", "ok") }.take(160)}"

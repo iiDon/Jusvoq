@@ -19,7 +19,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
@@ -123,6 +122,7 @@ class Agent(
 
     private suspend fun dispatch(call: ToolCall): JSONObject = try {
         currentCoroutineContext().ensureActive()
+        currentCoroutineContext()[ChatInputGuard]?.requireCurrent()
         if (readOnly && !ReadOnlyTools.allowed(call.name)) throw ActionFailed("Read-only session. Explain the steps without executing.")
         val a = call.args
         if (PhoneControl.instance?.isLocked() == true) throw ActionFailed("The user must unlock the device first.")
@@ -147,7 +147,7 @@ class Agent(
             }
             "forget" -> if (!prefs.remember) failed("Memory disabled") else JSONObject().put("ok", true).put("forgotten", memory.forget(a.optString("text")))
             "task" -> if (guide) failed("Tasks disabled in guide mode") else task(a.optString("op"), a.optString("text"))
-            "find_contact" -> if (guide) failed("Contacts disabled in guide mode") else hands.withLock { contacts(a.optString("name")) }
+            "find_contact" -> if (guide) failed("Contacts disabled in guide mode") else hands.withCurrentInput { contacts(a.optString("name")) }
             else -> failed("unknown tool ${call.name}")
         }
     } catch (e: TimeoutCancellationException) {
@@ -202,9 +202,8 @@ class Agent(
         c: Command, beforeDispatch: (() -> Unit)? = null, timing: PlannerTiming? = null,
     ): String {
         timing?.queue()
-        return hands.withLock {
+        return hands.withCurrentInput {
             timing?.acquire()
-            currentCoroutineContext().ensureActive()
             if (readOnly) throw ActionFailed("Read-only session")
             policy.refusal(c, visionEnabled)?.let { throw ActionFailed(it) }
             if (beforeDispatch != null) {
@@ -247,6 +246,7 @@ class Agent(
         val sides = ArrayDeque(if (rtl) listOf("left", "right") else listOf("right", "left"))
         for (page in 0..(if (row == null) 6 else 20)) {
             val shown = c.look()
+            currentCoroutineContext()[ChatInputGuard]?.requireCurrent()
             val text = shown.describe()
             if (shown.hidden) return failed("Screen unavailable. Ask the user to switch to the target app.")
             val bounds = row?.let { id ->
@@ -272,12 +272,15 @@ class Agent(
                         val sheet = if (visual) Icons.sheet(shot, candidates, c.resources.displayMetrics.density) else null
                         val id = withTimeoutOrNull(8000) {
                             val image = jpeg(sheet ?: shot)
+                            currentCoroutineContext()[ChatInputGuard]?.requireCurrent()
                             modelWait { brain.locate(target, image, text, sheet != null) }
                         }
                         candidates.find { it.id == id }
                     }
                 }
             }
+            // A visual lookup may finish after the user has changed the target.
+            currentCoroutineContext()[ChatInputGuard]?.requireCurrent()
             if (e != null) {
                 val out = JSONObject().put("ok", true).put("found", true).put("element", e.line)
                 if (mark.isBlank() || !prefs.drawing) {
