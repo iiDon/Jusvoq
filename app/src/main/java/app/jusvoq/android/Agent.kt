@@ -257,7 +257,7 @@ class Agent(
                 val icon = if (pictureWords.containsMatchIn(target)) " icon" else ""
                 val words = if (prefs.silent) "" else label.replace("\"", "").replace("\n", " ").trim().take(60)
                 val done = execute(Lines.parse("$shape #${e.id}$icon" + if (words.isEmpty()) "" else " \"$words\""))
-                return out.put("marked", done).put("note", "The user sees the mark now. This is finished: do not press it and do not draw it again.")
+                return out.put("marked", done).put("note", policy.markFeedback())
             }
             if (row != null) {
                 if (guide || page == 20) break

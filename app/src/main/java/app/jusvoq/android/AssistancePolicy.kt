@@ -46,6 +46,12 @@ internal data class AssistancePolicy(val guide: Boolean, val drawing: Boolean, v
         return result
     }
 
+    fun markFeedback() = if (guide) {
+        "Step marked. Wait for the user. Do not repeat the mark."
+    } else {
+        "Mark visible. Do not redraw it. Finish guidance only if this is the requested target. Never activate that target."
+    }
+
     fun guidance(planner: Boolean = false) = buildString {
         appendLine("Guidance: 'where', 'how', 'show me', 'وين', 'كيف' and 'دلني' request help, not a settings change or submission.")
         appendLine("Resolve 'About me' from the active app and conversation. A personal profile differs from About phone. An unclear app needs clarification.")
@@ -55,9 +61,13 @@ internal data class AssistancePolicy(val guide: Boolean, val drawing: Boolean, v
             appendLine("For clear guidance requests navigate read-only to the relevant page. For a profile look under account, avatar or settings. For Android version use settings about. Stop before activating the target.")
         }
         if (drawing) {
-            append("For guidance, proactively mark the next visible target once. ")
+            if (guide) {
+                append("For guidance, proactively mark the next visible step once and wait. ")
+            } else {
+                append("For guidance, proactively mark only the requested target once. Navigate through parent menus without marking them. ")
+            }
             if (!planner) append("If visible, draw directly. Otherwise find with mark=circle or box. ")
-            appendLine("Use circle #N for an icon or box #N for a row. A confirmed mark finishes guidance. Ignore the Jusvoq overlay.")
+            appendLine("Use circle #N for an icon or box #N for a row. Ignore the Jusvoq overlay.")
         } else {
             appendLine("Drawing disabled. Never annotate or claim to have marked anything.")
             if (!silent) appendLine("Give directions using verified labels.")
