@@ -299,8 +299,8 @@ class PhoneControl : AccessibilityService() {
         }
         val baseline = lastChange
         try {
-            val intent = Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            if (page == "home") intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            // NEW_TASK alone can resume the last subpage instead of the requested destination.
+            val intent = Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
             startActivity(intent)
         } catch (_: RuntimeException) {
             if (page == "home") throw ActionFailed("Open Settings manually")

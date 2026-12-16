@@ -249,7 +249,9 @@ async def session(ws):
 
     report(count["audio"] > 100 and count["video"] > 5, "sound and pictures arrive", count)
     # Check content: Battery Saver and an app notification list also accept launch intents.
-    for page, label in [("battery", "Battery usage"), ("notifications", "Notification history")]:
+    # Revisit the task root after another Settings page has covered it.
+    for page, label in [("battery", "Battery usage"), ("notifications", "Notification history"),
+                        ("battery", "Battery usage")]:
         result = await start("settings", target=page)
         report(ok(result) and await wait_for_screen(label, 10), f"{page} overview shows {label}")
     await content(interrupted=True)
