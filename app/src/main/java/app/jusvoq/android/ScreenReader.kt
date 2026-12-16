@@ -18,10 +18,10 @@ class Snapshot(
     /** Android hides permission dialogs and some secure screens from control apps. */
     val hidden get() = app.isEmpty()
 
-    // Back can finish before Android exposes the destination root. Explicit privacy
+    // Navigation can finish before Android exposes the destination root. Explicit privacy
     // refusals and normal screen requests must still return immediately.
-    internal fun readyForResponse(afterBack: Boolean): Boolean =
-        if (hidden) !(afterBack && missingRoot) else elements.any { it.label.isNotEmpty() }
+    internal fun readyForResponse(afterNavigation: Boolean): Boolean =
+        if (hidden) !(afterNavigation && missingRoot) else elements.any { it.label.isNotEmpty() }
 
     fun describe(): String = buildString {
         append("app: ").append(app).append('\n')
@@ -30,6 +30,12 @@ class Snapshot(
         if (hidden) append("(Private or hidden screen. Ask the user to switch apps or unlock. Do not guess coordinates.)")
         else if (elements.isEmpty()) append("(no readable elements: use the picture and X Y; the user is asked to approve presses on hidden windows)\n")
     }
+}
+
+/** A package name alone cannot distinguish two activities in the same app. */
+internal data class ActiveWindowProof(val id: Int, val owner: String, val epoch: Any) {
+    fun matches(windowId: Int, packageName: String?, currentEpoch: Any): Boolean =
+        id >= 0 && id == windowId && owner.isNotBlank() && owner == packageName && epoch === currentEpoch
 }
 
 /** Turns the accessibility tree into a short numbered list the model can act on. */
@@ -80,7 +86,10 @@ class ScreenReader(private val service: PhoneControl) {
                     if (BuildConfig.DEBUG && CallService.traceRootMiss(session) && !service.isLocked()) {
                         android.util.Log.d("JusvoqRoot", if (root == null) "active_null" else "active_unowned")
                     }
-                    return hidden("", missingRoot = true)
+                    if (root == null && win.type == AccessibilityWindowInfo.TYPE_APPLICATION && win.isFocused &&
+                        windows.none { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }
+                    ) return recoverActive(session, keep, w, h)
+                    return hidden("", missingRoot = root == null)
                 }
                 continue
             }
@@ -106,9 +115,45 @@ class ScreenReader(private val service: PhoneControl) {
                 }
                 android.util.Log.d("JusvoqRoot", reason)
             }
+            if (!keyboard && windows.none { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }) {
+                return recoverActive(session, keep, w, h)
+            }
             return hidden(note, missingRoot = !keyboard)
         }
-        val snap = Snapshot(app, out, texts.toString(), note)
+        return remember(Snapshot(app, out, texts.toString(), note), session, keep)
+    }
+
+    // Window enumeration and ACTIVE_WINDOW_ID can straddle a transition. Never merge rows
+    // from the outgoing list with the current root or use that list as proof of ownership.
+    private fun recoverActive(session: SessionAccess, keep: Boolean, w: Int, h: Int): Snapshot {
+        val missing = hidden("", missingRoot = true)
+        if (session.readOnly || !Call.active || session !== Call.access || service.isLocked()) return missing
+        val epoch = service.privateEpoch
+        val root = service.rootInActiveWindow ?: return missing
+        val owner = root.packageName?.toString()
+        if (owner.isNullOrBlank() || owner == service.packageName || isController(owner)) return hidden("")
+        if (root.isPassword) return hidden("")
+        val proof = ActiveWindowProof(root.windowId, owner, epoch)
+        val window = root.window ?: return missing
+        if (android.os.Build.VERSION.SDK_INT >= 37 && !window.refresh()) return missing
+        if (!window.isActive || !window.isFocused || window.type != AccessibilityWindowInfo.TYPE_APPLICATION ||
+            window.id != root.windowId || root.windowId < 0 || !root.isVisibleToUser ||
+            (android.os.Build.VERSION.SDK_INT >= 33 && window.displayId != android.view.Display.DEFAULT_DISPLAY)
+        ) return missing
+        val rows = ArrayList<Element>()
+        val texts = StringBuilder()
+        walk(root, false, w, h, rows, texts, 0)
+        val current = service.rootInActiveWindow
+        if (current == null || !proof.matches(current.windowId, current.packageName?.toString(), service.privateEpoch) ||
+            service.isLocked() || !Call.active || session !== Call.access
+        ) return hidden("", missingRoot = true)
+        if (BuildConfig.DEBUG && CallService.traceRootMiss(session)) {
+            android.util.Log.d("JusvoqRoot", "active_recovered")
+        }
+        return remember(Snapshot(owner, rows, texts.toString(), ""), session, keep)
+    }
+
+    private fun remember(snap: Snapshot, session: SessionAccess, keep: Boolean): Snapshot {
         if (session.preview) ids.clear()
         if (keep && !session.preview) {
             recent.addFirst(snap)

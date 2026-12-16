@@ -685,7 +685,33 @@ class PhoneControl : AccessibilityService() {
         return rows.firstOrNull()?.box
     }
 
+    // Back can finish before Android publishes the next root. Probe only for readiness:
+    // the destination can legitimately keep the same window (a fragment or a closed IME).
+    private suspend fun awaitBackRoot(session: SessionAccess) {
+        val deadline = SystemClock.uptimeMillis() + 1_200L
+        var pause = 40L
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            if (!Call.active || Call.access !== session || session.readOnly) throw ActionFailed("Session ended")
+            if (isLocked()) return
+            val root = rootInActiveWindow
+            if (root != null) {
+                val owner = root.packageName?.toString()
+                if (owner.isNullOrBlank() || owner == packageName || isController(owner)) return
+                if (root.isPassword) return
+                if (root.isVisibleToUser && (root.childCount > 0 ||
+                    !root.text.isNullOrBlank() || !root.contentDescription.isNullOrBlank())
+                ) return
+            }
+            val remaining = deadline - SystemClock.uptimeMillis()
+            if (remaining <= 0L) return
+            delay(minOf(pause, remaining))
+            pause = minOf(pause * 2, 160L)
+        }
+    }
+
     private suspend fun key(k: String): String {
+        val session = Call.access
         val audio = getSystemService(AudioManager::class.java)
         val baseline = lastChange
         val ok = when (k) {
@@ -705,6 +731,7 @@ class PhoneControl : AccessibilityService() {
         }
         if (!ok) throw ActionFailed("key $k did not work")
         if (k != "volume_up" && k != "volume_down") settle(baseline = baseline)
+        if (k == "back") awaitBackRoot(session)
         return "pressed $k"
     }
 
