@@ -77,7 +77,7 @@ class Brain(http: OkHttpClient, private val prefs: Prefs, private val base: Stri
                 if (!r.isSuccessful) {
                     throw ActionFailed("model $model answered HTTP ${r.code}")
                 }
-                geminiContent(JSONObject(text)) ?: throw Busy("model $model gave no answer")
+                geminiContent(text) ?: throw Busy("model $model gave no answer")
             }
         } catch (_: IOException) {
             ensureActive()

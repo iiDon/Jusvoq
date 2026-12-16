@@ -12,7 +12,6 @@ import okhttp3.Response
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
-import org.json.JSONTokener
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
@@ -89,18 +88,9 @@ internal class PlannerProvider(
 
     // Both adapters buffer one response. Validate it before Brain can consume any planner line.
     internal fun decodeBody(body: String, allowTools: Boolean): JSONObject = try {
-        decode(singleObject(body), allowTools)
+        decode(modelObject(body), allowTools)
     } catch (_: JSONException) {
         throw ActionFailed("Invalid model response")
-    }
-
-    private fun singleObject(raw: String): JSONObject {
-        val tokens = JSONTokener(raw)
-        val value = tokens.nextValue()
-        if (value !is JSONObject || '\u0000' in raw || tokens.nextClean() != '\u0000') {
-            throw ActionFailed("Invalid model response")
-        }
-        return value
     }
 
     // The app keeps a single tool transcript. Convert it at the boundary so all providers
@@ -231,7 +221,7 @@ internal class PlannerProvider(
             for (item in calls) {
                 if (item.has("type") && item.stringField("type") != "function") throw ActionFailed("Invalid tool call")
                 val fn = item.getJSONObject("function")
-                call(item.stringField("id"), fn.stringField("name"), singleObject(fn.stringField("arguments")))
+                call(item.stringField("id"), fn.stringField("name"), modelObject(fn.stringField("arguments")))
             }
         }
         if (parts.length() == 0) throw ActionFailed("Empty model response")

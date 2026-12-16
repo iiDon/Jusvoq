@@ -73,6 +73,16 @@ class ProviderParityTest {
         assertNotNull(geminiContent(reply))
     }
 
+    @Test fun bufferedGeminiToolCannotHideTrailingErrors() {
+        val call = """{"functionCall":{"name":"end_call"}}"""
+        val body = """{"candidates":[{"finishReason":"STOP","content":{"parts":[$call]}}]}"""
+        assertNotNull(geminiContent("$body \r\n"))
+        for (tail in listOf("""{"error":{"code":429}}""", "\u0000", "extra", "\n{")) {
+            assertThrows(ActionFailed::class.java) { geminiContent(body + tail) }
+        }
+        assertThrows(ActionFailed::class.java) { geminiContent(body.dropLast(1)) }
+    }
+
     @Test fun chatRejectsAmbiguousOrBlockedCallsBeforeDispatch() {
         val call = """{"functionCall":{"name":"end_call","args":{}}}"""
         val ok = """{"finishReason":"STOP","content":{"parts":[$call]}}"""
