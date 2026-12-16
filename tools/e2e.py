@@ -11,7 +11,8 @@ Use --bench-launch on API 33+ with the notification shortcut off and again on.
 Use --bench-planner on API 37 to compare 30 pairs of direct and delegated requests.
 Use --bench-chain to repeat the two-click Internet navigation check 30 times.
 Use --check-marks with Pillow and the portrait Jusvoq_QA fixture at 100% font
-scale. Only pixel counts are checked. No screenshots are saved by this mode.
+scale and vision enabled. Check outline pixels and visual lookup across a
+fixture restart. No screenshots are saved by this mode.
 Only fixed marker flags and a foreground category are reported on failure.
 Install matching debug and fixture builds. Dispatch-to-frame uses elapsed realtime
 on the emulator and measures buffer submission, not physical display or speech.
@@ -143,6 +144,15 @@ class Rest(BaseHTTPRequestHandler):
             self.wfile.flush()
 
         try:
+            if CHECK_MARKS and "Find: fixture" in text:
+                match = re.search(r'^#(\d+) .*"Stores"', text, re.M)
+                if "Find: fixture stale" in text:
+                    require_fixture()
+                    adb("shell", "am", "force-stop", "app.jusvoq.fixture")
+                    adb("shell", "am", "start", "-W", "-n", "app.jusvoq.fixture/app.jusvoq.fixture.SideTest")
+                    require_fixture()
+                send(json.dumps({"id": int(match[1]) if match else 0}), final=True)
+                return
             if BENCH_PLANNER:
                 send("settings bat")
                 send('tery\ndone "navigation requested"', final=True)
@@ -623,6 +633,12 @@ async def session(ws):
         if not first:
             raise RuntimeError("Reconnect invalidated mark checks")
         await check_marks(start, wait_for_screen)
+        await open_fixture(wait_for_screen)
+        stable = await start("find", target="fixture stable")
+        report(stable.get("found") and "Stores" in stable.get("element", ""), "current visual result accepted")
+        stale = await start("find", target="fixture stale")
+        report(stale.get("ok") is False and "changed" in stale.get("error", ""),
+               "replaced fixture window invalidates visual result")
         await finish_call()
         return
     if BENCH_CHAIN:

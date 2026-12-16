@@ -274,7 +274,16 @@ class Agent(
                             currentCoroutineContext()[ChatInputGuard]?.requireCurrent()
                             modelWait { brain.locate(target, image, shown.describe(), sheet != null) }
                         }
-                        candidates.find { it.id == id }
+                        candidates.find { it.id == id }?.let { original ->
+                            // The model saw an older frame. Never point at a replacement window or row.
+                            currentCoroutineContext()[ChatInputGuard]?.requireCurrent()
+                            val latest = c.reader.read()
+                            val fresh = latest.elements.firstOrNull { it.id == original.id }
+                            if (latest.app != shown.app || fresh == null || fresh.node != original.node ||
+                                fresh.label != original.label || fresh.box != original.box
+                            ) return failed("The visual target changed. Inspect the current screen.")
+                            fresh
+                        }
                     }
                 }
             }
