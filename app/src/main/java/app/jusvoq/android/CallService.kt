@@ -35,7 +35,6 @@ import org.json.JSONException
 import org.json.JSONObject
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
-import kotlin.math.abs
 
 /** Keeps one call alive: model connection, audio, screen pictures and tool calls. */
 class CallService : Service() {
@@ -371,7 +370,7 @@ class CallService : Service() {
 
     /** Sends a screen picture at most once per second, and only when the screen changed. */
     private suspend fun pictures() {
-        var last: IntArray? = null
+        val gate = FrameGate()
         var sentOn: WebSocket? = null
         var sampledAt = 0L
         while (scope.isActive) {
@@ -391,21 +390,23 @@ class CallService : Service() {
             sampledAt = now
             val shot = withTimeoutOrNull(3000) { PhoneControl.instance?.screenshot() } ?: continue
             try {
-                val px = IntArray(24 * 48)
-                shot.scale(24, 48).getPixels(px, 0, 24, 0, 0, 24, 48)
-                val old = last
-                val changed = old == null || ws !== sentOn || px.indices.count { abs(luma(px[it]) - luma(old[it])) > 10 } > 6
-                if (changed && socket === ws && ws.send(LiveProtocol.image(Agent.jpeg(shot)))) {
-                    last = px
-                    sentOn = ws
+                val grid = FrameGate.Grid(shot.width, shot.height)
+                val pixels = IntArray(grid.columns * grid.rows)
+                val scaled = shot.scale(grid.columns, grid.rows)
+                try {
+                    scaled.getPixels(pixels, 0, grid.columns, 0, 0, grid.columns, grid.rows)
+                } finally {
+                    if (scaled !== shot) scaled.recycle()
                 }
+                val sent = gate.offer(grid, pixels, force = ws !== sentOn) {
+                    socket === ws && ws.send(LiveProtocol.image(Agent.jpeg(shot)))
+                }
+                if (sent) sentOn = ws
             } finally {
                 shot.recycle()
             }
         }
     }
-
-    private fun luma(c: Int) = ((c shr 16 and 255) * 3 + (c shr 8 and 255) * 6 + (c and 255)) / 10
 
     private fun phase(p: Phase) = Call.update { if (it.phase == Phase.Idle) it else it.copy(phase = p) }
 
