@@ -6,6 +6,25 @@ import org.junit.Test
 class PendingEndTest {
     private val end = PendingEnd()
 
+    @Test fun stalePrivateLiveEndWithdrawsOnceUnlessAlreadyCancelled() {
+        val session = SessionAccess(restrictedPackage = "fixture.selected")
+        var epoch = Any()
+        val withdrawn = mutableListOf<String>()
+        fun schedule(id: String): PendingEnd.Ticket {
+            val guard = ReadOnlyTurn(session, { session }) { epoch }
+            return end.schedule(end.snapshot(), id, guard) { withdrawn += id }!!
+        }
+        val cancelled = schedule("cancelled")
+        end.cancel("cancelled")
+        val stale = schedule("stale")
+        epoch = Any()
+        assertFalse(end.consume(cancelled))
+        assertFalse(end.consume(stale))
+        assertFalse(end.consume(stale))
+        assertTrue(end.consume(schedule("fresh")))
+        assertEquals(listOf("stale"), withdrawn)
+    }
+
     @Test fun privateChatEndRequiresTheOriginalWindowAtConsumption() {
         val session = SessionAccess(restrictedPackage = "fixture.selected")
         var epoch: Any? = Any()
