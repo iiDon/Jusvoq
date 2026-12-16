@@ -59,6 +59,51 @@ def inspect(payload, visible):
     assert ("Screen unavailable" in wire) != visible, "missing availability evidence"
 
 
+def wait_for_focus(marker):
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        windows = adb("shell", "dumpsys", "window")
+        if any(marker in line for line in windows.splitlines() if b"mCurrentFocus=" in line):
+            time.sleep(.7)  # Let the shade animation and accessibility events settle.
+            return
+        time.sleep(.2)
+    raise AssertionError("expected window did not gain focus")
+
+
+def shade_boundary(server, pid):
+    settings()
+    count = replies(pid)
+
+    def probe(text, visible):
+        adb("shell", "am", "broadcast", "-a", "app.jusvoq.android.ASK", "-p", APP,
+            "--es", "text", text)
+        payload, release = server.calls.get(timeout=12)
+        try:
+            inspect(payload, visible)
+            if not visible:
+                # An exact match excludes arbitrary notification text, even if a
+                # request also contains the expected unavailable marker.
+                expected = [{"role": "user", "parts": [
+                    {"text": text}, {"text": "[the screen now]\nScreen unavailable"},
+                ]}]
+                assert payload["contents"] == expected, "unexpected hidden observation"
+        finally:
+            release.put(200)
+        time.sleep(1)
+        assert server.calls.empty(), "unexpected shade retry"
+
+    try:
+        adb("shell", "cmd", "statusbar", "expand-notifications")
+        wait_for_focus(b"NotificationShade")
+        probe("fixtureShade", visible=False)
+        assert replies(pid) == count + 1, "missing hidden-screen reply"
+    finally:
+        adb("shell", "cmd", "statusbar", "collapse")
+    wait_for_focus(b"com.android.settings")
+    probe("fixtureReturn", visible=True)
+    assert replies(pid) == count + 2, "missing restored-screen reply"
+
+
 def exercise(server):
     adb("shell", "am", "start", "-W", "-n", APP + "/app.jusvoq.android.MainActivity",
         "--es", "ws", "ws://127.0.0.1:8765/chat")
@@ -88,6 +133,7 @@ def exercise(server):
         time.sleep(3 if index == 3 else 1)
         assert replies(pid) == min(index, 2), f"unexpected reply count at step {index}"
         assert server.calls.empty(), "unexpected retry"
+    shade_boundary(server, pid)
     assert adb("shell", "pidof", APP).decode().strip() == pid
 
 
@@ -106,7 +152,7 @@ def main():
             adb("reverse", "--remove", "tcp:8766")
             server.shutdown()
     assert before == memory_state(), "unexpected persistent write"
-    print("4/4 private chat checks passed")
+    print("6/6 private chat checks passed")
 
 
 if __name__ == "__main__":
