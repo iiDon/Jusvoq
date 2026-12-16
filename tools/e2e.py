@@ -1,12 +1,14 @@
 """End-to-end test on an English emulator, with fake Gemini servers instead of a key.
 
     pip install websockets
-    python tools/e2e.py [--confirm-only | --bench-find] [--rtl] [folder for screenshots]
+    python tools/e2e.py [--confirm-only | --bench-find | --bench-launch] [--rtl] [folder for screenshots]
 
 Use --confirm-only with the current SideTest build for decisions, a resized target
 and manual takeover without the timeout drill.
 Use --bench-find with vision enabled to compare 30 matched pairs of missing-label
 searches on SideTest. Times include the local WebSocket and fake HTTP server.
+Use --bench-launch on API 33+ with the notification shortcut off and again on.
+The fixture declares notification access but never requests it. Start with it denied.
 Use --rtl when Jusvoq is in Arabic. Keep the emulator system language English.
 
 The debug APK must be installed, its permissions granted and its accessibility
@@ -26,6 +28,7 @@ ADB = os.environ.get("ADB") or "adb"
 def options(argv):
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--bench-launch", action="store_true", help="Time 30 warm no-prompt launches")
     mode.add_argument("--bench-find", action="store_true", help="Compare exact and default find on SideTest")
     mode.add_argument("--confirm-only", action="store_true", help="Only test SideTest confirmations and takeover")
     parser.add_argument("--rtl", action="store_true", help="Use Arabic Jusvoq confirmation layout")
@@ -211,6 +214,58 @@ async def takeover(start, *, fixture=False):
     report("stopped" in (r.get("error") or ""), "a touch stops the agent", r.get("error"))
 
 
+async def benchmark_launch(start):
+    import xml.etree.ElementTree as ET
+    fixture = "app.jusvoq.fixture"
+    app = "app.jusvoq.android.debug"
+    sdk = int(adb("shell", "getprop", "ro.build.version.sdk"))
+    prefs = ET.fromstring(adb("exec-out", "run-as", app, "cat", "shared_prefs/jusvoq.xml"))
+    flag = prefs.find("./boolean[@name='autoAllowNotifications']")
+    watch = flag is not None and flag.get("value") == "true"
+    version = re.search(rb"versionName=(\S+)", adb("shell", "dumpsys", "package", app))
+
+    def pending():
+        # dumpsys can return an incomplete snapshot while an activity changes.
+        # Never retry an observed grant or count missing evidence as a denial.
+        for _ in range(3):
+            package = adb("shell", "dumpsys", "package", fixture)
+            state = re.search(rb"android.permission.POST_NOTIFICATIONS: granted=(true|false)", package)
+            if state:
+                return state[1] == b"false"
+        raise RuntimeError("Could not verify fixture notification permission")
+
+    if sdk < 33 or not pending() or not version:
+        raise RuntimeError("Expected API 33+, a debug build and pending notification permission")
+    pid = adb("shell", "pidof", fixture).strip()
+    times = []
+    for i in range(31):
+        adb("shell", "input", "keyevent", "KEYCODE_HOME")
+        await asyncio.sleep(.6)
+        if not pid or adb("shell", "pidof", fixture).strip() != pid:
+            raise RuntimeError("Fixture process restarted")
+        if not re.search(rb"mCurrentFocus=.*[Ll]auncher", adb("shell", "dumpsys", "window")):
+            raise RuntimeError("Expected the emulator launcher before opening the fixture")
+        began = time.perf_counter()
+        response = await start("act", lines=['open "Jusvoq fixture"'])
+        elapsed = (time.perf_counter() - began) * 1000
+        if not pending():
+            raise RuntimeError("Unexpected notification permission change")
+        if not response.get("ok") or "Stores" not in response.get("screen", ""):
+            if not i:
+                raise RuntimeError("Warm-up did not reach fixture")
+            continue
+        require_fixture()
+        if adb("shell", "pidof", fixture).strip() != pid:
+            raise RuntimeError("Cold start during measured launch")
+        if i:
+            times.append(elapsed)
+    times.sort()
+    stats = f"API={sdk} build={version[1].decode()} watch={watch} n={len(times)} failures={30-len(times)}"
+    if times:
+        stats += f" p50={times[math.ceil(len(times)*.5)-1]:.1f}ms p95={times[math.ceil(len(times)*.95)-1]:.1f}ms"
+    report(len(times) == 30, "warm launch tool round trip", stats)
+
+
 async def benchmark_find(start):
     samples = {False: [], True: []}
     calls = {False: 0, True: 0}
@@ -323,6 +378,12 @@ async def session(ws):
         DONE.set()
 
     ok = lambda r: r.get("ok") is True
+    if BENCH_LAUNCH:
+        await open_fixture(wait_for_screen)
+        await benchmark_launch(start)
+        await finish_call()
+        return
+
     if BENCH_FIND:
         await open_fixture(wait_for_screen)
         await benchmark_find(start)
@@ -502,7 +563,7 @@ async def main():
             start_call()
             await asyncio.wait_for(DONE.wait(), 130 if CONFIRM_ONLY else 650)
         finally:
-            if CONFIRM_ONLY and (not DONE.is_set() or not all(results)):
+            if (CONFIRM_ONLY or BENCH_LAUNCH) and (not DONE.is_set() or not all(results)):
                 # Clear any pending prompt before another independent run.
                 adb("shell", "am", "force-stop", "app.jusvoq.android.debug")
             for p in ("8765", "8766"):
@@ -514,6 +575,7 @@ async def main():
 
 if __name__ == "__main__":
     args = options(sys.argv[1:])
+    BENCH_LAUNCH = args.bench_launch
     BENCH_FIND = args.bench_find
     OUT, RTL, CONFIRM_ONLY = args.folder, args.rtl, args.confirm_only
     asyncio.run(main())
