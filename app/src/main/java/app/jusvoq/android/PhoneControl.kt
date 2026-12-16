@@ -195,9 +195,8 @@ class PhoneControl : AccessibilityService() {
         if (c.acts && prefs.guide) throw ActionFailed("Guide mode cannot act.")
         if (c.verb == "press" && c.text == "screenshot" && !canCapture()) throw ActionFailed("Screenshots unavailable.")
         if (isLocked() && c.acts) throw ActionFailed("Ask the user to unlock the phone.")
-        val mine = privateScreen()
         // The agent must not press buttons in its own settings (for example to turn confirmations off).
-        if (mine && (c.verb in setOf("click", "hold", "type", "drag", "scroll") || c.verb == "press" && c.text == "enter")) {
+        if (c.blockedByPrivateScreen { privateScreen() }) {
             throw ActionFailed("Jusvoq itself is in front: open another app first")
         }
         return when (c.verb) {
@@ -232,6 +231,7 @@ class PhoneControl : AccessibilityService() {
             "wait" -> { delay(c.ms); "waited" }
             "alarm", "timer" -> clock(c)
             "draw" -> {
+                if (!prefs.drawing) throw ActionFailed("Drawing disabled")
                 val ink = c.ink!!
                 val (w, h) = screenSize()
                 val maxArea = w.toLong() * h / 4

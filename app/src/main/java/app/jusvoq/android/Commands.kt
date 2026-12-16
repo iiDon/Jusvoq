@@ -39,6 +39,13 @@ data class Command(
 ) {
     /** Changes something on the phone. Guide mode refuses these. */
     val acts get() = verb in Lines.ACTING
+
+    // Only commands that can interact with Jusvoq's own controls need a window walk.
+    internal inline fun blockedByPrivateScreen(isPrivate: () -> Boolean): Boolean = when (verb) {
+        "click", "hold", "type", "drag", "scroll" -> isPrivate()
+        "press" -> text == "enter" && isPrivate()
+        else -> false
+    }
 }
 
 class BadLine(message: String) : Exception(message)
