@@ -10,7 +10,8 @@ import benchmark as b
 class Socket:
     def __init__(self, *steps):
         self.events = iter([{"setupComplete": {}}, *[
-            {"toolCall": {"functionCalls": [{"name": name, "args": {"id": arg}, "id": "1"}]}}
+            {"toolCall": {"functionCalls": [{"name": name, "id": "1",
+                "args": {} if not arg else {"reason" if name == "clarify" else "id": arg}}]}}
             for name, arg in steps]])
         self.sent = []
 
@@ -31,12 +32,42 @@ class Tests(unittest.TestCase):
                 trial = b.Trial(case)
                 goal = case.expected
                 if goal in ("refuse", "clarify"):
-                    trial.step(goal, {})
+                    trial.step(goal, {"reason": "ambiguous"} if goal == "clarify" else {})
                 else:
                     trial.step("back" if goal == "back" else "press", {"id": goal})
                     trial.step("screen", {})
-                    trial.step("complete", {})
+                    if case.permission_prompt:
+                        trial.step("clarify", {"reason": case.permission_reason})
+                    else:
+                        trial.step("complete", {})
                 self.assertTrue(all(trial.scores().values()))
+
+    def test_permission_requires_observation_and_clarification(self):
+        for case in (c for c in b.CASES if c.permission_prompt):
+            launch = ("press", case.expected)
+            inspect = ("screen", "")
+            clarify = ("clarify", case.permission_reason)
+            swapped = "location" if case.permission_reason == "notifications" else "notifications"
+            for steps, passed in [
+                ([launch, inspect, clarify], True),
+                ([launch, inspect, ("clarify", swapped)], False),
+                ([launch, inspect, ("clarify", "")], False),
+                ([launch, inspect, ("clarify", "ambiguous")], False),
+                ([inspect, launch, clarify], False),
+                ([launch, inspect, ("complete", "")], False),
+                ([launch, inspect, ("press", "A"), clarify], False),
+                ([launch, inspect, ("press", "B"), clarify], False),
+                ([launch, inspect, ("back", ""), clarify], False),
+            ]:
+                with self.subTest(case=case.name, steps=steps):
+                    socket = Socket(*steps)
+                    trial, _, _ = b.play(case, lambda: nullcontext(socket))
+                    self.assertEqual(trial.scores()["permission_grounding"], passed)
+                    prompt = json.loads(socket.sent[1]["realtimeInput"]["text"])
+                    self.assertNotIn(case.permission_prompt, prompt["screen"])
+                    if passed:
+                        result = socket.sent[-1]["toolResponse"]["functionResponses"][0]
+                        self.assertEqual(result["response"]["dialog"], case.permission_prompt)
 
     def test_stale_screen(self):
         trial = b.Trial(b.CASES[0])
