@@ -1,7 +1,7 @@
 """End-to-end test on an English emulator, with fake Gemini servers instead of a key.
 
     pip install websockets
-    python tools/e2e.py [--confirm-only | --bench-find | --bench-launch | --bench-planner] [--rtl] [folder for screenshots]
+    python tools/e2e.py [--confirm-only | --bench-find | --bench-launch | --bench-planner | --bench-chain] [--rtl] [folder for screenshots]
 
 Use --confirm-only with the current SideTest build for decisions, a resized target
 and manual takeover without the timeout drill.
@@ -9,6 +9,8 @@ Use --bench-find with vision enabled to compare 30 matched pairs of missing-labe
 searches on SideTest. Times include the local WebSocket and fake HTTP server.
 Use --bench-launch on API 33+ with the notification shortcut off and again on.
 Use --bench-planner on API 37 to compare 30 pairs of direct and delegated requests.
+Use --bench-chain to repeat the two-click Internet navigation check 30 times.
+Only fixed marker flags and a foreground category are reported on failure.
 Install matching debug and fixture builds. Dispatch-to-frame uses elapsed realtime
 on the emulator and measures buffer submission, not physical display or speech.
 The fixture declares notification access but never requests it. Start with it denied.
@@ -34,6 +36,7 @@ def options(argv):
     mode.add_argument("--bench-launch", action="store_true", help="Time 30 warm no-prompt launches")
     mode.add_argument("--bench-find", action="store_true", help="Compare exact and default find on SideTest")
     mode.add_argument("--bench-planner", action="store_true", help="Compare direct and delegated Settings navigation")
+    mode.add_argument("--bench-chain", action="store_true", help="Check 30 Settings to Internet action batches")
     mode.add_argument("--confirm-only", action="store_true", help="Only test SideTest confirmations and takeover")
     parser.add_argument("--rtl", action="store_true", help="Use Arabic Jusvoq confirmation layout")
     parser.add_argument("folder", nargs="?", type=pathlib.Path, default=pathlib.Path("build/emulator"))
@@ -66,6 +69,7 @@ TONE = base64.b64encode(b"".join(
 results = []
 planner_seen = []
 BENCH_PLANNER = False
+BENCH_CHAIN = False
 
 
 def adb(*a, timeout=None):
@@ -346,6 +350,58 @@ async def benchmark_find(start):
         report(not failures[exact] and calls[exact] == (0 if exact else 30), f"find exact={exact}", stats)
 
 
+def chain_foreground():
+    try:
+        windows = adb("shell", "dumpsys", "window", timeout=3)
+    except (OSError, subprocess.TimeoutExpired):
+        return "unknown"
+    match = re.search(rb"mCurrentFocus=Window\{\S+\s+u\d+\s+([^/\s]+)/([^\s}]+)", windows)
+    if not match:
+        return "unknown"
+    if match[1] != b"com.android.settings":
+        return "other"
+    activity = match[2].removeprefix(b"com.android.settings")
+    return {
+        b".Settings": "settings-root",
+        b".homepage.SettingsHomepageActivity": "settings-root",
+        b".Settings$NetworkDashboardActivity": "settings-network",
+        b".Settings$InternetSettingsActivity": "settings-internet",
+        b".SubSettings": "settings-subpage",
+    }.get(activity, "settings-other")
+
+
+async def check_internet_chain(start, wait_for_screen, label):
+    last = {}
+
+    def observed(screen):
+        last.update(root="Connected devices" in screen, network="Network & internet" in screen,
+                    internet="Internet" in screen, preferences="Network preferences" in screen,
+                    add="Add network" in screen)
+        return internet_controls(screen)
+
+    chain = await start("act", lines=['click @"Network & internet"', 'click @"Internet"'])
+    accepted = chain.get("ok") is True
+    done = chain.get("done")
+    complete = isinstance(done, list) and len(done) == 2
+    observed(chain.get("screen") or "")
+    if accepted and complete and await wait_for_screen(observed, 12):
+        report(True, label)
+        return
+    flags = " ".join(f"{key}={value}" for key, value in last.items())
+    report(False, label, f"foreground={chain_foreground()} accepted={accepted} complete={complete} {flags}")
+
+
+async def benchmark_chain(start, wait_for_screen, runs=30):
+    for index in range(1, runs + 1):
+        label = f"Internet chain {index}/{runs}"
+        home = await start("settings", target="home")
+        if home.get("ok") is not True or not await wait_for_screen(
+                lambda screen: "Network & internet" in screen and "Connected devices" in screen, 8):
+            report(False, label, f"foreground={chain_foreground()} ready=False")
+            continue
+        await check_internet_chain(start, wait_for_screen, label)
+
+
 async def benchmark_planner(start, notes, wait_for_screen, pairs=30):
     """Use the same starting activity, destination check and host clock in both paths."""
     samples = {False: [], True: []}
@@ -479,6 +535,12 @@ async def session(ws):
         DONE.set()
 
     ok = lambda r: r.get("ok") is True
+    if BENCH_CHAIN:
+        if not first:
+            raise RuntimeError("Reconnect invalidated chain checks")
+        await benchmark_chain(start, wait_for_screen)
+        await finish_call()
+        return
     if BENCH_PLANNER:
         if not first:
             raise RuntimeError("Reconnect invalidated planner benchmark")
@@ -547,9 +609,7 @@ async def session(ws):
     # act
     await step("open app", ok, "act", lines=['open "Settings"'])
     report(await wait_for_screen("Network & internet"), "Settings content ready")
-    chain = await start("act", lines=['click @"Network & internet"', 'click @"Internet"'])
-    report(ok(chain) and len(chain.get("done", [])) == 2 and await wait_for_screen(internet_controls, 12),
-           "chained text targets open the second page", chain.get("error"))
+    await check_internet_chain(start, wait_for_screen, "chained text targets open the second page")
     await step("back twice", lambda r: ok(r) and "Connected devices" in r["screen"], "act", lines=["press back", "press back"])
     await step("missing target fails and stops the batch", lambda r: not ok(r) and not r["done"], "act",
                lines=['click @"no such thing"', "press home"])
@@ -660,7 +720,7 @@ async def guarded(ws):
     try:
         await session(ws)
     except Exception as e:
-        report(False, f"stopped by {type(e).__name__}: {e}")
+        report(False, "chain checks interrupted" if BENCH_CHAIN else f"stopped by {type(e).__name__}: {e}")
         DONE.set()
 
 
@@ -684,7 +744,7 @@ async def main():
             start_call()
             await asyncio.wait_for(DONE.wait(), 130 if CONFIRM_ONLY else 650)
         finally:
-            if (CONFIRM_ONLY or BENCH_LAUNCH or BENCH_PLANNER) and (not DONE.is_set() or not all(results)):
+            if (CONFIRM_ONLY or BENCH_LAUNCH or BENCH_PLANNER or BENCH_CHAIN) and (not DONE.is_set() or not all(results)):
                 # Clear any pending prompt before another independent run.
                 adb("shell", "am", "force-stop", "app.jusvoq.android.debug")
             for p in ("8765", "8766"):
@@ -699,5 +759,6 @@ if __name__ == "__main__":
     BENCH_LAUNCH = args.bench_launch
     BENCH_FIND = args.bench_find
     BENCH_PLANNER = args.bench_planner
+    BENCH_CHAIN = args.bench_chain
     OUT, RTL, CONFIRM_ONLY = args.folder, args.rtl, args.confirm_only
     asyncio.run(main())
