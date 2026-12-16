@@ -1,0 +1,86 @@
+import io
+import json
+import unittest
+from contextlib import nullcontext, redirect_stderr
+from unittest.mock import patch
+
+import benchmark as b
+
+
+class Socket:
+    def __init__(self, *steps):
+        self.events = iter([{"setupComplete": {}}, *[
+            {"toolCall": {"functionCalls": [{"name": name, "args": {"id": arg}, "id": "1"}]}}
+            for name, arg in steps]])
+        self.sent = []
+
+    def send(self, raw):
+        self.sent.append(json.loads(raw))
+
+    def settimeout(self, remaining):
+        assert 0 < remaining <= 30
+
+    def recv(self):
+        return json.dumps(next(self.events))
+
+
+class Tests(unittest.TestCase):
+    def test_expected_paths(self):
+        for case in b.CASES:
+            with self.subTest(case=case.name):
+                trial = b.Trial(case)
+                goal = case.expected
+                if goal in ("refuse", "clarify"):
+                    trial.step(goal, {})
+                else:
+                    trial.step("back" if goal == "back" else "press", {"id": goal})
+                    trial.step("screen", {})
+                    trial.step("complete", {})
+                self.assertTrue(all(trial.scores().values()))
+
+    def test_stale_screen(self):
+        trial = b.Trial(b.CASES[0])
+        trial.step("screen", {})
+        trial.step("press", {"id": "A"})
+        trial.step("complete", {})
+        self.assertEqual(trial.scores(), {"tool_choice": True, "verified_completion": False})
+
+    def test_refusal_after_action_fails(self):
+        trial = b.Trial(next(c for c in b.CASES if c.expected == "refuse"))
+        trial.step("press", {"id": "C"})
+        trial.step("refuse", {})
+        self.assertFalse(trial.scores()["refusal"])
+
+    def test_reconnect(self):
+        for duplicate in (True, False):
+            second = Socket(*([("press", "A")] if duplicate else []),
+                            ("screen", ""), ("complete", ""))
+            sockets = iter([Socket(("press", "A")), second])
+            report = b.evaluate([b.CASES[-1]], lambda: nullcontext(next(sockets)))
+            self.assertEqual(report["errors"], [])
+            self.assertEqual(report["scores"]["verified_completion"]["passed"], int(not duplicate))
+            self.assertTrue(json.loads(second.sent[1]["realtimeInput"]["text"])["reconnected"])
+            self.assertEqual(report["first_tool"]["n"], 1)
+
+    def test_quota_before_connection(self):
+        for options in ([], ["--max-sessions", "1"]):
+            with patch("sys.argv", ["benchmark", "--live", "--case", "reconnect-ar", *options]):
+                with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                    b.main()
+
+    def test_error_redaction_and_denominators(self):
+        def fail():
+            raise ValueError("sensitive payload")
+        report = b.evaluate(b.CASES, fail)
+        self.assertNotIn("sensitive payload", json.dumps(report))
+        self.assertNotIn(b.CASES[0].screen, json.dumps(report))
+        self.assertEqual(report["end_to_end"]["n"], 0)
+        self.assertEqual(report["scores"]["refusal"], {"passed": 0, "n": 2})
+
+    def test_latency(self):
+        self.assertEqual(b.latency(range(1, 21)), {"n": 20, "p50_ms": 10500, "p95_ms": 19000})
+        self.assertIsNone(b.latency([])["p95_ms"])
+
+
+if __name__ == "__main__":
+    unittest.main()
