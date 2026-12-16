@@ -543,20 +543,39 @@ def chain_foreground():
     }.get(activity, "settings-other")
 
 
+def chain_press(receipt):
+    # Subtitles can include network names. Return only fixed categories.
+    if not isinstance(receipt, str) or not receipt.startswith('pressed "') or not receipt.endswith('"'):
+        return "other"
+    title = receipt[len('pressed "'):-1].partition(" · ")[0]
+    return {"Network & internet": "network", "Internet": "internet"}.get(title, "other")
+
+
 async def check_internet_chain(start, wait_for_screen, label):
     last = {}
-    samples = hidden = empty = missing = 0
+    samples = hidden = empty = missing = settings = 0
+    markers = {"preferences_only": 0, "add_only": 0, "both": 0, "neither": 0}
 
     def observed(screen):
-        nonlocal samples, hidden, empty, missing
+        nonlocal samples, hidden, empty, missing, settings
         samples += 1
+        settings += screen.startswith("app: com.android.settings\n")
         hidden += "(Private or hidden screen." in screen
         empty += "(no readable elements:" in screen
         missing += not screen
         last.update(root="Connected devices" in screen, network="Network & internet" in screen,
                     internet="Internet" in screen, preferences="Network preferences" in screen,
                     add="Add network" in screen)
-        return internet_controls(screen)
+        if internet_controls(screen):
+            markers["both"] += 1
+            return True
+        if last["preferences"]:
+            markers["preferences_only"] += 1
+        elif last["add"]:
+            markers["add_only"] += 1
+        else:
+            markers["neither"] += 1
+        return False
 
     def flags():
         return " ".join(f"{key}={value}" for key, value in last.items())
@@ -565,13 +584,16 @@ async def check_internet_chain(start, wait_for_screen, label):
     accepted = chain.get("ok") is True
     done = chain.get("done")
     complete = isinstance(done, list) and len(done) == 2
+    presses = ",".join(map(chain_press, done)) if complete else "incomplete"
     observed(chain.get("screen") or "")
     initial = flags()
     if accepted and complete and await wait_for_screen(observed, 12):
-        report(True, label)
+        report(True, label, f"presses={presses}")
         return True
+    counts = " ".join(f"{key}={value}" for key, value in markers.items())
     report(False, label, f"foreground={chain_foreground()} accepted={accepted} complete={complete} "
-           f"samples={samples} hidden={hidden} empty={empty} missing={missing} initial[{initial}] last[{flags()}]")
+           f"samples={samples} hidden={hidden} empty={empty} missing={missing} settings={settings} "
+           f"presses={presses} {counts} initial[{initial}] last[{flags()}]")
     return False
 
 

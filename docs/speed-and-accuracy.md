@@ -37,6 +37,8 @@ Keep both runs on the same emulator boot with the same installed APKs. Save the 
 
 On the disposable English API 37 emulator with the debug build and local fixture, run `python tools/e2e.py --bench-chain`. Each of 30 trials starts at the Settings root. The Internet page must expose both Network preferences and Add network together before the fixture sends two Back presses in one batch.
 
+Each outbound result reports the primary titles from the two action receipts as fixed categories. The expected pair is `network,internet`. A receipt identifies the chosen row. It cannot prove that navigation succeeded. If the destination check fails, the report counts observations with each marker alone, both together or neither, including the initial tool result. It also counts exact Settings package headers and hidden, empty or missing observations. These counts can overlap. Titles outside the allowlist, subtitles, network names and screen contents stay out of the report.
+
 The return check requires two completed actions and Connected devices in the immediate response. If it fails, the fixture samples the screen again after roughly 250 ms and one second. It records elapsed times, fixed marker flags and allowlisted foreground categories only. A later root marker helps distinguish a late frame from a persistent miss. It never changes the outcome or triggers another Back press.
 
 ## Replay speech corrections without a provider
