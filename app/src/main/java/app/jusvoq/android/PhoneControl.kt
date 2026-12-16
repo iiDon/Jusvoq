@@ -151,23 +151,29 @@ class PhoneControl : AccessibilityService() {
             it.root?.packageName == packageName
     }
 
-    private fun canCapture() = Call.active && !Call.access.readOnly && prefs.vision && !privateScreen() &&
+    private fun canCapture(owner: SessionAccess = Call.access) =
+        owner.canCaptureFor(Call.access, Call.active) && prefs.vision && !privateScreen() &&
         findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.isPassword != true
 
     /** Check on both sides of the asynchronous capture in case focus or consent changes. */
-    suspend fun screenshot(): Bitmap? {
-        repeat(5) {
-            currentCoroutineContext().ensureActive()
-            if (!canCapture()) return null
-            shoot()?.let { image ->
-                if (canCapture()) return image
-                image.recycle()
-                return null
+    internal suspend fun <T> withScreenshot(owner: SessionAccess, timeout: Long, consume: (Bitmap) -> T): T? =
+        withTimeoutOrNull(timeout) {
+            repeat(5) {
+                currentCoroutineContext().ensureActive()
+                if (!canCapture(owner)) return@withTimeoutOrNull null
+                shoot()?.let { image ->
+                    try {
+                        if (!canCapture(owner)) return@withTimeoutOrNull null
+                        val result = consume(image)
+                        return@withTimeoutOrNull result.takeIf { owner.canCaptureFor(Call.access, Call.active) }
+                    } finally {
+                        image.recycle()
+                    }
+                }
+                delay(180)
             }
-            delay(180)
+            null
         }
-        return null
-    }
 
     private suspend fun shoot(): Bitmap? = suspendCancellableCoroutine { cont ->
         takeScreenshot(Display.DEFAULT_DISPLAY, Dispatchers.Default.asExecutor(), object : TakeScreenshotCallback {
@@ -177,7 +183,7 @@ class PhoneControl : AccessibilityService() {
                     val hw = Bitmap.wrapHardwareBuffer(buffer, r.colorSpace)
                     try { hw?.copy(Bitmap.Config.ARGB_8888, false) } finally { hw?.recycle() }
                 }
-                cont.resume(copy)
+                cont.resume(copy) { _, dropped, _ -> dropped?.recycle() }
             }
 
             override fun onFailure(errorCode: Int) = cont.resume(null)
@@ -260,7 +266,7 @@ class PhoneControl : AccessibilityService() {
         val icon = Icons.node(n, density)
         if (p.box.width() < p.box.height() * 1.6f && icon == null) return p // already icon-shaped
         icon?.let { return Place(Rect().also(it::getBoundsInScreen), it, p.name, host = p.box, labelOwner = n) }
-        val found = withTimeoutOrNull(1500) { screenshot() }?.let { Icons.inPicture(it, p.box, density) }
+        val found = withScreenshot(Call.access, 1500) { Icons.inPicture(it, p.box, density) }
             ?: throw ActionFailed("no icon found inside \"${p.name.take(40)}\": use box #N, or circle X Y R")
         return Place(found, n, p.name, Rect(found).apply { offset(-p.box.left, -p.box.top) }, p.box)
     }

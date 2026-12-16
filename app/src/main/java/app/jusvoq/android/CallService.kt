@@ -431,8 +431,7 @@ class CallService : Service() {
                 continue
             }
             sampledAt = now
-            val shot = withTimeoutOrNull(3000) { PhoneControl.instance?.screenshot() } ?: continue
-            try {
+            PhoneControl.instance?.withScreenshot(access, 3000) { shot ->
                 val grid = FrameGate.Grid(shot.width, shot.height)
                 val pixels = IntArray(grid.columns * grid.rows)
                 val scaled = shot.scale(grid.columns, grid.rows)
@@ -442,11 +441,10 @@ class CallService : Service() {
                     if (scaled !== shot) scaled.recycle()
                 }
                 val sent = gate.offer(grid, pixels, force = ws !== sentOn) {
-                    socket === ws && ws.send(LiveProtocol.image(Agent.jpeg(shot)))
+                    val frame = LiveProtocol.image(Agent.jpeg(shot))
+                    socket === ws && access.canCaptureFor(Call.access, Call.active) && ws.send(frame)
                 }
                 if (sent) sentOn = ws
-            } finally {
-                shot.recycle()
             }
         }
     }
