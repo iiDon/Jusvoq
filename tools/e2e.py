@@ -30,6 +30,11 @@ def confirmation_x(allow, rtl):
     return .31 if allow != rtl else .69
 
 
+def internet_controls(screen):
+    # The emulator's access point can disappear. Verify the destination itself.
+    return "Network preferences" in screen and "Add network" in screen
+
+
 def confirmation_passed(result, previous, label, allow):
     before = "Picked: " + previous
     after = "Picked: " + label
@@ -180,7 +185,8 @@ async def session(ws):
     async def wait_for_screen(label, timeout=35):
         end = time.monotonic() + timeout
         while time.monotonic() < end:
-            if label in (await start("screen")).get("screen", ""):
+            screen = (await start("screen")).get("screen", "")
+            if (label(screen) if callable(label) else label in screen):
                 return True
             await asyncio.sleep(0.45)
         return False
@@ -190,7 +196,7 @@ async def session(ws):
     await step("open app", ok, "act", lines=['open "Settings"'])
     report(await wait_for_screen("Network & internet"), "Settings content ready")
     chain = await start("act", lines=['click @"Network & internet"', 'click @"Internet"'])
-    report(ok(chain) and len(chain.get("done", [])) == 2 and await wait_for_screen("AndroidWifi", 12),
+    report(ok(chain) and len(chain.get("done", [])) == 2 and await wait_for_screen(internet_controls, 12),
            "chained text targets open the second page", chain.get("error"))
     await step("back twice", lambda r: ok(r) and "Connected devices" in r["screen"], "act", lines=["press back", "press back"])
     await step("missing target fails and stops the batch", lambda r: not ok(r) and not r["done"], "act",
