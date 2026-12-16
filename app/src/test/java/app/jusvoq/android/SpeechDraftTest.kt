@@ -4,6 +4,23 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class SpeechDraftTest {
+    @Test fun classifiedSpeechPreservesOriginalTextAndCommandBoundaries() {
+        val stop = SpeechDraft.Prepared("  STOP   NOW! ")
+        assertTrue(stop.stop)
+        assertFalse(stop.repeat)
+        assertNull(stop.command)
+        val repeat = SpeechDraft.Prepared("مَرّة أخرى.")
+        assertTrue(repeat.repeat)
+        assertFalse(repeat.stop)
+        assertNull(repeat.command)
+        val raw = "  افتح  إعدادات الشاشة! "
+        val command = SpeechDraft.Prepared(raw)
+        assertEquals(raw, command.text)
+        assertEquals("settings display", command.command)
+        assertFalse(command.stop || command.repeat)
+        assertNull(QuickRequest.command(raw, guide = true))
+    }
+
     @Test fun onlyFinalCanReachDispatchAndOnlyOnce() {
         var now = 100L
         val draft = SpeechDraft { now }
