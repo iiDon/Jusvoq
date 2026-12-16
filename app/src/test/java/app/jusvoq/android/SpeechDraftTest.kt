@@ -4,6 +4,71 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class SpeechDraftTest {
+    private enum class Outcome { CORRECTION, REVISED_PARTIAL, QUALIFIER, BLANK, CANCEL }
+
+    @Test fun oneHundredBilingualCorrectionsAndCancellations() {
+        // Ten actionable partials per language, each followed by five recognition outcomes.
+        data class Phrase(
+            val en: String, val ar: String, val command: String? = null,
+            val stop: Boolean = false, val repeat: Boolean = false
+        )
+        val phrases = listOf(
+            Phrase("go home", "ارجع للشاشة الرئيسية", "press home"),
+            Phrase("open settings", "افتح الإعدادات", "settings home"),
+            Phrase("open display settings", "افتح إعدادات الشاشة", "settings display"),
+            Phrase("open battery settings", "افتح إعدادات البطارية", "settings battery"),
+            Phrase("open Bluetooth settings", "افتح إعدادات البلوتوث", "settings bluetooth"),
+            Phrase("open Wi-Fi settings", "افتح إعدادات الواي فاي", "settings wifi"),
+            Phrase("scroll up", "مرر فوق", "scroll up"),
+            Phrase("scroll down", "مرر تحت", "scroll down"),
+            Phrase("STOP NOW!", "وَقّف!", stop = true),
+            Phrase("one more time", "مَرّة أخرى.", repeat = true)
+        )
+        var trials = 0
+        for (arabic in listOf(false, true)) {
+            fun Phrase.text() = if (arabic) ar else en
+            phrases.forEachIndexed { index, original ->
+                val early = original.text()
+                val corrected = phrases[(index + 1) % phrases.size]
+                val revised = corrected.text()
+                for (outcome in Outcome.entries) {
+                    val case = "$early / $outcome"
+                    trials++
+                    var clockReads = 0
+                    val draft = SpeechDraft { (++clockReads).toLong() }
+                    draft.partial(early.substringBefore(' '))
+                    draft.partial(early)
+                    draft.partial(early)
+                    if (outcome == Outcome.REVISED_PARTIAL) draft.partial(revised)
+                    assertEquals(case, 0, clockReads)
+
+                    if (outcome == Outcome.CANCEL || outcome == Outcome.BLANK) {
+                        if (outcome == Outcome.CANCEL) draft.cancel() else assertNull(case, draft.finish("  "))
+                        draft.partial(revised)
+                        assertNull(case, draft.finish(early))
+                        assertNull(case, draft.finish(revised))
+                        continue
+                    }
+
+                    val qualified = outcome == Outcome.QUALIFIER
+                    val text = if (qualified) early + (if (arabic) " بكرة" else " tomorrow") else revised
+                    val final = checkNotNull(draft.finish(text)) { case }
+                    assertEquals(case, text, final.request.text)
+                    assertEquals(case, outcome == Outcome.REVISED_PARTIAL, final.reused)
+                    assertEquals(case, if (qualified) null else corrected.command, final.request.command)
+                    assertEquals(case, !qualified && corrected.stop, final.request.stop)
+                    assertEquals(case, !qualified && corrected.repeat, final.request.repeat)
+                    var reports = 0
+                    repeat(2) { final.firstDispatch { _, _ -> reports++ } }
+                    assertEquals(case, 1, reports)
+                    assertNull(case, draft.finish(early))
+                    assertNull(case, draft.finish(text))
+                }
+            }
+        }
+        assertEquals(100, trials)
+    }
+
     @Test fun classifiedSpeechPreservesOriginalTextAndCommandBoundaries() {
         val stop = SpeechDraft.Prepared("  STOP   NOW! ")
         assertTrue(stop.stop)
