@@ -102,6 +102,47 @@ class ProviderParityTest {
         assertEquals("scroll down\nمرحبا", fragments.joinToString(""))
     }
 
+    @Test fun plannerLinesPreserveEverySplitAndEmitAtEachNewline() {
+        val expected = listOf("", "scroll down\r", " ", "note \"مرحبًا 👋\"", "", "press home")
+        val text = expected.joinToString("\n")
+        // Include splits inside CRLF and between UTF-16 surrogate halves.
+        for (split in 0..text.length) {
+            val lines = mutableListOf<String>()
+            val commands = PlannerLines { lines += it }
+            val prefix = text.take(split)
+            commands.append(prefix)
+            commands.append("")
+            assertEquals("split $split", expected.take(prefix.count { it == '\n' }), lines)
+            commands.append(text.drop(split))
+            assertEquals("split $split", expected.dropLast(1), lines)
+            commands.finish()
+            commands.finish()
+            assertEquals("split $split", expected, lines)
+        }
+    }
+
+    @Test fun plannerLinesHandleTinyFragmentsThenManyLinesInOneChunk() {
+        val commands = PlannerLines { fragments += it }
+        val longLine = "مرحبا".repeat(4096)
+        for (ch in longLine) commands.append(ch.toString())
+        assertTrue(fragments.isEmpty())
+        val batch = List(2048) { "note \"$it\"" }
+        commands.append(batch.joinToString("\n", prefix = "\n", postfix = "\n  \t"))
+        assertEquals(listOf(longLine) + batch, fragments)
+        commands.finish()
+        assertEquals(listOf(longLine) + batch, fragments)
+    }
+
+    @Test fun plannerLinesStopImmediatelyWhenTheConsumerThrows() {
+        val commands = PlannerLines {
+            fragments += it
+            if (it == "stop") throw ActionFailed("stopped")
+        }
+        commands.append("scroll ")
+        assertThrows(ActionFailed::class.java) { commands.append("up\nstop\npress home\n") }
+        assertEquals(listOf("scroll up", "stop"), fragments)
+    }
+
     @Test fun inBandQuotaAfterACompletedLineNeverRestarts() {
         val quota = """data: {"error":{"code":429}}""" + "\n\n"
         val completed = mutableListOf<String>()
