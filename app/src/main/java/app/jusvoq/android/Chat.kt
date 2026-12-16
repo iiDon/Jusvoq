@@ -135,10 +135,11 @@ internal class Chat(
         do {
             val heard = ArrayList<Said>()
             val done = ArrayList<String>()
+            val guard = agent.chatGuard()
             var reply = ""
             try {
                 phase(Phase.Listening, Phase.Acting)
-                reply = turn(heard, done)
+                reply = turn(heard, done, guard)
             } catch (e: CancellationException) {
                 done += "stopped by the user before it was finished"
                 throw e
@@ -148,13 +149,13 @@ internal class Chat(
                 reply = if (prefs.english) "Request failed. Check the provider settings." else "صار خطأ: ${e.javaClass.simpleName}"
             } finally {
                 phase(Phase.Acting, Phase.Listening)
-                withContext(NonCancellable) { keep(heard, done, reply) }
+                withContext(NonCancellable) { keep(heard, done, reply, guard) }
             }
         } while (!rest())
     }
 
     /** One request from start to end: think, act, look, until the model writes its answer. */
-    private suspend fun turn(heard: MutableList<Said>, done: MutableList<String>): String {
+    private suspend fun turn(heard: MutableList<Said>, done: MutableList<String>, guard: ReadOnlyTurn?): String {
         fun dispatch() {
             if (BuildConfig.DEBUG) heard.lastOrNull()?.speech?.firstDispatch { ms, reused ->
                 android.util.Log.d("Jusvoq", "Speech final to first tool: ${ms}ms, prepared=$reused")
@@ -203,7 +204,8 @@ internal class Chat(
         val before = if (readOnly) emptyList() else history()
         for (step in 1..40) {
             val revision = pendingEnd.snapshot()
-            val out = brain.chat(system, before + now, tools, agent.picture())
+            val out = brain.chat(system, before + now, tools, agent.picture(), guard)
+            guard?.requireCurrent()
             // A correction during inference supersedes every pending tool, including hang-up.
             if (corrected()) {
                 val updated = JSONArray()
@@ -251,9 +253,11 @@ internal class Chat(
         }
     }
 
-    private suspend fun keep(heard: List<Said>, done: List<String>, reply: String) {
+    private suspend fun keep(heard: List<Said>, done: List<String>, reply: String, guard: ReadOnlyTurn?) {
         val said = heard.mapNotNull { s -> runCatching { withTimeoutOrNull(4000) { s.text.await() } }.getOrNull() }
             .filter { it.isNotBlank() }.joinToString(" ")
+        // Waiting for a transcription can outlive the protected window.
+        if (guard?.valid() == false) return
         val silent = reply.isBlank() || SILENT in reply
         if (silent && (said.isEmpty() || done.isEmpty())) return
         val did = if (done.isEmpty()) "" else "(what you did: " + done.takeLast(12).joinToString("; ") + ") "

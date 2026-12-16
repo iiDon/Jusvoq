@@ -44,6 +44,18 @@ class Agent(
 ) {
     private val access = Call.access
     internal val readOnly = access.readOnly
+
+    internal fun chatGuard(): ReadOnlyTurn? {
+        if (!readOnly) return null
+        return ReadOnlyTurn(access, { Call.access.takeIf { Call.active } }) {
+            try {
+                PhoneControl.instance?.takeUnless { it.isLocked() }?.privateEpoch
+            } catch (_: RuntimeException) {
+                null
+            }
+        }
+    }
+
     private class Task(val id: Int, val text: String, var state: String)
 
     private val hands = Mutex() // one thing at a time, like a person's finger

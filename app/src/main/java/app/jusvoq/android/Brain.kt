@@ -88,10 +88,13 @@ class Brain(http: OkHttpClient, private val prefs: Prefs, private val base: Stri
     }
 
     /** One step of a conversation with tools. Old screens are dropped; the newest one comes with its picture. */
-    suspend fun chat(system: String, turns: List<Turn>, tools: JSONArray, jpeg: String?): Turn {
+    internal suspend fun chat(
+        system: String, turns: List<Turn>, tools: JSONArray, jpeg: String?, guard: ReadOnlyTurn?,
+    ): Turn {
         if (adapter != null) {
             val frame = jpeg.takeIf { prefs.vision }
             val payload = request(system, turns, tools, frame, adapter.model)
+            guard?.requireCurrent()
             return Turn(adapter.complete(http, payload, prefs), adapter.model)
         }
         var last: Busy? = null
@@ -103,7 +106,11 @@ class Brain(http: OkHttpClient, private val prefs: Prefs, private val base: Stri
             try {
                 val from = android.os.SystemClock.elapsedRealtime()
                 val content = try {
-                    kotlinx.coroutines.withTimeoutOrNull(wait) { once(model, request(system, turns, tools, jpeg, model)) } ?: throw Busy("model $model took too long")
+                    kotlinx.coroutines.withTimeoutOrNull(wait) {
+                        val payload = request(system, turns, tools, jpeg, model)
+                        guard?.requireCurrent()
+                        once(model, payload)
+                    } ?: throw Busy("model $model took too long")
                 } catch (e: Busy) {
                     resting[model] = android.os.SystemClock.elapsedRealtime() + if (e.limit) 10 * 60_000 else 2 * 60_000
                     trace("$model: ${e.message} after ${android.os.SystemClock.elapsedRealtime() - from} ms")
