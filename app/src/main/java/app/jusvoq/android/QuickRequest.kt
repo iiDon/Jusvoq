@@ -30,7 +30,7 @@ internal object QuickRequest {
     // A comma alone can separate words in a transcript. Never accept joined words.
     private const val separator = "(?:[,،] ?| )"
     private val correction = Regex(
-        """(?:^|[ .,،—-])(?:(?:(?:actually|no)$separator)?i meant?|(?:لا$separator)?(?:قصدي|اقصد))$"""
+        """(?:^|[ .…,،—-])(?:(?:(?:actually|no)$separator)?i meant?|(?:لا$separator)?(?:قصدي|اقصد))$"""
     )
     // A completed replacement needs an explicit correction. "لا أقصد" can also negate a page.
     private val replacement = Regex("""(?:[.,،] ?| )(?:(?:no|actually)${separator}i meant|لا${separator}قصدي) """)
@@ -42,7 +42,7 @@ internal object QuickRequest {
         ) return false
         // Only a standalone cue or a complete shortcut followed by one. Leave prose to the model.
         val cue = correction.find(text) ?: return false
-        val original = text.take(cue.range.first).trimEnd(' ', '.', ',', '،', '—', '-')
+        val original = text.take(cue.range.first).trimEnd(' ', '.', '…', ',', '،', '—', '-')
         return original.isEmpty() || original in repeats || commandFor(original) != null
     }
 
