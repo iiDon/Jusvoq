@@ -32,6 +32,8 @@ internal class SystemSpeech(
         },
         destroy = SpeechRecognizer::destroy,
         now = android.os.SystemClock::elapsedRealtime,
+        // Some recognizers deliver a final or error without onEndOfSpeech.
+        onInputEnded = { Call.level.value = 0f },
     )
     private var voice: TextToSpeech? = null
     private var closed = false
@@ -132,7 +134,6 @@ internal class SystemSpeech(
     private fun pauseInput() {
         main.removeCallbacks(listenAgain)
         if (cycles.draft != null) cycles.interrupt()
-        Call.level.value = 0f
     }
 
     fun interrupt() {

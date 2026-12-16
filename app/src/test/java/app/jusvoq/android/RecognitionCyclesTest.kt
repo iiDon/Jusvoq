@@ -11,6 +11,7 @@ class RecognitionCyclesTest {
     }
 
     private val inputs = mutableListOf<Input>()
+    private var meter = 0f
     private val cycles = RecognitionCycles(
         create = { Input().also { inputs.add(it) } },
         destroy = {
@@ -18,11 +19,26 @@ class RecognitionCyclesTest {
             it.destroyed = true
         },
         now = { 0L },
+        onInputEnded = { meter = 0f },
     )
 
     private fun listen(): Input {
         cycles.start { device, cycle -> device.listener = cycle }
         return inputs.last()
+    }
+
+    @Test fun terminalCallbackClearsOnlyItsOwnMeterWithoutEndOfSpeech() {
+        val first = listen().listener
+        meter = .7f
+        assertTrue(cycles.complete(first))
+        assertEquals(0f, meter, 0f)
+        val current = listen().listener
+        meter = .9f
+        assertFalse(cycles.complete(first))
+        assertEquals(.9f, meter, 0f)
+        cycles.interrupt()
+        assertEquals(0f, meter, 0f)
+        assertFalse(cycles.complete(current))
     }
 
     @Test fun lateCallbacksAfterRapidMuteAndResumeCannotFinishTheNewRequest() {
