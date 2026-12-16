@@ -107,6 +107,28 @@ def exercise(server, rounds, *, saver_only=False):
             if index:
                 samples[lang].append(ms)
             previous = current
+    # Mute interrupts the About phone draft. Its late result must leave Display intact.
+    if not saver_only:
+        for lang in samples:
+            adb("shell", "am", "start", "-W", "-n", SIDE)
+            assert SIDE.encode() in focus(), "fixture unavailable"
+            for name in ("partial-" + lang, "mute-cycle", "stable-" + lang, "late-final-" + lang):
+                assert event(name), f"replay rejected {name}"
+                if name == "mute-cycle":
+                    assert idle(), "draft survived mute"
+                assert SIDE.encode() in focus(), f"unexpected navigation after {name}"
+                verify_change(previous, dispatches(), final=False)
+                assert not server.hit.is_set(), "unexpected HTTP connection"
+                assert fixture_notifications_denied(), "fixture permission changed"
+            assert event("final-" + lang)
+            wait(idle)
+            wait(display)
+            current = dispatches()
+            verify_change(previous, current, final=True)
+            assert current[-1][2], "fresh draft lost after stale final"
+            assert not server.hit.is_set(), "unexpected HTTP connection"
+            assert fixture_notifications_denied(), "fixture permission changed"
+            previous = current
     # Keep destination checks outside the Display latency distribution.
     destinations = (
             ("partial", "network", b"NetworkDashboardActivity"),
@@ -172,6 +194,7 @@ def main(rounds, *, saver_only=False):
         p50, p95 = (times[math.ceil(rounds * q) - 1] for q in (.5, .95))
         print(f"{lang} corrected final to first dispatch n={rounds} p50={p50}ms p95={p95}ms")
     print(f"{4 * rounds} trials passed, zero failures, premature dispatches, fixture grants or HTTP connections")
+    print("2/2 mute cycles rejected late results and reused the fresh Display draft")
     print("6/6 corrected network and keyboard destinations passed without HTTP connections")
 
 

@@ -4,6 +4,10 @@ package app.jusvoq.android
 internal class SpeechReplay(private val chat: Chat) {
     private val cycles = RecognitionCycles({ Unit }, {}, android.os.SystemClock::elapsedRealtime)
 
+    private var retired: SpeechDraft? = null
+
+    fun interrupt() = cycles.interrupt()
+
     fun accept(event: String): Boolean {
         if (chat.busy || Call.state.value.muted) return false
         if (event == "idle") return cycles.draft == null
@@ -32,6 +36,26 @@ internal class SpeechReplay(private val chat: Chat) {
                         else -> "Open about phone"
                     })
                 }
+            }
+            "mute-cycle" -> {
+                val previous = cycles.draft ?: return false
+                val before = Call.state.value
+                // Both transitions run on main before a conflated observer can resume.
+                CallService.mute(true)
+                val muted = Call.state.value.muted
+                CallService.mute(false)
+                val after = Call.state.value
+                if (!muted || after.muted || after.micGeneration != before.micGeneration + 2 ||
+                    cycles.draft != null) return false
+                retired = previous
+            }
+            "late-final-en", "late-final-ar" -> {
+                val previous = retired ?: return false
+                val current = cycles.draft ?: return false
+                retired = null
+                val stale = if (arabic) "افتح حول الهاتف" else "Open about phone"
+                return !cycles.complete(previous) && previous.finish(stale) == null &&
+                    cycles.draft === current
             }
             "cancel" -> {
                 val cycle = cycles.draft ?: return false
