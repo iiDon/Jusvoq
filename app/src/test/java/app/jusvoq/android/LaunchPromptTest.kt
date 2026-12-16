@@ -6,6 +6,15 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LaunchPromptTest {
+    @Test fun launchProbesAreBrieflyFasterAndBoundedByTheDeadline() {
+        assertEquals(25L, launchProbeDelay(0))
+        assertEquals(1L, launchProbeDelay(199))
+        assertEquals(100L, launchProbeDelay(200))
+        assertEquals(1L, launchProbeDelay(11999))
+        assertEquals(0L, launchProbeDelay(12000))
+        assertEquals(0L, launchProbeDelay(12020))
+    }
+
     @Test fun readyContentStopsIdlePollingButLeavesTimeForControllerVerification() {
         val window = LaunchWindow(5000L, firstContent = 5000L)
         for (settled in 250L..700L) {

@@ -198,15 +198,18 @@ class LaunchBenchmarkTest(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(RuntimeError):
                 e2e.frame_delay(events, 90)
 
-    def test_launch_observation_requires_the_requested_branch(self):
-        events = [(b"dispatch", 100), (b"commit", 200), (b"settled", 300), (b"checked", 12000300)]
-        self.assertEqual(12, e2e.observation_delay(events, 90, True))
-        self.assertEqual(0, e2e.observation_delay(events[:-1] + [(b"skipped", 300)], 90, False))
-        for bad in [events[:-1], events + events, events[:-1] + [(b"checked", 200)]]:
+    def test_launch_requires_verified_content_and_the_requested_branch(self):
+        events = [(b"dispatch", 100), (b"probe", 110), (b"commit", 120),
+                  (b"probe", 150), (b"ready", 2000100), (b"settled", 3000000), (b"checked", 15000000)]
+        self.assertEqual((2, 2, 12), e2e.launch_timings(events, 90, True))
+        self.assertEqual((2, 2, 0), e2e.launch_timings(events[:-1] + [(b"skipped", 3000000)], 90, False))
+        for bad in [events[:-1], events + events, events[:-1] + [(b"checked", 200)],
+                    events[:1] + events[4:], events[:4] + events[5:], events[:5] + events[4:],
+                    events[:4] + [(b"ready", 125)] + events[5:]]:
             with self.assertRaises(RuntimeError):
-                e2e.observation_delay(bad, 90, True)
+                e2e.launch_timings(bad, 90, True)
         with self.assertRaises(RuntimeError):
-            e2e.observation_delay(events, 90, False)
+            e2e.launch_timings(events, 90, False)
 
     def fixture(self, *args):
         command = " ".join(args)
@@ -237,8 +240,11 @@ class LaunchBenchmarkTest(unittest.IsolatedAsyncioTestCase):
     async def test_excludes_warmup_and_counts_wrong_destinations(self):
         good = {"ok": True, "screen": "Stores"}
         launch = AsyncMock(side_effect=[good, {"ok": True, "screen": "Home"}] + [good]*29)
-        with patch.object(e2e, "frame_delay", return_value=42), patch.object(e2e, "adb", self.fixture), \
-                patch.object(e2e, "observation_delay", return_value=12), \
+        old = [(b"commit", 90)]
+        current = old + [(b"dispatch", 100), (b"probe", 120), (b"ready", 3000100),
+                         (b"commit", 4000100), (b"settled", 5000000), (b"checked", 17000000)]
+        with patch.object(e2e, "launch_events", side_effect=[[], []] + [old, current]*29), \
+                patch.object(e2e, "adb", self.fixture), \
                 patch.object(e2e, "require_fixture"), \
                 patch.object(e2e.asyncio, "sleep", AsyncMock()), patch.object(e2e, "report") as report:
             await e2e.benchmark_launch(launch)
@@ -246,6 +252,7 @@ class LaunchBenchmarkTest(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(report.call_args.args[0])
         self.assertIn("watch=True n=29 failures=1", report.call_args.args[2])
         self.assertIn("observation_p95=12.0ms", report.call_args.args[2])
+        self.assertIn("verified_p95=3.0ms probes_p95=1", report.call_args.args[2])
 
     async def test_missing_pid_is_distinct_from_a_process_restart(self):
         for values, error in [([b""]*3, "PID unavailable"), ([b"42", b"", b"43"], "restarted")]:
