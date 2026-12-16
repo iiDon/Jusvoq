@@ -1,5 +1,6 @@
 package app.jusvoq.android
 
+import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.BlurMaskFilter
 import android.graphics.Canvas
@@ -48,6 +49,7 @@ class Place(var box: Rect, val node: AccessibilityNodeInfo?, val name: String = 
 class Board(context: Context) : View(context) {
     private class Mark(val ink: Ink, val places: List<Place>) {
         val born = SystemClock.uptimeMillis()
+        var animate = ValueAnimator.areAnimatorsEnabled()
         var length = 1f // of the drawn path, in px
         var side = -1 // where the label went, chosen once so it never hops around
         var corner = -1 // where the arrow starts, likewise
@@ -150,7 +152,9 @@ class Board(context: Context) : View(context) {
 
     /** Ink runs at the asked speed; outlines and arrows take about the time a hand would. */
     private fun drawTime(m: Mark): Long =
-        if (m.ink.shape in INK) (m.length / d / m.ink.speed * 1000).toLong() else (m.length / d * 0.9f).toLong().coerceIn(320, 700)
+        if (!m.animate) 0L
+        else if (m.ink.shape in INK) (m.length / d / m.ink.speed * 1000).toLong()
+        else (m.length / d * 0.9f).toLong().coerceIn(320, 700)
 
     private fun ease(t: Float) = t.coerceIn(0f, 1f).let { if (it < 0.5f) 4 * it * it * it else 1 - (2 - 2 * it).let { q -> q * q * q } / 2 }
 
@@ -164,22 +168,26 @@ class Board(context: Context) : View(context) {
 
     override fun onDraw(c: Canvas) {
         val now = SystemClock.uptimeMillis()
+        val animate = ValueAnimator.areAnimatorsEnabled()
         var moving = false
         for (m in marks) {
-            val left = if (m.ink.keep) 1f else ((LIFE_MS + drawTime(m) - (now - m.born)) / 500f).coerceIn(0f, 1f)
+            if (!animate) m.animate = false
+            val left = if (m.ink.keep || !m.animate) 1f else ((LIFE_MS + drawTime(m) - (now - m.born)) / 500f).coerceIn(0f, 1f)
             if (left < 1f) moving = true
             val layer = if (left < 1f) c.saveLayerAlpha(0f, 0f, width.toFloat(), height.toFloat(), (left * 255).toInt()) else -1
-            for (p in m.places) if (glide(p)) moving = true
+            for (p in m.places) {
+                if (!m.animate) p.box = p.goal else if (glide(p)) moving = true
+            }
             val age = now - m.born
             current = m
             val drawn = if (m.ink.shape in TAGS) 0L else drawTime(m)
-            labelIn = ease((age - drawn * 0.7f) / 220f)
+            labelIn = if (m.animate) ease((age - drawn * 0.7f) / 220f) else 1f
             if (paint(c, m, age)) moving = true
             if (labelIn < 1f) moving = true
             current = null
             if (layer >= 0) c.restoreToCount(layer)
         }
-        val next = pointer.draw(c, now)
+        val next = pointer.draw(c, now, animate)
         if (next == 0L) moving = true else if (next > 0) { removeCallbacks(later); postDelayed(later, next) }
         if (caption.isNotBlank()) {
             val shown = if (caption.length > 130) "…" + caption.takeLast(130) else caption
@@ -244,7 +252,7 @@ class Board(context: Context) : View(context) {
             }
             "step" -> {
                 // Pinned to the element's left edge, like a margin number, with a small pop.
-                val k = (age / 220f).coerceIn(0f, 1f)
+                val k = if (m.animate) (age / 220f).coerceIn(0f, 1f) else 1f
                 val r = 14 * d * (if (k < 0.7f) 0.6f + 0.48f * k / 0.7f else 1.08f - 0.08f * (k - 0.7f) / 0.3f)
                 val x = (if (p.node != null) p.box.left - 4 * d else p.x).coerceIn(19 * d, width - 19 * d)
                 val y = p.y.coerceIn(19 * d, height - 19 * d)
@@ -311,7 +319,7 @@ class Board(context: Context) : View(context) {
     private fun stroke(c: Canvas, m: Mark, path: Path, age: Long): Boolean {
         val measure = PathMeasure(path, false)
         m.length = measure.length
-        val t = age / drawTime(m).toFloat().coerceAtLeast(1f)
+        val t = if (m.animate) age / drawTime(m).toFloat().coerceAtLeast(1f) else 1f
         val seen = if (t >= 1f) m.length else m.length * (if (m.ink.shape in INK) t else ease(t))
         val part = if (seen >= m.length) path else Path().also { measure.getSegment(0f, seen, it, true) }
         if (seen < m.length && m === marks.lastOrNull() && measure.getPosTan(seen, tip, null)) pointer.hold(tip[0], tip[1]) // the pen in its hand
