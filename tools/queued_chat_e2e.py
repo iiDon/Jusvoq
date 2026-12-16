@@ -5,7 +5,9 @@ typed chat without microphone input, stored credentials or external requests.
 """
 import json
 import queue
+import shlex
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from e2e import adb
@@ -41,17 +43,21 @@ class Planner(BaseHTTPRequestHandler):
 
 
 def ask(text):
-    adb("shell", "am", "broadcast", "-a", "app.jusvoq.android.ASK", "-p", APP, "--es", "text", text)
+    adb("shell", "am", "broadcast", "-a", "app.jusvoq.android.ASK", "-p", APP, "--es", "text", shlex.quote(text))
 
 
 def exercise(server):
     pid = start_fixture()
-    for correct in (False, True):
+
+    def begin_batch():
         adb("shell", "am", "start", "-W", "-n", SIDE)
         assert SIDE.encode() in focus()
         ask("fixture-batch")
         server.requests.get(timeout=10)
         wait(display)
+
+    for correct in (False, True):
+        begin_batch()
         if correct:
             ask("fixture-correction")
         changed, ok, count, rejected = server.results.get(timeout=15)
@@ -63,6 +69,16 @@ def exercise(server):
             assert not changed and ok is True and count == 3 and not rejected
             assert b"com.android.settings.Settings$MyDeviceInfoActivity" in focus()
         assert server.requests.empty() and server.results.empty()
+        assert adb("shell", "pidof", APP).decode().strip() == pid
+
+    for correction in ("Open Battery settings, no, I meant…", "افتح إعدادات البطارية، لا، قصدي…"):
+        begin_batch()
+        ask(correction)
+        wait(idle)
+        # Wait past the original 2500 ms delay to catch a late action or retry.
+        time.sleep(3)
+        assert display(), "an unfinished correction allowed navigation"
+        assert server.requests.empty() and server.results.empty(), "unexpected provider follow-up"
         assert adb("shell", "pidof", APP).decode().strip() == pid
 
 
@@ -82,7 +98,7 @@ def main():
             adb("reverse", "--remove", "tcp:8766")
             server.shutdown()
     assert before == memory_state(), "unexpected persistent write"
-    print("2/2 chat batch checks passed")
+    print("4/4 chat batch checks passed")
 
 
 if __name__ == "__main__":
