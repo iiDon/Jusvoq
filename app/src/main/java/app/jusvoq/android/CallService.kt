@@ -74,7 +74,7 @@ class CallService : Service() {
         }
         val chatFixture = test == CHAT_FIXTURE
         val speechFixture = test == SPEECH_FIXTURE
-        if ((chatFixture && prefs.restrictedPackage != "com.android.settings") ||
+        if ((chatFixture && prefs.restrictedPackage !in setOf("com.android.settings", "app.jusvoq.fixture")) ||
             (speechFixture && (prefs.guide || prefs.preview || prefs.restrictedPackage != null))) {
             stopSelf()
             return START_NOT_STICKY

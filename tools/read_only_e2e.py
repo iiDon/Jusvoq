@@ -32,24 +32,26 @@ def memory_state():
     return sorted(rows)
 
 
+EDITOR = "app.jusvoq.fixture/app.jusvoq.fixture.KeyboardTest"
+
+
+async def expect_keyboard(shown):
+    for _ in range(20):
+        state = adb("shell", "dumpsys", "input_method", timeout=3)
+        marker = b"mInputShown=true" if shown else b"mInputShown=false"
+        if marker in state:
+            await asyncio.sleep(.5)
+            assert marker in adb("shell", "dumpsys", "input_method", timeout=3)
+            focus = adb("shell", "dumpsys", "window").split(b"mCurrentFocus=")[-1][:180]
+            assert b"app.jusvoq.fixture/" in focus and b"KeyboardTest" in focus, "editor lost focus"
+            return
+        await asyncio.sleep(.2)
+    raise AssertionError("unexpected keyboard state")
+
+
 async def keyboard_boundary(ask):
-    component = "app.jusvoq.fixture/app.jusvoq.fixture.KeyboardTest"
-
-    async def expect_keyboard(shown):
-        for _ in range(20):
-            state = adb("shell", "dumpsys", "input_method", timeout=3)
-            marker = b"mInputShown=true" if shown else b"mInputShown=false"
-            if marker in state:
-                await asyncio.sleep(.5)
-                assert marker in adb("shell", "dumpsys", "input_method", timeout=3)
-                focus = adb("shell", "dumpsys", "window").split(b"mCurrentFocus=")[-1][:180]
-                assert b"app.jusvoq.fixture/" in focus, "editor lost focus"
-                return
-            await asyncio.sleep(.2)
-        raise AssertionError("unexpected keyboard state")
-
     adb("shell", "am", "force-stop", "app.jusvoq.fixture")
-    adb("shell", "am", "start", "-W", "-n", component)
+    adb("shell", "am", "start", "-W", "-n", EDITOR)
     await expect_keyboard(True)
     assert (await ask("screen")).get("screen") == "Screen unavailable"
     assert (await ask("act", lines=["press back"])).get("ok") is False

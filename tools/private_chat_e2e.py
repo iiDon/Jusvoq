@@ -2,8 +2,12 @@
 
 Install the matching debug APK and SideTest. Select Android Settings as the
 only allowed app. Use python tools/private_chat_e2e.py with no credentials.
+For --keyboard, select only Jusvoq fixture and enable the software keyboard.
+The fixture opens an empty editor. No typing or credentials are required.
 Only pass counts are printed. No screen data is recorded.
 """
+import argparse
+import asyncio
 import json
 import queue
 import threading
@@ -11,10 +15,12 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from e2e import adb, start_call
-from read_only_e2e import memory_state, selected_split
+from read_only_e2e import EDITOR, expect_keyboard, memory_state, selected_split
 
 
 APP = "app.jusvoq.android.debug"
+SETTINGS_MARKER = "Network & internet"
+EDITOR_MARKER = "Keyboard fixture marker"
 
 
 class Chat(BaseHTTPRequestHandler):
@@ -53,12 +59,15 @@ def replies(pid):
     return raw.splitlines().count(b"reply")
 
 
-def inspect(payload, visible):
+def inspect(payload, visible, marker=SETTINGS_MARKER):
     tools = payload["tools"][0]["functionDeclarations"]
     assert {t["name"] for t in tools} == {"screen", "end_call"}, "unexpected tools"
     wire = json.dumps(payload, ensure_ascii=False)
     assert all(x not in wire for x in ("Stores", "Picked:", "inline_data", "inlineData", "image/jpeg"))
-    assert ("Network & internet" in wire) == visible, "wrong observation scope"
+    assert (marker in wire) == visible, "wrong observation scope"
+    assert all(other not in wire for other in (EDITOR_MARKER, SETTINGS_MARKER) if other != marker)
+    if not visible:
+        assert "Fixture editor" not in wire
     assert ("Screen unavailable" in wire) != visible, "missing availability evidence"
 
 
@@ -73,12 +82,12 @@ def wait_for_focus(marker):
     raise AssertionError("expected window did not gain focus")
 
 
-def probe(server, text, visible):
+def probe(server, text, visible, marker=SETTINGS_MARKER):
     adb("shell", "am", "broadcast", "-a", "app.jusvoq.android.ASK", "-p", APP,
         "--es", "text", text)
     payload, release, _ = server.calls.get(timeout=12)
     try:
-        inspect(payload, visible)
+        inspect(payload, visible, marker)
         if not visible:
             # An exact match excludes arbitrary unrelated text, even if a
             # request also contains the expected unavailable marker.
@@ -90,6 +99,39 @@ def probe(server, text, visible):
         release.put(200)
     time.sleep(1)
     assert server.calls.empty(), "unexpected retry"
+
+
+def keyboard_boundary(server, pid):
+    adb("shell", "am", "force-stop", "app.jusvoq.fixture")
+    adb("shell", "am", "start", "-W", "-n", EDITOR)
+    asyncio.run(expect_keyboard(True))
+    adb("shell", "input", "keyevent", "KEYCODE_BACK")
+    asyncio.run(expect_keyboard(False))
+    count = replies(pid)
+    for status in (503, 200):
+        adb("shell", "am", "broadcast", "-a", "app.jusvoq.android.ASK", "-p", APP,
+            "--es", "text", "fixtureBeforeKeyboard" + str(status))
+        payload, release, sent = server.calls.get(timeout=12)
+        try:
+            inspect(payload, True, EDITOR_MARKER)
+            adb("shell", "am", "start", "-W", "--activity-single-top", "-n", EDITOR)
+            asyncio.run(expect_keyboard(True))
+            if status == 503:
+                # A return to the same editor must not revive an outdated retry.
+                adb("shell", "input", "keyevent", "KEYCODE_BACK")
+                asyncio.run(expect_keyboard(False))
+        finally:
+            release.put(status)
+        assert sent.wait(4), "delayed reply not sent"
+        time.sleep(3 if status == 503 else 1)
+        assert replies(pid) == count and server.calls.empty(), "reply or retry crossed IME boundary"
+    probe(server, "fixtureKeyboard", False, EDITOR_MARKER)
+    asyncio.run(expect_keyboard(True))
+    assert replies(pid) == count + 1, "missing hidden-screen reply"
+    adb("shell", "input", "keyevent", "KEYCODE_BACK")
+    asyncio.run(expect_keyboard(False))
+    probe(server, "fixtureAfterKeyboard", True, EDITOR_MARKER)
+    assert replies(pid) == count + 2, "missing restored-screen reply"
 
 
 def split_boundary(server, pid):
@@ -207,7 +249,7 @@ def sleep_boundary(server, pid):
     assert replies(pid) == count + 1 and server.calls.empty(), "unexpected response after wake"
 
 
-def exercise(server):
+def exercise(server, keyboard):
     adb("shell", "am", "start", "-W", "-n", APP + "/app.jusvoq.android.MainActivity",
         "--es", "ws", "ws://127.0.0.1:8765/chat")
     time.sleep(3)
@@ -215,6 +257,10 @@ def exercise(server):
     time.sleep(2)
     pid = adb("shell", "pidof", APP).decode().strip()
     assert pid.isdigit(), "debug app unavailable"
+    if keyboard:
+        keyboard_boundary(server, pid)
+        assert adb("shell", "pidof", APP).decode().strip() == pid
+        return
     settings()
     assert replies(pid) == 0
     for index in range(4):
@@ -243,6 +289,9 @@ def exercise(server):
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--keyboard", action="store_true", help="Restrict to Jusvoq fixture")
+    args = parser.parse_args()
     if not __debug__:
         raise RuntimeError("Assertions must be enabled")
     require_nonsecure()
@@ -252,13 +301,15 @@ def main():
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
             adb("reverse", "tcp:8766", "tcp:28766")
-            exercise(server)
+            exercise(server, args.keyboard)
         finally:
             adb("shell", "am", "force-stop", APP)
+            if args.keyboard:
+                adb("shell", "am", "force-stop", "app.jusvoq.fixture")
             adb("reverse", "--remove", "tcp:8766")
             server.shutdown()
     assert before == memory_state(), "unexpected persistent write"
-    print("11/11 private chat checks passed")
+    print("4/4 private keyboard checks passed" if args.keyboard else "11/11 private chat checks passed")
 
 
 if __name__ == "__main__":
