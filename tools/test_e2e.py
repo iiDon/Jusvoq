@@ -7,6 +7,48 @@ from unittest.mock import AsyncMock, Mock, call, patch
 import e2e
 
 
+class LaunchBenchmarkTest(unittest.IsolatedAsyncioTestCase):
+    def fixture(self, *args):
+        command = " ".join(args)
+        if "getprop" in command:
+            return b"37"
+        if "run-as" in command:
+            return b'<map><boolean name="autoAllowNotifications" value="true"/></map>'
+        if "dumpsys package app.jusvoq.android.debug" in command:
+            return b"versionName=synthetic"
+        if "dumpsys package app.jusvoq.fixture" in command:
+            return b"android.permission.POST_NOTIFICATIONS: granted=false"
+        if "pidof" in command:
+            return b"42"
+        if "dumpsys window" in command:
+            return b"mCurrentFocus=Launcher"
+        if "KEYCODE_HOME" in command:
+            return b""
+        raise AssertionError(command)
+
+    async def test_excludes_warmup_and_counts_wrong_destinations(self):
+        good = {"ok": True, "screen": "Stores"}
+        launch = AsyncMock(side_effect=[good, {"ok": True, "screen": "Home"}] + [good]*29)
+        with patch.object(e2e, "adb", self.fixture), patch.object(e2e, "require_fixture"), \
+                patch.object(e2e.asyncio, "sleep", AsyncMock()), patch.object(e2e, "report") as report:
+            await e2e.benchmark_launch(launch)
+        self.assertEqual(31, launch.await_count)
+        self.assertFalse(report.call_args.args[0])
+        self.assertIn("watch=True n=29 failures=1", report.call_args.args[2])
+
+    async def test_permission_change_aborts_immediately(self):
+        launch = AsyncMock(return_value={"ok": True, "screen": "Stores"})
+
+        def changed(*args):
+            value = self.fixture(*args)
+            return value.replace(b"granted=false", b"granted=true") if launch.await_count else value
+
+        with patch.object(e2e, "adb", changed), patch.object(e2e.asyncio, "sleep", AsyncMock()):
+            with self.assertRaisesRegex(RuntimeError, "permission change"):
+                await e2e.benchmark_launch(launch)
+        self.assertEqual(1, launch.await_count)
+
+
 class ConfirmationTest(unittest.TestCase):
     def test_internet_screen_does_not_depend_on_an_ssid(self):
         self.assertTrue(e2e.internet_controls("Internet\nAndroidWifi\nAdd network\nNetwork preferences"))
