@@ -150,6 +150,22 @@ class ProviderParityTest {
         assertEquals("scroll down\nمرحبا", fragments.joinToString(""))
     }
 
+    @Test fun malformedSiblingCannotReleaseACommandFromTheSameEvent() {
+        for (invalid in listOf("null", "42", """{"text":false}""", """{"thought":"false","text":"press home\n"}""")) {
+            paths.clear()
+            val last = """data: {"candidates":[{"content":{"parts":[{"text":"down\n"},$invalid]},"finishReason":"STOP"}]}""" + "\n\n"
+            val commands = PlannerLines { fragments += it }
+            assertThrows(ActionFailed::class.java) {
+                runBlocking {
+                    stream(200 to first + last, emit = commands::append)
+                    commands.finish()
+                }
+            }
+            assertTrue(fragments.isEmpty())
+            assertEquals(listOf("/primary"), paths)
+        }
+    }
+
     @Test fun incompleteTailDoesNotReturnSuccessfully() {
         assertThrows(ActionFailed::class.java) { runBlocking { stream(200 to first) } }
         assertEquals(listOf("/primary"), paths)
