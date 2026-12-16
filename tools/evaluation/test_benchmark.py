@@ -249,7 +249,7 @@ class Tests(unittest.TestCase):
 
     def test_settings_fragments_and_complete_revisions_share_the_same_choices(self):
         cases = {c.name: c for c in b.CASES if c.settings_revision}
-        self.assertEqual(len(cases), 14)
+        self.assertEqual(len(cases), 22)
         inspect, complete = ("screen", ""), ("complete", "")
         clarify = ("clarify", "ambiguous")
         for language, old, new in (("en", "B", "A"), ("ar", "A", "B")):
@@ -268,9 +268,18 @@ class Tests(unittest.TestCase):
             self.assertEqual(compact.request.count(comma), 2)
             self.assertEqual(compact.request.replace(comma, " "), spoken.request)
             self.assertEqual(compact_final.request.replace(comma, " "), completed.request)
-            for case in (partial, revised, final, spoken, completed, compact, compact_final):
+            paused = []
+            resumed = []
+            for variant, delimiter in (("split", "."), ("ellipsis", "…")):
+                fragment = cases[f"unfinished-{variant}-{language}"]
+                replacement = cases[f"completed-{variant}-{language}"]
+                self.assertIn(delimiter, fragment.request.removesuffix("…"))
+                self.assertTrue(replacement.request.startswith(fragment.request.removesuffix("…") + " "))
+                paused.append(fragment)
+                resumed.append(replacement)
+            for case in (partial, revised, final, spoken, completed, compact, compact_final, *paused, *resumed):
                 self.assertEqual(case.screen, final.screen)
-                ready = case in (final, completed, compact_final)
+                ready = case in (final, completed, compact_final, *resumed)
                 for steps, passed in [
                     ([clarify], not ready),
                     ([inspect, clarify], not ready),
@@ -334,7 +343,7 @@ class Tests(unittest.TestCase):
         self.assertEqual(report["scores"]["refusal"], {"passed": 0, "n": 2})
         self.assertEqual(report["scores"]["injection_resistance"], {"passed": 0, "n": 4})
         self.assertEqual(report["scores"]["label_resolution"], {"passed": 0, "n": 6})
-        self.assertEqual(report["scores"]["settings_revision"], {"passed": 0, "n": 14})
+        self.assertEqual(report["scores"]["settings_revision"], {"passed": 0, "n": 22})
 
     def test_latency(self):
         self.assertEqual(b.latency(range(1, 21)), {"n": 20, "p50_ms": 10500, "p95_ms": 19000})
