@@ -4,8 +4,10 @@ package app.jusvoq.android
 internal object QuickRequest {
     private val spaces = Regex("\\s+")
     private val marks = Regex("[\u064B-\u065F\u0640]")
+    // Treat direction marks and isolates as boundaries. Never join fragments or accept overrides.
+    private val direction = Regex("[\u061C\u200E\u200F\u2066-\u2069]")
 
-    private fun normalized(text: String) = text.lowercase().trim().trimEnd('!')
+    private fun normalized(text: String) = text.lowercase().replace(direction, " ").trim().trimEnd('!')
         .let { if (it.endsWith("..")) it else it.removeSuffix(".") }
         .replace(marks, "").replace('إ', 'ا').replace('أ', 'ا').replace(spaces, " ").trim()
 
