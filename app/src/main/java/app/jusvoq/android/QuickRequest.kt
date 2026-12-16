@@ -22,6 +22,7 @@ internal object QuickRequest {
             "open bluetooth settings", "افتح اعدادات البلوتوث" -> "settings bluetooth"
             "open display settings", "افتح اعدادات الشاشة" -> "settings display"
             "open battery settings", "افتح اعدادات البطارية" -> "settings battery"
+            "open notification settings", "افتح اعدادات الاشعارات" -> "settings notifications"
             "open sound settings", "افتح اعدادات الصوت" -> "settings sound"
             "open wifi settings", "open wi-fi settings", "افتح اعدادات الواي فاي" -> "settings wifi"
             "open accessibility settings", "افتح اعدادات امكانية الوصول" -> "settings accessibility"

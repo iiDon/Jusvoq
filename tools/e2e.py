@@ -248,6 +248,10 @@ async def session(ws):
     report("stopped: endless" in json.dumps(r), "task stop stops the planner", r.get("tasks"))
 
     report(count["audio"] > 100 and count["video"] > 5, "sound and pictures arrive", count)
+    # Check content: Battery Saver and an app notification list also accept launch intents.
+    for page, label in [("battery", "Battery usage"), ("notifications", "Notification history")]:
+        result = await start("settings", target=page)
+        report(ok(result) and await wait_for_screen(label, 10), f"{page} overview shows {label}")
     await content(interrupted=True)
     await ws.send(json.dumps({"sessionResumptionUpdate": {"newHandle": "h1", "resumable": True}}))
     await asyncio.sleep(0.3)

@@ -281,7 +281,7 @@ class PhoneControl : AccessibilityService() {
         return Place(Rect(x, y, x, y), null)
     }
 
-    /** Public intent actions, with a Settings fallback for vendor builds missing a specific page. */
+    /** Prefer the overview. Vendor builds without a matching action fall back to Settings. */
     private suspend fun openSettings(page: String): String {
         val action = when (page) {
             "home" -> android.provider.Settings.ACTION_SETTINGS
@@ -291,10 +291,9 @@ class PhoneControl : AccessibilityService() {
             "display" -> android.provider.Settings.ACTION_DISPLAY_SETTINGS
             "sound" -> android.provider.Settings.ACTION_SOUND_SETTINGS
             "apps" -> android.provider.Settings.ACTION_MANAGE_APPLICATIONS_SETTINGS
-            "battery" -> android.provider.Settings.ACTION_BATTERY_SAVER_SETTINGS
+            "battery" -> Intent.ACTION_POWER_USAGE_SUMMARY
             "language" -> android.provider.Settings.ACTION_LOCALE_SETTINGS
-            "notifications" -> if (Build.VERSION.SDK_INT >= 33) android.provider.Settings.ACTION_ALL_APPS_NOTIFICATION_SETTINGS
-                else android.provider.Settings.ACTION_SETTINGS
+            "notifications" -> "android.settings.NOTIFICATION_SETTINGS"
             "accessibility" -> android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS
             else -> throw ActionFailed("Unknown settings page")
         }
