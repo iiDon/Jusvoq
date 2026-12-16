@@ -244,10 +244,10 @@ class Agent(
         // A sideways list starts at the reading side, so look along the text first and then back to the other end.
         val rtl = c.resources.configuration.layoutDirection == android.view.View.LAYOUT_DIRECTION_RTL
         val sides = ArrayDeque(if (rtl) listOf("left", "right") else listOf("right", "left"))
+        val visual = !exact && pictureWords.containsMatchIn(target)
         for (page in 0..(if (row == null) 6 else 20)) {
             val shown = c.look()
             currentCoroutineContext()[ChatInputGuard]?.requireCurrent()
-            val text = shown.describe()
             if (shown.hidden) return failed("Screen unavailable. Ask the user to switch to the target app.")
             val bounds = row?.let { id ->
                 shown.elements.firstOrNull { it.id == id && it.node.isScrollable && ScreenReader.sideways(it.node) }?.box
@@ -258,10 +258,9 @@ class Agent(
             }
             val labelsOnPage = candidates.map { it.label }
             val i = if (exact) Rules.exactLabel(target, labelsOnPage) else Rules.pick(target, labelsOnPage)
-            val visual = pictureWords.containsMatchIn(target)
             val e = when {
                 i == null -> return failed("Several items match. Use a fresh #N or ask which item.")
-                    .put("screen", text)
+                    .put("screen", shown.describe())
                 i >= 0 -> candidates[i]
                 exact || !visionEnabled -> null
                 // A name in a long list is resolved locally. Avoid a network round trip per page.
@@ -273,7 +272,7 @@ class Agent(
                         val id = withTimeoutOrNull(8000) {
                             val image = jpeg(sheet ?: shot)
                             currentCoroutineContext()[ChatInputGuard]?.requireCurrent()
-                            modelWait { brain.locate(target, image, text, sheet != null) }
+                            modelWait { brain.locate(target, image, shown.describe(), sheet != null) }
                         }
                         candidates.find { it.id == id }
                     }
@@ -289,16 +288,16 @@ class Agent(
                 }
                 // Marked right here, on exactly what was found: nothing is left to a second guess.
                 val shape = if (mark in setOf("circle", "box", "arrow")) mark else "circle"
-                val icon = if (!exact && visual) " icon" else ""
+                val icon = if (visual) " icon" else ""
                 val words = if (prefs.silent) "" else label.replace("\"", "").replace("\n", " ").trim().take(60)
                 val done = execute(Lines.parse("$shape #${e.id}$icon" + if (words.isEmpty()) "" else " \"$words\""))
                 return out.put("marked", done).put("note", policy.markFeedback())
             }
             if (row != null) {
+                for (item in candidates) {
+                    if (item.label.isNotEmpty()) names += item.label.substringBefore(" · ").take(40)
+                }
                 if (guide || page == 20) break
-                val box = requireNotNull(bounds)
-                shown.elements.filter { it.label.isNotEmpty() && !it.node.isScrollable && box.contains(it.box.centerX(), it.box.centerY()) }
-                    .forEach { names += it.label.substringBefore(" · ").take(40) }
                 while (sides.isNotEmpty()) {
                     try { execute(Lines.parse("scroll ${sides.first()} #$row")); break }
                     catch (e: ActionFailed) { if ("nothing moved" !in e.message.orEmpty()) throw e; sides.removeFirst() }

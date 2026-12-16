@@ -6,6 +6,14 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class RulesTest {
+    @Test fun onlyTiesAtTheStrongestTierAreAmbiguous() {
+        val rows = listOf("Open settings", "More settings", "Settings menu", "Settings page")
+        assertEquals(2, Rules.pick("settings", rows.take(3)))
+        assertNull(Rules.pick("settings", rows))
+        assertEquals(4, Rules.pick("settings", rows + "SETTINGS" + "Settings tab"))
+        assertNull(Rules.pick("اعدادات", listOf("إعْدادات", "آعدادات", "اعدادات اللغة")))
+    }
+
     @Test fun moneyAndDeletionNeedApproval() {
         for (l in listOf("Pay now", "Delete", "حذف", "إلغاء التثبيت", "ادفع الآن", "التحويل", "Place order")) {
             assertTrue(l, Rules.needsConfirm(l, ""))

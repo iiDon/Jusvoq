@@ -2,13 +2,15 @@ package app.jusvoq.android
 
 /** Pure decision logic with no Android types, so it is unit tested. */
 object Rules {
+    private val alefVariants = Regex("[أإآ]")
+    private val whitespace = Regex("\\s+")
     private val diacritics = Regex("[\\u064B-\\u065F\\u0670\\u0640\\u200E\\u200F\\u202A-\\u202E\\u2066-\\u2069]")
 
     /** Lower-case and fold Arabic spelling variants, so "إلغاء" matches "الغاء". */
     fun norm(s: String): String = s.lowercase()
         .replace(diacritics, "")
-        .replace(Regex("[أإآ]"), "ا").replace('ى', 'ي').replace('ة', 'ه')
-        .replace(Regex("\\s+"), " ").trim()
+        .replace(alefVariants, "ا").replace('ى', 'ي').replace('ة', 'ه')
+        .replace(whitespace, " ").trim()
 
     /** A miss is -1. Multiple matching rows require clarification, even with identical labels. */
     internal fun exactLabel(wanted: String, labels: List<String>): Int? {
@@ -67,13 +69,25 @@ object Rules {
     fun pick(wanted: String, labels: List<String>, loose: Boolean = true): Int? {
         val w = norm(wanted)
         if (w.isEmpty()) return -1
-        val n = labels.map(::norm)
-        val tiers: List<(String) -> Boolean> = listOfNotNull({ it == w }, { it.startsWith(w) }, if (loose) ({ it.contains(w) }) else null)
-        for (tier in tiers) {
-            val hits = n.indices.filter { tier(n[it]) }
-            if (hits.isEmpty()) continue
-            return hits.singleOrNull()
+        var best = 0
+        var match: Int? = -1
+        for ((index, label) in labels.withIndex()) {
+            val text = norm(label)
+            val rank = when {
+                text == w -> 3
+                text.startsWith(w) -> 2
+                loose && text.contains(w) -> 1
+                else -> continue
+            }
+            // A stronger match later in the list can resolve an earlier tie.
+            if (rank > best) {
+                best = rank
+                match = index
+            } else if (rank == best) {
+                if (rank == 3) return null
+                match = null
+            }
         }
-        return -1
+        return match
     }
 }
