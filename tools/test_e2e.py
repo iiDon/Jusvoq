@@ -133,6 +133,27 @@ class PlannerBenchmarkTest(unittest.IsolatedAsyncioTestCase):
 
 
 class LaunchBenchmarkTest(unittest.IsolatedAsyncioTestCase):
+    def test_compare_requires_complete_matching_runs_and_uses_unrounded_host_time(self):
+        off = ("PASS warm launch tool round trip API=37 build=test watch=False n=30 failures=0 "
+               "p50=400.0ms p95=500.0ms dispatch_to_frame_p95=42.0ms "
+               f"context={'a'*64} host_p95_ns=500000000\n2/2 passed\n")
+        on = off.replace("False", "True").replace("500.0ms", "650.0ms").replace("500000000", "650000001")
+        self.assertEqual(150000001, e2e.compare_launch(off, on))
+        for invalid in (off, on + on, on.replace("2/2", "1/2"), on.replace("n=30", "n=29"),
+                        on.replace("failures=0", "failures=1"), on.replace("37", "33"),
+                        on.replace("build=test", "build=other"), on.replace("a"*64, "b"*64),
+                        on.splitlines()[0], ""):
+            with self.assertRaises(ValueError):
+                e2e.compare_launch(off, invalid)
+
+    def test_missing_launch_context_aborts(self):
+        for missing in ("boot_id", "pm path", "sha256sum"):
+            def incomplete(*args):
+                return b"" if missing in " ".join(args) else self.fixture(*args)
+
+            with patch.object(e2e, "adb", incomplete), self.assertRaises(RuntimeError):
+                e2e.launch_context()
+
     def test_frame_uses_only_one_fresh_ordered_pair(self):
         old = [(b"dispatch", 30), (b"commit", 90)]
         pair = [(b"dispatch", 100), (b"commit", 12500100)]
@@ -143,6 +164,12 @@ class LaunchBenchmarkTest(unittest.IsolatedAsyncioTestCase):
 
     def fixture(self, *args):
         command = " ".join(args)
+        if "boot_id" in command:
+            return b"00000000-0000-0000-0000-000000000001"
+        if "pm path" in command:
+            return b"package:/data/app/fake/base.apk"
+        if "sha256sum" in command:
+            return b"f"*64
         if "getprop" in command:
             return b"37"
         if "run-as" in command:
