@@ -50,7 +50,7 @@ def display():
     return DISPLAY in focus()
 
 
-def exercise(server, rounds):
+def start_fixture():
     adb("shell", "am", "start", "-W", "-n", APP + "/app.jusvoq.android.MainActivity",
         "--es", "ws", "ws://127.0.0.1:8765/speech")
     time.sleep(3)
@@ -58,7 +58,11 @@ def exercise(server, rounds):
     wait(idle)
     pid = adb("shell", "pidof", APP).decode().strip()
     assert pid.isdigit()
+    return pid
 
+
+def exercise(server, rounds):
+    pid = start_fixture()
     def dispatches():
         logs = adb("logcat", "--pid=" + pid, "-d", "-v", "raw", "-s", "Jusvoq:D")
         return re.findall(rb"Speech final to first tool: (\d+)ms, prepared=(true|false)", logs)
@@ -93,7 +97,7 @@ def exercise(server, rounds):
     return samples
 
 
-def main(rounds):
+def require_emulator():
     if not __debug__:
         raise RuntimeError("Assertions must be enabled")
     if (adb("shell", "getprop", "ro.hardware").strip() != b"ranchu"
@@ -106,6 +110,10 @@ def main(rounds):
     version = re.search(rb"versionName=(\S+)", adb("shell", "dumpsys", "package", APP))
     assert version
     print(f"Jusvoq_QA API 37 debug {version[1].decode()}")
+
+
+def main(rounds):
+    require_emulator()
     before = memory_state()
     with ThreadingHTTPServer(("127.0.0.1", 28766), Trap) as server:
         server.hit = threading.Event()
