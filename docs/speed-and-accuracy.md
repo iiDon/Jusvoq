@@ -29,6 +29,14 @@ The harness excludes one warm-up and measures 30 returns from the launcher. It c
 - **Dispatch to frame submission** uses two Android elapsed-realtime timestamps. The debug app records intent dispatch only for the fixture on an emulator. The fixture registers a frame commit callback on resume. A submitted buffer can still wait for composition and display.
 - **Tool round trip** runs on the host clock from the synthetic tool request to its response. It includes screen settling, notification observation and the final screen read. Neither measurement includes speech recognition or cloud inference.
 
+## Replay speech corrections without a provider
+
+Select the disposable English `Jusvoq_QA` API 37 emulator with `ANDROID_SERIAL`. Install matching debug and SideTest builds, leave SideTest notifications denied, enable Jusvoq accessibility and select control mode with guidance off. Leave provider credentials empty. Run `python tools/speech_replay.py --smoke` for a quick check or omit the flag for 100 trials. The harness force-stops the debug app on exit. Android may require re-enabling accessibility before another run.
+
+Two warmups check that unchanged English and Arabic drafts are reused. Each of 25 rounds then tests both languages. An interrupted About phone draft must reject a late completion. A second draft changes to Display settings at final input. The fixture checks foreground windows, draft reuse, the dispatch count, SideTest notification permission, loopback traffic and persistent session files. It aborts on the first failure. No permission prompt is generated.
+
+The timer starts at final transcript processing and stops inside the action lock before executing the first tool. The harness verifies the destination separately. This measures local routing on synthetic text. Microphone capture, recognition, provider inference and visible rendering are outside the timer.
+
 ## Next measurements
 
 - [#75](https://github.com/iiDon/Jusvoq/issues/75) Record final input, dispatch, first visible change and verified completion on the same monotonic clock. Report device and build, cold and warm runs separately, p50, p95, sample count and failures. A dispatch log alone cannot establish visible latency.

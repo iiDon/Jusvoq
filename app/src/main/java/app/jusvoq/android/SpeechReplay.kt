@@ -1,0 +1,38 @@
+package app.jusvoq.android
+
+/** Fixed synthetic callbacks for the debug emulator. No recognition service or audio. */
+internal class SpeechReplay(private val chat: Chat) {
+    private val cycles = RecognitionCycles({ Unit }, {}, android.os.SystemClock::elapsedRealtime)
+
+    fun accept(event: String): Boolean {
+        if (chat.busy || Call.state.value.muted) return false
+        if (event == "idle") return cycles.draft == null
+        val arabic = event.endsWith("-ar")
+        val target = if (arabic) "افتح إعدادات الشاشة" else "Open display settings"
+        when (event) {
+            "partial-ar", "partial-en", "stable-ar", "stable-en" -> {
+                if (cycles.draft != null) return false
+                cycles.start { _, cycle ->
+                    cycle.partial(when {
+                        event.startsWith("stable") -> target
+                        arabic -> "افتح حول الهاتف"
+                        else -> "Open about phone"
+                    })
+                }
+            }
+            "cancel" -> {
+                val cycle = cycles.draft ?: return false
+                cycles.interrupt()
+                // Simulate a recognizer delivering a stale final after interruption.
+                if (cycles.complete(cycle)) return false
+            }
+            "final-ar", "final-en" -> {
+                val cycle = cycles.draft ?: return false
+                if (!cycles.complete(cycle)) return false
+                chat.ask(cycle.finish(target) ?: return false)
+            }
+            else -> return false
+        }
+        return true
+    }
+}
