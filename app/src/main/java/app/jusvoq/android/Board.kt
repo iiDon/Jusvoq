@@ -48,6 +48,16 @@ internal inline fun choosePlacement(
     return if (previous in candidates) previous else candidates.minBy { covered(it) }
 }
 
+private const val FADE_MS = 500L
+
+/** Delay until an anchor check, the first translucent frame, or expiry. */
+internal fun nextMarkCheck(anchored: Boolean, keep: Boolean, animate: Boolean, remaining: Long): Long {
+    val poll = if (anchored) 80L else Long.MAX_VALUE
+    if (keep) return poll
+    val wake = if (animate && remaining >= FADE_MS) remaining - FADE_MS + 1 else remaining
+    return minOf(poll, wake.coerceAtLeast(0L))
+}
+
 /** Where a drawing is anchored. With a [node] the drawing follows that element. */
 class Place(
     var box: Rect,
@@ -192,17 +202,25 @@ class Board(context: Context) : View(context) {
     private val tick = object : Runnable {
         override fun run() {
             val now = SystemClock.uptimeMillis()
-            var changed = marks.removeAll { !it.ink.keep && now - it.born > LIFE_MS + drawTime(it) }
-            changed = marks.removeAll { m ->
-                m.places.any { p ->
-                    if (p.node == null) return@any false
-                    val r = p.now() ?: return@any true // its element is gone
+            var delay = Long.MAX_VALUE
+            var changed = false
+            val removed = marks.removeAll { m ->
+                val remaining = if (m.ink.keep) Long.MAX_VALUE else LIFE_MS + drawTime(m) - (now - m.born)
+                if (remaining <= 0) return@removeAll true
+                var anchored = false
+                for (p in m.places) {
+                    if (p.node == null) continue
+                    anchored = true
+                    val r = p.now() ?: return@removeAll true
                     if (r != p.goal) { p.goal = r; changed = true }
-                    false
                 }
-            } || changed
-            if (changed) invalidate()
-            if (marks.isNotEmpty()) postDelayed(this, 80)
+                // onDraw schedules subsequent frames once the fade starts.
+                if (m.animate && remaining < FADE_MS) changed = true
+                delay = minOf(delay, nextMarkCheck(anchored, m.ink.keep, m.animate, remaining))
+                false
+            }
+            if (changed || removed) invalidate()
+            if (delay != Long.MAX_VALUE) postDelayed(this, delay)
         }
     }
 
@@ -231,7 +249,7 @@ class Board(context: Context) : View(context) {
         var moving = false
         for (m in marks) {
             if (!animate) m.animate = false
-            val left = if (m.ink.keep || !m.animate) 1f else ((LIFE_MS + drawTime(m) - (now - m.born)) / 500f).coerceIn(0f, 1f)
+            val left = if (m.ink.keep || !m.animate) 1f else ((LIFE_MS + drawTime(m) - (now - m.born)) / FADE_MS.toFloat()).coerceIn(0f, 1f)
             if (left < 1f) moving = true
             val layer = if (left < 1f) c.saveLayerAlpha(0f, 0f, width.toFloat(), height.toFloat(), (left * 255).toInt()) else -1
             for (p in m.places) {

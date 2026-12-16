@@ -229,6 +229,21 @@ async def check_marks(start, wait_for_screen):
     report(after[0] == 0 and after[1] > 100, "only the changed label loses its mark",
            f"before={before} after={after}")
 
+    # No node anchors or further calls to wake the board while the first line expires.
+    require_fixture()
+    height = int(adb("shell", "wm", "size").split(b"x")[-1])
+    y1, y2 = (round(dp * density * 1000 / height) for dp in (135, 245))
+    lines = ["clear", f"line 100 {y1} 900 {y1} color=pink", f"line 100 {y2} 900 {y2} color=pink keep"]
+    drawn = await start("draw", lines=lines)
+    await asyncio.sleep(1.2)
+    before = counts()
+    assert drawn.get("ok") and min(before) > 100, "missing coordinate lines"
+    await asyncio.sleep(10)
+    after = counts()
+    report(after[0] == 0 and after[1] > 100, "idle board expires only temporary ink",
+           f"before={before} after={after}")
+    await start("draw", lines=["clear"])
+
 
 async def confirmations(start, wait_for_screen, previous, rtl, *, include_timeout=True):
     for label, allow in [("Delete", False), ("Delete", True), ("Send", False), ("Send", True)]:
