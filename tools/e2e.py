@@ -998,6 +998,10 @@ async def session(ws):
                         ("battery", "Battery usage")]:
         result = await start("settings", target=page)
         report(ok(result) and await wait_for_screen(label, 10), f"{page} overview shows {label}")
+    result = await start("settings", target="battery_saver")
+    report(ok(result) and await wait_for_screen(
+        lambda screen: visible_settings(screen) and "Use Battery Saver" in screen and "Schedule and reminders" in screen, 10
+    ), "battery saver shows its controls and schedule")
     result = await start("settings", target="network")
     report(ok(result) and await wait_for_screen(
         lambda screen: "Internet" in screen and "SIMs" in screen and "Data Saver" in screen, 10

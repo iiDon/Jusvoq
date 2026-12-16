@@ -57,7 +57,7 @@ object Lines {
         "volume_up", "volume_down",
     )
     val SETTINGS = setOf(
-        "home", "about", "wifi", "bluetooth", "display", "sound", "apps", "battery",
+        "home", "about", "wifi", "bluetooth", "display", "sound", "apps", "battery", "battery_saver",
         "language", "notifications", "accessibility", "storage", "date_time",
         "location", "default_apps", "network", "keyboard",
     )

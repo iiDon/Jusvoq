@@ -109,6 +109,7 @@ internal object QuickRequest {
             "bluetooth settings", "اعدادات bluetooth", "اعدادات البلوتوث", "اعدادات بلوتوث" -> "settings bluetooth"
             "display settings", "اعدادات الشاشة" -> "settings display"
             "battery settings", "اعدادات البطارية" -> "settings battery"
+            "battery saver settings", "اعدادات توفير الطاقة", "اعدادات توفير البطارية" -> "settings battery_saver"
             "notification settings", "notifications settings", "اعدادات الاشعارات", "اعدادات اشعارات" -> "settings notifications"
             "sound settings", "اعدادات الصوت" -> "settings sound"
             "wifi settings", "wi‑fi settings", "wi-fi settings", "wi fi settings",

@@ -431,7 +431,7 @@ class Agent(
                 .put("properties", JSONObject().put("target", target))
             return JSONArray(TOOLS).put(JSONObject().put("name", "settings")
                 .put("description", "Open a system Settings page. Use network for the network overview, wifi for Wi-Fi, " +
-                    "keyboard for on-screen input methods. This never toggles a setting. Verify its contents before proceeding.")
+                    "keyboard for on-screen input methods, battery_saver for Battery Saver. This never toggles a setting. Verify its contents before proceeding.")
                 .put("parameters", params))
         }
 

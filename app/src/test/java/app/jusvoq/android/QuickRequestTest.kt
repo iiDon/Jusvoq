@@ -4,6 +4,17 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class QuickRequestTest {
+    @Test fun batterySaverCorrectionsOnlyNavigateToTheFinalExplicitPage() {
+        val draft = SpeechDraft { 0L }
+        draft.partial("Open battery settings")
+        val final = requireNotNull(draft.finish("Open battery settings, no I meant battery saver settings"))
+        assertFalse(final.reused)
+        assertEquals("settings battery_saver", final.request.command)
+        assertEquals("settings battery", QuickRequest.command("افتح إعدادات توفير الطاقة، لا قصدي إعدادات البطارية", false))
+        assertTrue(SpeechDraft.Prepared("افتح إعدادات توفير البطارية لا قصدي").unfinished)
+        assertNull(QuickRequest.command("Open battery settings, no I meant turn on battery saver", false))
+    }
+
     @Test fun networkOverviewAndWifiRemainDistinctAfterCorrections() {
         val draft = SpeechDraft { 0L }
         draft.partial("Open network settings")
@@ -25,6 +36,7 @@ class QuickRequestTest {
                 "إعدادات وايفاي", "إعدادات واي فاي"),
             "notifications" to listOf("Notifications settings", "إعدادات إشعارات"),
             "bluetooth" to listOf("إعدادات بلوتوث"),
+            "battery_saver" to listOf("Battery saver settings", "إعدادات توفير الطاقة", "إعدادات توفير البطارية"),
             "location" to listOf("Location settings", "إعدادات الموقع", "إعدادات الموقع الجغرافي"),
             "default_apps" to listOf("Default apps settings", "Default app settings", "إعدادات التطبيقات الافتراضية"),
             "storage" to listOf("Storage settings", "Phone storage settings", "إعدادات التخزين", "إعدادات مساحة التخزين"),
@@ -40,6 +52,9 @@ class QuickRequestTest {
         }
         for (text in listOf(
             "Open network settings and turn off mobile data", "افتح إعدادات الشبكة وغيّر الشريحة",
+            "Open battery saver", "افتح توفير الطاقة", "Turn on battery saver", "طف توفير البطارية",
+            "Open battery saver settings and enable it", "افتح إعدادات توفير الطاقة وشغله",
+            "Open battery saver settings?", "لا تفتح إعدادات توفير البطارية",
             "Open network settings?", "افتح إعدادات الشبكة، لا، قصدي…",
             "Open notifications settings for Maps", "Open notifications settings?",
             "افتح إعدادات إشعارات واتساب", "افتح إعدادات بلوتوث وشبك السماعة",

@@ -315,6 +315,7 @@ class PhoneControl : AccessibilityService() {
             "sound" -> android.provider.Settings.ACTION_SOUND_SETTINGS
             "apps" -> android.provider.Settings.ACTION_MANAGE_APPLICATIONS_SETTINGS
             "battery" -> Intent.ACTION_POWER_USAGE_SUMMARY
+            "battery_saver" -> android.provider.Settings.ACTION_BATTERY_SAVER_SETTINGS
             "language" -> android.provider.Settings.ACTION_LOCALE_SETTINGS
             "notifications" -> "android.settings.NOTIFICATION_SETTINGS"
             "accessibility" -> android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS
