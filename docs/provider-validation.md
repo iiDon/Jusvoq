@@ -1,6 +1,6 @@
 # Provider validation
 
-Run `./gradlew :app:testDebugUnitTest` from the repository root. ProviderParityTest uses an application interceptor that returns synthetic responses before DNS. PlannerProviderTest builds requests and converts JSON locally. No account or device is required.
+Run `./gradlew :app:testDebugUnitTest` from the repository root. ProviderParityTest and ProviderHttpTest use application interceptors that return synthetic responses before DNS. PlannerProviderTest builds requests and converts JSON locally. No account or device is required.
 
 | Route | Offline evidence | Live checks |
 | --- | --- | --- |
@@ -13,7 +13,9 @@ Run `./gradlew :app:testDebugUnitTest` from the repository root. ProviderParityT
 | Qwen Singapore | OpenAI-compatible schema, text-only request and workspace endpoint | Untested |
 | Custom HTTPS | OpenAI-compatible schema, text-only request, URL and credential header checks | Untested |
 
-A synthetic stream emits a complete scroll command and an unfinished tail before an in-band quota error. The command parser records one scroll and no fallback request. This checks transport replay, not provider-generated duplicates on a later turn. Compatible providers use complete JSON responses, so Gemini streaming tests do not exercise their HTTP cancellation or quota behavior.
+A synthetic stream emits a complete scroll command and an unfinished tail before an in-band quota error. The command parser records one scroll and no fallback request. This checks transport replay, not provider-generated duplicates on a later turn.
+
+ProviderHttpTest covers the complete JSON transport for OpenAI, Claude, Kimi, Qwen Singapore and custom HTTPS. Synthetic 429, 503 and 307 responses fail after one attempt without exposing the body. Cancelling during a blocked read cancels the HTTP call and closes the response. A read failure after an otherwise valid tool payload cannot deliver a tool or trigger a retry. These local interceptors do not exercise TLS, server behavior or account limits.
 
 ## Live validation record
 

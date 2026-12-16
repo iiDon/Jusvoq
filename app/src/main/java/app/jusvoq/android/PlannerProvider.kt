@@ -52,7 +52,11 @@ internal class PlannerProvider(
         if (prefs.endpoint != endpoint || prefs.provider != provider || prefs.plannerModel != model ||
             prefs.vision != vision
         ) throw ActionFailed("Model settings changed. Restart the session.")
-        val req = request(JSONObject(payload), key)
+        return exchange(http, JSONObject(payload), key)
+    }
+
+    internal suspend fun exchange(http: OkHttpClient, payload: JSONObject, key: String): JSONObject {
+        val req = request(payload, key)
         val result = suspendCancellableCoroutine<String> { continuation ->
             val call = http.newBuilder().followRedirects(false).followSslRedirects(false)
                 .retryOnConnectionFailure(false).callTimeout(40, TimeUnit.SECONDS).build().newCall(req)
