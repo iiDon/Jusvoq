@@ -158,7 +158,9 @@ class CallService : Service() {
             val cancellation = scope.launch {
                 try { kotlinx.coroutines.awaitCancellation() } finally { if (!scope.isActive) ws.cancel() }
             }
-            ws.send(LiveProtocol.setup(prefs.model, agent.systemPrompt(), agent.tools(), if (prefs.deepThinking) "MEDIUM" else "MINIMAL", handle))
+            val tools = agent.tools()
+            val toolScope = ToolScope(tools)
+            ws.send(LiveProtocol.setup(prefs.model, agent.systemPrompt(), tools, if (prefs.deepThinking) "MEDIUM" else "MINIMAL", handle))
             var gone: Event.Gone? = null
             var readyHere = false
             var tokens = 0
@@ -189,7 +191,7 @@ class CallService : Service() {
                             }
                             phase(Phase.Listening)
                         }
-                        handle(m)
+                        handle(m, toolScope)
                         if (m.error != null) gone = Event.Gone(0, m.error)
                         if (m.goAway) gone = Event.Gone(0, "goAway")
                         if (m.tokens > 0) tokens = m.tokens
@@ -261,7 +263,7 @@ class CallService : Service() {
         false
     }
 
-    private fun handle(m: ServerMessage) {
+    private fun handle(m: ServerMessage, toolScope: ToolScope) {
         m.handle?.let { handle = it }
         m.cancelled.forEach {
             pendingEnd.cancel(it)
@@ -287,19 +289,23 @@ class CallService : Service() {
             Call.endLine()
         }
         if (!Call.state.value.written && !prefs.silent) m.audio.forEach { audio?.play(Base64.decode(it, Base64.DEFAULT)) }
+        if (m.calls.isEmpty() || socket == null) return
+        if (!toolScope.acceptsLive(m.calls)) {
+            rejectCalls(m.calls, "No tools ran. Use only the offered tools and request end_call separately.")
+            return
+        }
         val revision = pendingEnd.snapshot()
         val stop = m.calls.firstOrNull {
-            it.name == "end_call" && !m.interrupted && socket != null && liveRequests.claim(it.id, priority = true)
+            it.name == "end_call" || (it.name == "task" && it.args.optString("op") == "stop")
         }
-            ?: m.calls.firstOrNull { it.name == "task" && it.args.optString("op") == "stop" }
         if (stop != null) {
-            stopActions()
-            m.calls.filterNot { it === stop }.distinctBy { it.id }.forEach {
-                liveRequests.claim(it.id)
-                if (it.id == stop.id) return@forEach
-                reply(it, JSONObject().put("ok", false).put("error", "stopped"), socket)
+            if (!liveRequests.claim(stop.id, priority = stop.name == "end_call")) {
+                rejectCalls(m.calls, "Duplicate or unavailable request ID. Do not retry.")
+                return
             }
+            rejectCalls(m.calls.filterNot { it === stop }, "stopped")
             if (stop.name == "end_call") {
+                stopActions()
                 val origin = socket ?: return
                 fun withdrawn() {
                     if (socket === origin) origin.send(LiveProtocol.toolResult(stop,
@@ -308,21 +314,27 @@ class CallService : Service() {
                 val ticket = pendingEnd.schedule(revision, stop.id, agent.readOnlyGuard(), ::withdrawn)
                 if (ticket != null) deferEnd(ticket, origin) else withdrawn()
             } else {
-                liveRequests.claim(stop.id)
                 runTool(stop)
             }
             return
         }
         for (call in m.calls.distinctBy { it.id }) {
             if (call.id in m.cancelled || pendingEnd.owns(call.id)) continue
-            // The priority path above handles all accepted end requests.
-            if (call.name == "end_call" || !liveRequests.claim(call.id)) {
+            if (!liveRequests.claim(call.id)) {
                 // The active job owns its response. Never replace it with a second job.
                 if (!jobs.containsKey(call.id)) reply(call, JSONObject().put("ok", false)
                     .put("error", "Duplicate or unavailable request ID. Do not retry the action. Inspect the current screen."), socket)
                 continue
             }
             runTool(call)
+        }
+    }
+
+    private fun rejectCalls(calls: List<ToolCall>, reason: String) {
+        for (call in calls) {
+            if (jobs.containsKey(call.id) || pendingEnd.owns(call.id)) continue
+            liveRequests.claim(call.id)
+            reply(call, JSONObject().put("ok", false).put("error", reason), socket)
         }
     }
 

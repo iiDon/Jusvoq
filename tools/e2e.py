@@ -862,6 +862,9 @@ async def session(ws):
         replay = await start("settings", request_id="before-drop", target="battery")
         report(replay.get("ok") is False and "Duplicate" in replay.get("error", ""),
                "completed request blocked after reconnect")
+        stale_stop = await start("task", request_id="before-drop", op="stop")
+        report(stale_stop.get("ok") is False and not stale_stop.get("stopped"),
+               "replayed request cannot stop a task")
         cancelled = await start("settings", request_id="cancelled-before-drop", target="battery")
         report(cancelled.get("ok") is False and "Duplicate" in cancelled.get("error", ""),
                "cancelled request blocked after reconnect")

@@ -17,18 +17,6 @@ import org.json.JSONObject
 /** One entry of the conversation, as the API wants it, and which model wrote it. */
 class Turn(val content: JSONObject, val model: String?, val observation: String? = null)
 
-/** Check the complete reply against the tools offered for this turn before acting on any part. */
-internal class ChatToolScope(declarations: JSONArray) {
-    private val names = (0 until declarations.length()).mapTo(mutableSetOf()) {
-        declarations.getJSONObject(it).getString("name")
-    }
-
-    fun accepts(calls: List<JSONObject>): Boolean = calls.all {
-        val name = it.optString("name")
-        name in names && (name != "end_call" || calls.size == 1)
-    }
-}
-
 /**
  * The call without a voice: the user talks, a stronger text model hears the recording itself, works, and writes back.
  * The conversation is kept here word for word. Only old screens are thrown away, so it does not forget what was said.
@@ -219,7 +207,7 @@ internal class Chat(
             "[the screen now]\n" + agent.seen())
         val system = agent.systemPrompt(text = true)
         val tools = agent.tools(text = true)
-        val toolScope = ChatToolScope(tools)
+        val toolScope = ToolScope(tools)
         val before = if (readOnly) emptyList() else history()
         for (step in 1..40) {
             val revision = pendingEnd.snapshot()

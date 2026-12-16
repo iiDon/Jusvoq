@@ -181,6 +181,7 @@ async def exercise(ws, mode, resumed=False):
         ("settings", {"target": "battery"}),
         ("find", {"target": "Battery"}),
         ("find_contact", {"name": "Fixture"}),
+        ("task", {"op": "stop"}),
         ("task", {"op": "delegate", "text": "Go home"}),
         ("remember", {"text": "fixture"}),
         ("forget", {"text": "fixture"}),
@@ -188,6 +189,17 @@ async def exercise(ws, mode, resumed=False):
     ]:
         result = await ask(name, **args)
         assert result.get("ok") is False and not result.get("screen"), name
+    # A mixed batch must neither expose a partial observation nor hang up.
+    pending = {"mixed-screen": "screen", "mixed-end": "end_call"}
+    await ws.send(json.dumps({"toolCall": {"functionCalls": [
+        {"id": key, "name": name, "args": {}} for key, name in pending.items()
+    ]}}))
+    while pending:
+        message = json.loads(await asyncio.wait_for(ws.recv(), 5))
+        assert "video" not in message.get("realtimeInput", {})
+        for receipt in message.get("toolResponse", {}).get("functionResponses", []):
+            assert pending.pop(receipt["id"]) == receipt["name"]
+            assert receipt["response"].get("ok") is False and "screen" not in receipt["response"]
     assert "Network & internet" in (await ask("screen")).get("screen", "")
     component = "app.jusvoq.fixture/app.jusvoq.fixture.SideTest"
     adb("shell", "am", "start", "-W", "-n", component)
