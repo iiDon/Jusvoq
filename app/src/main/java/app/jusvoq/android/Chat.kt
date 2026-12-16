@@ -228,7 +228,7 @@ internal class Chat(
             val back = JSONArray()
             if (calls.any { it.optString("name") == "end_call" }) {
                 kotlinx.coroutines.currentCoroutineContext().ensureActive()
-                pendingEnd.schedule(revision, null)?.let(hangUp)
+                pendingEnd.schedule(revision, null, guard)?.let(hangUp)
                 return text
             }
             for ((index, c) in calls.withIndex()) {

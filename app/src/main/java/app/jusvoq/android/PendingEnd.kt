@@ -2,7 +2,7 @@ package app.jusvoq.android
 
 /** A delayed model hang-up is valid only for the input and session that requested it. */
 internal class PendingEnd {
-    class Ticket(val requestId: String?, val onCorrection: () -> Unit)
+    class Ticket(val requestId: String?, val guard: ReadOnlyTurn?, val onCorrection: () -> Unit)
 
     private var revision = Any()
     private var pending: Ticket? = null
@@ -11,9 +11,14 @@ internal class PendingEnd {
 
     @Synchronized fun owns(id: String) = pending?.requestId == id
 
-    @Synchronized fun schedule(expected: Any, requestId: String?, onCorrection: () -> Unit = {}): Ticket? {
+    @Synchronized fun schedule(
+        expected: Any,
+        requestId: String?,
+        guard: ReadOnlyTurn? = null,
+        onCorrection: () -> Unit = {},
+    ): Ticket? {
         if (expected !== revision || pending != null) return null
-        return Ticket(requestId, onCorrection).also { pending = it }
+        return Ticket(requestId, guard, onCorrection).also { pending = it }
     }
 
     @Synchronized fun invalidate(): Ticket? {
@@ -30,6 +35,8 @@ internal class PendingEnd {
     @Synchronized fun consume(ticket: Ticket): Boolean {
         if (pending !== ticket) return false
         invalidate()
-        return true
+        // The private window can change during the delay after the model reply.
+        // Retire even a stale ticket so it cannot block a later request.
+        return ticket.guard?.valid() != false
     }
 }

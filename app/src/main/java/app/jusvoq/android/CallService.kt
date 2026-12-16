@@ -305,7 +305,7 @@ class CallService : Service() {
                     if (socket === origin) origin.send(LiveProtocol.toolResult(stop,
                         JSONObject().put("ok", false).put("error", "Hang-up cancelled. Do not retry.")))
                 }
-                val ticket = pendingEnd.schedule(revision, stop.id, ::withdrawn)
+                val ticket = pendingEnd.schedule(revision, stop.id, onCorrection = ::withdrawn)
                 if (ticket != null) deferEnd(ticket, origin) else withdrawn()
             } else {
                 liveRequests.claim(stop.id)

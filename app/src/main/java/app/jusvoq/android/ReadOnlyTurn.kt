@@ -10,7 +10,7 @@ internal class ReadOnlyTurn(
 ) {
     private val restricted = session.restrictedPackage != null
     private val window = if (restricted) unlockedWindow() else null
-    private var invalidated = false
+    @Volatile private var invalidated = false
 
     fun valid(): Boolean {
         if (invalidated) return false

@@ -43,9 +43,10 @@ class Chat(BaseHTTPRequestHandler):
         except queue.Empty:
             return
         status = response if isinstance(response, int) else 200
-        part = response if isinstance(response, dict) else {"text": "Synthetic reply"}
+        parts = response if isinstance(response, list) else [
+            response if isinstance(response, dict) else {"text": "Synthetic reply"}]
         body = json.dumps({"candidates": [{"finishReason": "STOP", "content": {
-            "role": "model", "parts": [part]}}]}).encode()
+            "role": "model", "parts": parts}}]}).encode()
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
@@ -141,6 +142,74 @@ def stale_tool_after_return(server, pid, name):
     assert adb("shell", "pidof", APP).decode().strip() == pid
     probe(server, "fixtureRestored", visible=True)
     assert replies(pid) == count + 1, "fresh request did not reach the restored screen"
+
+
+def scheduled_end(server, pid, switch):
+    """Only an uninterrupted window should allow an accepted hang-up to run."""
+    settings()
+    count = replies(pid)
+    adb("shell", "am", "broadcast", "-a", "app.jusvoq.android.ASK", "-p", APP,
+        "--es", "text", "fixtureDelayedEnd")
+    payload, release, sent = server.calls.get(timeout=12)
+    try:
+        inspect(payload, visible=True)
+    finally:
+        release.put([{"text": "Synthetic reply"},
+                     {"functionCall": {"id": "scheduled", "name": "end_call", "args": {}}}])
+    assert sent.wait(4), "end response was not delivered"
+    # Chat publishes the accompanying reply only after posting the delayed hang-up.
+    deadline = time.monotonic() + 1
+    while time.monotonic() < deadline:
+        if replies(pid) == count + 1:
+            break
+        time.sleep(.01)
+    else:
+        raise AssertionError("end response was not accepted")
+    if not switch:
+        time.sleep(1)
+        services = adb("shell", "dumpsys", "activity", "services", APP)
+        assert services and b".CallService" not in services, "valid end did not close call"
+        assert server.calls.empty()
+        return
+    adb("shell", "am", "start", "-W", "-n", "app.jusvoq.fixture/app.jusvoq.fixture.SideTest")
+    wait_for_focus(b"app.jusvoq.fixture/")
+    assert server.calls.empty(), "unexpected follow-up"
+    assert b".CallService" in adb("shell", "dumpsys", "activity", "services", APP), "stale end closed call"
+    settings()
+    probe(server, "fixtureStillActive", visible=True)
+    assert replies(pid) == count + 2, "fresh request failed after window change"
+
+
+def stale_receipt_retry(server, pid):
+    """A busy response to an already submitted screen receipt cannot replay it."""
+    settings()
+    count = replies(pid)
+    adb("shell", "am", "broadcast", "-a", "app.jusvoq.android.ASK", "-p", APP,
+        "--es", "text", "fixtureReceipt")
+    payload, release, _ = server.calls.get(timeout=12)
+    try:
+        inspect(payload, visible=True)
+    finally:
+        release.put({"functionCall": {"id": "observed", "name": "screen", "args": {}}})
+    followup, release, sent = server.calls.get(timeout=12)
+    try:
+        check_envelope(followup)
+        parts = followup["contents"][-1]["parts"]
+        assert len(parts) == 1
+        receipt = parts[0]["functionResponse"]
+        assert receipt["id"] == "observed" and receipt["name"] == "screen"
+        assert receipt["response"]["ok"] is True and SETTINGS_MARKER in receipt["response"]["screen"]
+        adb("shell", "am", "start", "-W", "-n", "app.jusvoq.fixture/app.jusvoq.fixture.SideTest")
+        wait_for_focus(b"app.jusvoq.fixture/")
+        settings()
+        wait_for_focus(b"com.android.settings/")
+    finally:
+        release.put(503)
+    assert sent.wait(4), "busy response was not delivered"
+    time.sleep(3)
+    assert server.calls.empty() and replies(pid) == count, "stale receipt produced a retry or reply"
+    probe(server, "fixtureAfterReceipt", visible=True)
+    assert replies(pid) == count + 1
 
 
 def reject_delegation(server, pid):
@@ -358,6 +427,9 @@ def exercise(server, keyboard):
     reject_delegation(server, pid)
     for name in ("screen", "end_call"):
         stale_tool_after_return(server, pid, name)
+    stale_receipt_retry(server, pid)
+    scheduled_end(server, pid, switch=True)
+    scheduled_end(server, pid, switch=False)
     assert adb("shell", "pidof", APP).decode().strip() == pid
 
 
@@ -384,7 +456,7 @@ def main():
             server.shutdown()
     assert not server.unexpected_route.is_set(), "unexpected provider route"
     assert before == memory_state(), "unexpected persistent write"
-    print("4/4 private keyboard checks passed" if args.keyboard else "14/14 private chat checks passed")
+    print("4/4 private keyboard checks passed" if args.keyboard else "17/17 private chat checks passed")
 
 
 if __name__ == "__main__":
