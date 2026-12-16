@@ -4,6 +4,22 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class CorrectionPauseTest {
+    @Test fun commasCanSeparateCorrectionWordsWithoutWhitespace() {
+        for (text in listOf("Open Settings,no,I meant…", "افتح الإعدادات،لا،قصدي…",
+            "Scroll down،لا,أقصد", "افتح الإعدادات,actually،I mean", "لا،قصدي", "no,I meant")) {
+            val request = SpeechDraft.Prepared(text)
+            assertTrue(text, request.unfinished)
+            assertNull(request.command)
+            assertFalse(request.repeat)
+        }
+        for (text in listOf("noI meant", "لاقصدي", "Open Settings,no,I meant Display",
+            "افتح الإعدادات،لا،قصدي الشاشة", "Explain no,I meant", "لا،قصدي؟")) {
+            val request = SpeechDraft.Prepared(text)
+            assertFalse(text, request.unfinished)
+            assertNull(request.command)
+        }
+    }
+
     @Test fun trailingCommasAreIgnoredOnlyForIncompleteCorrectionCues() {
         for (text in listOf("Open Battery settings no I meant,", "افتح إعدادات البطارية لا قصدي،",
             "Actually I meant, …", "لا، قصدي،", "Open Settings, لا قصدي،")) {

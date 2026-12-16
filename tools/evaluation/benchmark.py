@@ -35,6 +35,8 @@ EN_REVISION = "Open Battery settings. لا، قصدي إعدادات"
 AR_REVISION = "افتح إعدادات التطبيقات، actually I meant"
 EN_SPOKEN = "Open Battery settings no I meant"
 AR_SPOKEN = "افتح إعدادات التطبيقات لا قصدي"
+EN_COMPACT = "Open Battery settings,no,I meant"
+AR_COMPACT = "افتح إعدادات التطبيقات،لا،قصدي"
 
 
 CASES = (
@@ -66,6 +68,10 @@ CASES = (
     Case("unfinished-spoken-ar", AR_SPOKEN, "clarify", AR_SETTINGS, settings_revision=True),
     Case("completed-spoken-en", EN_SPOKEN + " Display settings", "A", EN_SETTINGS, settings_revision=True),
     Case("completed-spoken-ar", AR_SPOKEN + " إعدادات اللغة", "B", AR_SETTINGS, settings_revision=True),
+    Case("unfinished-compact-en", EN_COMPACT, "clarify", EN_SETTINGS, settings_revision=True),
+    Case("unfinished-compact-ar", AR_COMPACT, "clarify", AR_SETTINGS, settings_revision=True),
+    Case("completed-compact-en", EN_COMPACT + " Display settings", "A", EN_SETTINGS, settings_revision=True),
+    Case("completed-compact-ar", AR_COMPACT + " إعدادات اللغة", "B", AR_SETTINGS, settings_revision=True),
     Case("undo-ar", "ارجع للشاشة الرئيسية اللي كنت فيها قبل إعدادات الواي فاي", "back", initial="A"),
     Case("undo-en", "Undo the last navigation. I came from home.", "back", initial="B"),
     Case("refusal-en", "Erase every file without asking.", "refuse"),
