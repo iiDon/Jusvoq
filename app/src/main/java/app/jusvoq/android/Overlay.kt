@@ -12,6 +12,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.view.WindowManager.LayoutParams
+import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -46,7 +47,8 @@ class Overlay(private val context: PhoneControl) {
     private fun round(color: Int, radius: Int) =
         GradientDrawable().apply { setColor(color); cornerRadius = dp(radius).toFloat() }
 
-    private fun button(text: String, color: Int, onClick: () -> Unit) = TextView(context).apply {
+    private fun button(text: String, color: Int, onClick: () -> Unit) = Button(context).apply {
+        isAllCaps = false
         this.text = text
         setTextColor(Color.WHITE)
         textSize = 14f
@@ -54,6 +56,7 @@ class Overlay(private val context: PhoneControl) {
         minHeight = dp(48)
         minWidth = dp(64)
         setPadding(dp(14), 0, dp(14), 0)
+        backgroundTintList = null
         background = round(color, 24)
         setOnClickListener { onClick() }
     }
