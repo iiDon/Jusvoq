@@ -27,6 +27,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -60,7 +64,19 @@ internal fun Profile.title() = when (id) {
 }
 
 // Keep directional controls in display strings only, never in editable IDs or requests.
-internal fun displayIdentifier(value: String) = "\u2066$value\u2069"
+internal fun displayIdentifier(value: String): String {
+    // Pasted overrides or an early PDI can reorder punctuation or escape the isolate.
+    val plain = value.filterNot {
+        it == '\u061c' || it in '\u200e'..'\u200f' || it in '\u202a'..'\u202e' || it in '\u2066'..'\u2069'
+    }
+    return "\u2066$plain\u2069"
+}
+
+private fun Modifier.pickerButton(actionLabel: String) = semantics {
+    role = Role.Button
+    // Surface supplies the click action and merges the visible name and value.
+    onClick(label = actionLabel, action = null)
+}
 
 private val workspace = Regex("[a-zA-Z0-9][a-zA-Z0-9-]{0,61}[a-zA-Z0-9]")
 
@@ -251,11 +267,13 @@ internal fun PreferencesScreen(p: Prefs, close: () -> Unit) {
         }
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Group(tr("Connection", "الاتصال")) {
-                Surface(onClick = { menu = true }, shape = RoundedCornerShape(18.dp), color = colors.background) {
+                Surface(onClick = { menu = true },
+                    modifier = Modifier.pickerButton(tr("Change provider", "تغيير المزوّد")),
+                    shape = RoundedCornerShape(18.dp), color = colors.background) {
                     Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         Surface(shape = CircleShape, color = colors.secondaryContainer) {
-                            Box(Modifier.size(42.dp), contentAlignment = Alignment.Center) {
+                            Box(Modifier.size(42.dp).clearAndSetSemantics {}, contentAlignment = Alignment.Center) {
                                 Text(if (service == ProviderPreset.Custom) "+" else service.label.take(1),
                                     color = colors.primary, fontWeight = FontWeight.Bold, fontSize = 20.sp)
                             }
@@ -264,7 +282,8 @@ internal fun PreferencesScreen(p: Prefs, close: () -> Unit) {
                             Text(service.title(), fontWeight = FontWeight.Bold)
                             Note(service.detail())
                         }
-                        Text(tr("Change", "تغيير"), color = colors.primary, style = MaterialTheme.typography.labelLarge)
+                        Text(tr("Change", "تغيير"), Modifier.clearAndSetSemantics {},
+                            color = colors.primary, style = MaterialTheme.typography.labelLarge)
                     }
                 }
                 if (service == ProviderPreset.Qwen) {
@@ -570,7 +589,8 @@ private fun ModelPicker(service: ProviderPreset, role: ModelRole, profile: Profi
         draft = current
         manual = choices.isEmpty()
         open = true
-    }, shape = RoundedCornerShape(18.dp), color = colors.background) {
+    }, modifier = Modifier.pickerButton(tr("Change model", "تغيير النموذج")),
+        shape = RoundedCornerShape(18.dp), color = colors.background) {
         Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Column(Modifier.weight(1f)) {
@@ -580,7 +600,8 @@ private fun ModelPicker(service: ProviderPreset, role: ModelRole, profile: Profi
                     fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis,
                     style = MaterialTheme.typography.bodyLarge)
             }
-            Text(tr("Change", "تغيير"), color = colors.primary, style = MaterialTheme.typography.labelLarge)
+            Text(tr("Change", "تغيير"), Modifier.clearAndSetSemantics {},
+                color = colors.primary, style = MaterialTheme.typography.labelLarge)
         }
     }
     if (open) ChoiceDialog(title, { open = false }) {
