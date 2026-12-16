@@ -9,8 +9,32 @@ import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
+import org.json.JSONException
 import org.json.JSONObject
+import java.io.EOFException
 import java.io.IOException
+
+// An SSE message is committed by the blank line, never by EOF or a single data line.
+private const val MAX_EVENT_BYTES = 2_000_000L
+
+private suspend fun okio.BufferedSource.nextEvent(): JSONObject {
+    val data = StringBuilder()
+    var remaining = MAX_EVENT_BYTES
+    while (true) {
+        kotlinx.coroutines.currentCoroutineContext().ensureActive()
+        val line = readUtf8LineStrict(remaining)
+        if (line.isEmpty()) {
+            if (data.isNotEmpty()) return JSONObject(data.toString())
+            remaining = MAX_EVENT_BYTES
+            continue
+        }
+        remaining -= line.toByteArray().size + 1L
+        if (remaining < 0) throw ActionFailed("Model event too large")
+        if (!line.startsWith("data:")) continue
+        if (data.isNotEmpty()) data.append('\n')
+        data.append(line.substring(5).removePrefix(" "))
+    }
+}
 
 internal fun geminiContent(reply: JSONObject): JSONObject? {
     val candidate = reply.optJSONArray("candidates")?.optJSONObject(0) ?: return null
@@ -43,9 +67,7 @@ internal suspend fun geminiStream(
                 val source = it.body.source()
                 while (true) {
                     ensureActive()
-                    val line = source.readUtf8Line() ?: break
-                    if (!line.startsWith("data:")) continue
-                    val event = JSONObject(line.drop(5))
+                    val event = source.nextEvent()
                     if (event.has("error")) throw ActionFailed("Model stream interrupted")
                     val candidate = event.optJSONArray("candidates")?.optJSONObject(0) ?: continue
                     val reason = candidate.optString("finishReason")
@@ -58,8 +80,13 @@ internal suspend fun geminiStream(
                     }
                     if (reason == "STOP") return@withContext
                 }
-                throw ActionFailed("Incomplete model stream")
             }
+        } catch (_: EOFException) {
+            ensureActive()
+            throw ActionFailed("Incomplete or oversized model event")
+        } catch (_: JSONException) {
+            ensureActive()
+            throw ActionFailed("Invalid model event")
         } catch (_: IOException) {
             ensureActive()
             throw ActionFailed("no connection to $id")
