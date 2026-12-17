@@ -56,6 +56,12 @@ class PhoneControl : AccessibilityService() {
         LaunchWatch.current = launchWatch
         Call.update { it.copy(controlReady = true) }
         if (Call.active && !overlay.show()) CallService.overlayUnavailable()
+        // A lock and unlock may deliver no window event, so the screen broadcasts end ownership too.
+        epochs.invalidate()
+        androidx.core.content.ContextCompat.registerReceiver(
+            this, screenState, android.content.IntentFilter().apply { WindowEpochs.SCREEN_ACTIONS.forEach(::addAction) },
+            androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
         // Debug builds: the computer (adb) can speak for the user. DUMP keeps other apps out.
         if (BuildConfig.DEBUG && Build.HARDWARE == "ranchu") androidx.core.content.ContextCompat.registerReceiver(
             this, asks, android.content.IntentFilter("app.jusvoq.android.ASK"), android.Manifest.permission.DUMP, null,
@@ -63,9 +69,17 @@ class PhoneControl : AccessibilityService() {
         )
     }
 
+    private val epochs = WindowEpochs()
+
+    private val screenState = object : android.content.BroadcastReceiver() {
+        override fun onReceive(c: android.content.Context, i: Intent) = epochs.onScreenState(i.action)
+    }
+
     private val asks = object : android.content.BroadcastReceiver() {
         override fun onReceive(c: android.content.Context, i: Intent) {
             if (i.getBooleanExtra("mute", false)) CallService.mute(true)
+            // Emulator QA only: drop window events to model a lock and unlock that delivers none.
+            if (i.hasExtra("quiet")) quietWindows = i.getBooleanExtra("quiet", false)
             i.getStringExtra("text")?.let(CallService::ask)
             if (i.hasExtra("play")) CallService.play(c)
             i.getStringExtra("replay")?.let { if (CallService.replaySpeech(it)) resultCode = 1 }
@@ -88,6 +102,8 @@ class PhoneControl : AccessibilityService() {
             Call.update { it.copy(controlReady = false) }
             if (Call.active) CallService.overlayUnavailable()
         }
+        runCatching { unregisterReceiver(screenState) }
+        epochs.invalidate()
         if (BuildConfig.DEBUG && Build.HARDWARE == "ranchu") runCatching { unregisterReceiver(asks) }
         if (::overlay.isInitialized) overlay.hide(immediate = true)
         return super.onUnbind(intent)
@@ -99,27 +115,25 @@ class PhoneControl : AccessibilityService() {
         super.onDestroy()
     }
 
-    @Volatile private var windowEpoch = Any()
-
-    @Volatile internal var privateEpoch = Any()
-        private set
+    internal val privateEpoch get() = epochs.private
 
     internal fun scrollWindow(): ScrollWindow? {
         if (Call.access.readOnly) return null
-        val epoch = windowEpoch
+        val epoch = epochs.window
         if (isLocked()) return null
         val root = rootInActiveWindow ?: return null
         val app = root.packageName?.toString() ?: return null
-        if (app.isBlank() || app == packageName || root.windowId < 0 || epoch !== windowEpoch) return null
+        if (app.isBlank() || app == packageName || root.windowId < 0 || epoch !== epochs.window) return null
         return ScrollWindow(app, root.windowId, epoch)
     }
 
-    override fun onInterrupt() { windowEpoch = Any(); privateEpoch = Any() }
+    override fun onInterrupt() = epochs.invalidate()
+
+    @Volatile private var quietWindows = false
 
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
-        if (event.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED ||
-            event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) privateEpoch = Any()
-        if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) windowEpoch = Any()
+        if (quietWindows) return
+        epochs.onWindowEvent(event.eventType, event.packageName?.toString(), Call.access.restrictedPackage)
         if (event.packageName != packageName) lastChange = SystemClock.uptimeMillis()
         // Debug benchmark only: when the window list first shows the demo without focus.
         val traced = lostTrace

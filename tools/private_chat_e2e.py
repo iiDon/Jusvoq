@@ -3,11 +3,13 @@ Set JUSVOQ_QA_AVD to use another disposable AVD name.
 
 Install the matching debug APK and SideTest. Select Android Settings as the
 only allowed app. Use python tools/private_chat_e2e.py with no credentials.
+For --keyguard, keep Settings selected. A throwaway PIN is set and always removed.
 For --keyboard, select only Jusvoq fixture and enable the software keyboard.
 The fixture opens an empty editor. No typing or credentials are required.
 Only pass counts are printed. No screen data is recorded.
 """
 import argparse
+import contextlib
 import asyncio
 import json
 import queue
@@ -15,7 +17,9 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+import keyguard_qa
 from e2e import adb, on_qa_avd, qa_avd, start_call
+from keyguard_qa import require_nonsecure, wait_for_power
 from read_only_e2e import EDITOR, expect_keyboard, memory_state, selected_split
 
 
@@ -331,23 +335,99 @@ def require_qa():
         raise RuntimeError(f"Select the disposable {qa_avd()} emulator")
 
 
-def require_nonsecure():
-    require_qa()
-    # API 37 no longer includes secure=false in the window policy dump.
-    user = adb("shell", "am", "get-current-user", timeout=3).strip()
-    types = adb("shell", "dumpsys lock_settings | grep CredentialType", timeout=3)
-    if user != b"0" or types.strip() != b"CredentialType: NONE":
-        raise RuntimeError("A verified nonsecure QA lock is required")
+def held_turn(server, text):
+    """Start a visible Settings turn and hold its first response."""
+    adb("shell", "am", "broadcast", "-a", "app.jusvoq.android.ASK", "-p", APP,
+        "--es", "text", text)
+    payload, release, sent = server.calls.get(timeout=12)
+    inspect(payload, visible=True)
+    return release, sent
 
 
-def wait_for_power(state):
-    deadline = time.monotonic() + 5
-    while time.monotonic() < deadline:
-        power = adb("shell", "dumpsys", "power", timeout=3)
-        if any(line.strip() == b"mWakefulness=" + state for line in power.splitlines()):
-            return
-        time.sleep(.2)
-    raise AssertionError("expected QA power state unavailable")
+def call_active():
+    return b".CallService" in adb("shell", "dumpsys", "activity", "services", APP)
+
+
+def keyguard_boundary(server, pid):
+    """A secure PIN keyguard hides the selected app, and a turn spanning it stays silent."""
+    settings()
+    wait_for_focus(b"com.android.settings/")
+    count = replies(pid)
+    # A delayed text reply and delayed tool calls released under the keyguard. As in
+    # silent_lock_boundary, a slow lock may time out the first attempt instead.
+    paths = []
+    for index, response in enumerate((200, {"functionCall": {"id": "locked-screen", "name": "screen", "args": {}}},
+                                      {"functionCall": {"id": "locked-end", "name": "end_call", "args": {}}})):
+        release, sent = held_turn(server, "fixtureBeforeLock" + str(index))
+        started = time.monotonic()
+        try:
+            keyguard_qa.lock()
+        finally:
+            release.put(response)
+        paths.append("delivered" if sent.wait(2) else "timed out")
+        # Beyond the chat hang-up delay and the first attempt's timeout.
+        time.sleep(max(1.5, 10 - (time.monotonic() - started)))
+        assert keyguard_qa.keyguard_showing()
+        assert server.calls.empty() and replies(pid) == count, "stale turn crossed the keyguard"
+        assert call_active(), "a stale tool ended the call"
+        if index < 2:
+            keyguard_qa.unlock()
+            settings()
+            wait_for_focus(b"com.android.settings/")
+    # Under the keyguard a new turn has no window, so nothing reaches the provider,
+    # nothing is published and no tool can run.
+    for index in range(3):
+        adb("shell", "am", "broadcast", "-a", "app.jusvoq.android.ASK", "-p", APP,
+            "--es", "text", "fixtureLocked" + str(index))
+        time.sleep(3)
+        assert server.calls.empty(), "a locked turn contacted the provider"
+        assert replies(pid) == count, "a locked turn published a reply"
+        assert keyguard_qa.keyguard_showing() and call_active()
+    keyguard_qa.unlock()
+    wait_for_focus(b"com.android.settings/")
+    probe(server, "fixtureUnlocked", visible=True)
+    assert replies(pid) == count + 1, "missing restored-screen reply"
+    print("keyguard paths:", ", ".join(paths))
+
+
+def quiet(on):
+    """Debug emulator hook: drop window events so the lock leaves none behind."""
+    adb("shell", "am", "broadcast", "-a", "app.jusvoq.android.ASK", "-p", APP,
+        "--ez", "quiet", "true" if on else "false")
+    time.sleep(.3)
+
+
+def silent_lock_boundary(server, pid):
+    """A lock and unlock with no window event between two checks still ends the turn.
+
+    The held response is released after the PIN unlock. If it arrives in time, the
+    stale reply or tool call must do nothing. If the first attempt times out (8 s),
+    the automatic retry must not be sent either. Both paths are checked.
+    """
+    settings()
+    wait_for_focus(b"com.android.settings/")
+    count = replies(pid)
+    paths = []
+    for index, response in enumerate((200, {"functionCall": {"id": "silent-screen", "name": "screen", "args": {}}})):
+        quiet(True)
+        try:
+            release, sent = held_turn(server, "fixtureSilent" + str(index))
+            started = time.monotonic()
+            try:
+                keyguard_qa.lock_and_unlock()
+            finally:
+                release.put(response)
+            paths.append("delivered" if sent.wait(2) else "timed out")
+            # Past the first attempt's timeout, so a retry would already be visible.
+            time.sleep(max(1.5, 10 - (time.monotonic() - started)))
+            assert server.calls.empty(), "stale turn sent a request after a silent lock"
+            assert replies(pid) == count, "stale reply after a silent lock"
+            assert call_active()
+        finally:
+            quiet(False)
+    probe(server, "fixtureAfterSilent", visible=True)
+    assert replies(pid) == count + 1, "missing restored-screen reply"
+    print("silent lock paths:", ", ".join(paths))
 
 
 def sleep_boundary(server, pid):
@@ -389,7 +469,7 @@ def sleep_boundary(server, pid):
     assert replies(pid) == count + 1 and server.calls.empty(), "unexpected response after wake"
 
 
-def exercise(server, keyboard):
+def exercise(server, keyboard, keyguard=False):
     adb("shell", "am", "start", "-W", "-n", APP + "/app.jusvoq.android.MainActivity",
         "--es", "ws", "ws://127.0.0.1:8765/chat")
     time.sleep(3)
@@ -399,6 +479,11 @@ def exercise(server, keyboard):
     assert pid.isdigit(), "debug app unavailable"
     if keyboard:
         keyboard_boundary(server, pid)
+        assert adb("shell", "pidof", APP).decode().strip() == pid
+        return
+    if keyguard:
+        silent_lock_boundary(server, pid)
+        keyguard_boundary(server, pid)
         assert adb("shell", "pidof", APP).decode().strip() == pid
         return
     settings()
@@ -436,7 +521,9 @@ def exercise(server, keyboard):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--keyboard", action="store_true", help="Restrict to Jusvoq fixture")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--keyboard", action="store_true", help="Restrict to Jusvoq fixture")
+    mode.add_argument("--keyguard", action="store_true", help="Set and remove a throwaway QA PIN")
     args = parser.parse_args()
     if not __debug__:
         raise RuntimeError("Assertions must be enabled")
@@ -448,7 +535,9 @@ def main():
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
             adb("reverse", "tcp:8766", "tcp:28766")
-            exercise(server, args.keyboard)
+            # The PIN is set before the call, like a phone that already has one.
+            with keyguard_qa.secure_lock() if args.keyguard else contextlib.nullcontext():
+                exercise(server, args.keyboard, args.keyguard)
         finally:
             adb("shell", "am", "force-stop", APP)
             if args.keyboard:
@@ -457,7 +546,8 @@ def main():
             server.shutdown()
     assert not server.unexpected_route.is_set(), "unexpected provider route"
     assert before == memory_state(), "unexpected persistent write"
-    print("4/4 private keyboard checks passed" if args.keyboard else "17/17 private chat checks passed")
+    print("4/4 private keyboard checks passed" if args.keyboard else
+          "9/9 private keyguard checks passed" if args.keyguard else "17/17 private chat checks passed")
 
 
 if __name__ == "__main__":
