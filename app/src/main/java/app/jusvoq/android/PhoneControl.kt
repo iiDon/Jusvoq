@@ -121,6 +121,12 @@ class PhoneControl : AccessibilityService() {
             event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) privateEpoch = Any()
         if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) windowEpoch = Any()
         if (event.packageName != packageName) lastChange = SystemClock.uptimeMillis()
+        // Debug benchmark only: when the window list first shows the demo without focus.
+        val traced = lostTrace
+        if (traced != null && event.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED && focusOf(traced) != Focus.TARGET) {
+            lostTrace = null
+            android.util.Log.d("JusvoqLaunch", "lost ${SystemClock.elapsedRealtimeNanos()}")
+        }
     }
 
     /** Emergency stop: volume-down three times within 1.2 seconds. */
@@ -238,21 +244,80 @@ class PhoneControl : AccessibilityService() {
             throw ActionFailed("Jusvoq itself is in front: open another app first")
         }
         // The first action after a launch whose notification prompt may still be up.
-        val awaiting = launchedPrompt.also { launchedPrompt = null }
-        val hidden = awaiting != null && hiddenWindowInFront()
+        val awaiting = launchedPrompt.also { launchedPrompt = null }?.takeIf { notificationPending(it.target) }
+        val probe = awaiting?.let { FocusProbe(it.target) }
+        // The window list trails the screen, so wait until a prompt that was on the screen by the
+        // end of the launch's prompt window must show in it. Only while the permission is pending.
+        if (awaiting?.traced == true) android.util.Log.d("JusvoqLaunch", "hold ${SystemClock.elapsedRealtimeNanos()}")
+        val held = if (awaiting != null) holdFirstAction(probe!!, awaiting.until) else Guard.CLEAR
+        if (awaiting?.traced == true) android.util.Log.d("JusvoqLaunch", "held ${SystemClock.elapsedRealtimeNanos()}")
+        currentCoroutineContext().ensureActive()
+        if (!Call.active) throw ActionFailed("Call ended")
         val controller = isController(rootInActiveWindow?.packageName)
-        if (promptStillInFront(promptLeft, controller, hidden && notificationPending(awaiting!!))) {
-            throw ActionFailed(if (controller) PROMPT_PENDING else PROMPT_HIDDEN)
+        if (held == Guard.CONTROLLER || promptStillInFront(promptLeft, controller, held == Guard.HIDDEN)) {
+            throw ActionFailed(if (held == Guard.HIDDEN) PROMPT_HIDDEN else PROMPT_PENDING)
         }
-        return try {
-            runVerb(c, confirmRisky)
+        touchCheck = probe
+        try {
+            val done = runVerb(c, confirmRisky)
+            // The touch went to the app, but a prompt may have come up between the read and the touch.
+            if (probe != null) promptError(checkFocus(probe), "It came up as this action ran ($done), " +
+                "so do not repeat it.")?.let { throw ActionFailed(it) }
+            return done
         } catch (e: ActionFailed) {
             // The prompt can take the screen while the action runs, and then the action only sees
             // an app that went away. Say what happened instead.
-            if (awaiting != null && hiddenWindowInFront() && notificationPending(awaiting)) {
-                throw ActionFailed(PROMPT_HIDDEN)
+            if (probe != null && e.message?.startsWith(PROMPT_START) != true) {
+                promptError(checkFocus(probe))?.let { throw ActionFailed(it) }
             }
             throw e
+        } finally {
+            touchCheck = null
+        }
+    }
+
+    /** The first action after a pending launch, checked again right before each touch it sends. */
+    @Volatile private var touchCheck: FocusProbe? = null
+
+    private suspend fun beforeTouch() {
+        val probe = touchCheck ?: return
+        promptError(checkFocus(probe))?.let { throw ActionFailed(it) }
+    }
+
+    private fun promptError(guard: Guard, ran: String = "") = when (guard) {
+        Guard.CLEAR -> null
+        Guard.CONTROLLER -> if (ran.isEmpty()) PROMPT_PENDING else "$PROMPT_START $ran Ask the user to respond, then inspect the screen."
+        Guard.HIDDEN -> if (ran.isEmpty()) PROMPT_HIDDEN else "$PROMPT_START $ran $HIDDEN_ADVICE"
+    }
+
+    private inner class FocusProbe(val target: String) : FocusScreen {
+        override fun now() = SystemClock.uptimeMillis()
+        override suspend fun sleep(ms: Long) = delay(ms)
+        override fun focus() = focusOf(target)
+    }
+
+    /**
+     * Who has input focus. The window list shows an app losing focus to a new prompt well before
+     * it lists the prompt's hidden window, so this reads the focus first.
+     */
+    private fun focusOf(target: String): Focus {
+        if (isLocked()) return Focus.OTHER
+        val all = windows
+        val apps = all.filter { it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION }
+        val focused = apps.firstOrNull { it.isFocused }
+        if (focused == null) {
+            return when {
+                apps.any { it.root == null } -> Focus.HIDDEN
+                // The shade, or Jusvoq's own confirmation, has focus.
+                all.any { it.isFocused } -> Focus.OTHER
+                else -> Focus.NONE
+            }
+        }
+        val owner = focused.root?.packageName?.toString() ?: return Focus.HIDDEN
+        return when {
+            isController(owner) -> Focus.CONTROLLER
+            owner == target -> Focus.TARGET
+            else -> Focus.OTHER
         }
     }
 
@@ -409,7 +474,8 @@ class PhoneControl : AccessibilityService() {
         val intent = packageManager.getLaunchIntentForPackage(target)
             ?: throw ActionFailed("$label cannot be opened")
         // Remember it even without the opt-in: a prompt Android hides from us must still stop the next action.
-        launchedPrompt = target.takeIf { it != packageName && notificationPending(it) }
+        val pending = target != packageName && notificationPending(target)
+        launchedPrompt = if (pending) LaunchedPrompt(target, firstActionUntil(null, SystemClock.uptimeMillis()), false) else null
         // Debug emulator only: the two synthetic apps from tools/ log launch timing events.
         val benchmark = BuildConfig.DEBUG && Build.HARDWARE == "ranchu" &&
             (target == "app.jusvoq.fixture" || target == "app.jusvoq.notifydemo")
@@ -439,6 +505,16 @@ class PhoneControl : AccessibilityService() {
         val window = if (watch && firstContent != null) LaunchWindow(SystemClock.uptimeMillis(), firstContent) else null
         settle(contentReady = firstContent != null)
         if (benchmark) android.util.Log.d("JusvoqLaunch", "settled ${SystemClock.elapsedRealtimeNanos()}")
+        if (pending) {
+            val until = firstActionUntil(firstContent, SystemClock.uptimeMillis())
+            launchedPrompt = LaunchedPrompt(target, until, benchmark)
+            if (benchmark) {
+                // The end of the prompt window, on the clock the demo logs with.
+                val horizon = until - PROMPT_SEEN_LAG_MS - SystemClock.uptimeMillis()
+                android.util.Log.d("JusvoqLaunch", "horizon ${SystemClock.elapsedRealtimeNanos() + horizon * 1_000_000}")
+                lostTrace = target
+            }
+        }
         if (watch) {
             val screen = PromptScreen(this, label, target, Call.access)
             if (window != null && rootInActiveWindow?.packageName == target) {
@@ -463,24 +539,28 @@ class PhoneControl : AccessibilityService() {
             android.util.Log.d("JusvoqLaunch", "$mode ${SystemClock.elapsedRealtimeNanos()}")
         }
         if (isController(rootInActiveWindow?.packageName)) throw ActionFailed(PROMPT_PENDING)
-        if (launchedPrompt == target && hiddenWindowInFront() && notificationPending(target)) {
-            // The same stop as the next action would give, instead of "did not come to the foreground".
-            launchedPrompt = null
-            throw ActionFailed(PROMPT_HIDDEN)
+        if (rootInActiveWindow?.packageName != target && reader.read().app != target) {
+            // A late prompt can take the screen while the launch finishes. Focus leaves the app
+            // before the hidden prompt is listed, so give it time to settle, then give the same stop
+            // as the next action would, instead of "did not come to the foreground".
+            val prompt = launchedPrompt?.target == target && notificationPending(target)
+            when (if (prompt) checkFocus(FocusProbe(target)) else Guard.CLEAR) {
+                Guard.HIDDEN -> { launchedPrompt = null; throw ActionFailed(PROMPT_HIDDEN) }
+                Guard.CONTROLLER -> throw ActionFailed(PROMPT_PENDING)
+                Guard.CLEAR -> throw ActionFailed("Started $label, but it did not come to the foreground. Inspect the screen.")
+            }
         }
-        if (rootInActiveWindow?.packageName != target && reader.read().app != target)
-            throw ActionFailed("Started $label, but it did not come to the foreground. Inspect the screen.")
         return "opened $label"
     }
 
     /** The app just launched while its notification permission was still pending. Read once by the next action. */
-    @Volatile private var launchedPrompt: String? = null
+    @Volatile private var launchedPrompt: LaunchedPrompt? = null
 
-    /** On API 37 the permission prompt can be the focused window with no readable root. */
-    private fun hiddenWindowInFront() = rootInActiveWindow == null && windows.any {
-        it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION &&
-            it.isActive && it.isFocused && it.root == null
-    }
+    /** [until]: when the first action may run. [traced]: a debug benchmark launch. */
+    private class LaunchedPrompt(val target: String, val until: Long, val traced: Boolean)
+
+    // Debug benchmark only: the demo whose first loss of focus is logged.
+    @Volatile private var lostTrace: String? = null
 
     // Debug benchmark only: set by a fixture launch, consumed when its tool response is ready.
     @Volatile private var launchReturn = false
@@ -599,6 +679,7 @@ class PhoneControl : AccessibilityService() {
         }
         val action = if (long) AccessibilityNodeInfo.ACTION_LONG_CLICK else AccessibilityNodeInfo.ACTION_CLICK
         val baseline = lastChange
+        beforeTouch()
         if (target?.performAction(action) != true) {
             if (confirmed && target != null) throw ActionFailed("Confirmed action failed. Do not retry.")
             if (confirmed && !sameConfirmedWindow(window, rootInActiveWindow?.windowId)) {
@@ -684,6 +765,7 @@ class PhoneControl : AccessibilityService() {
             val x = e.box.centerX()
             val y = e.box.centerY()
             overlay.point(x, y)
+            beforeTouch()
             e.node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
             val t = generateSequence(e.node) { it.parent }.take(6).firstOrNull { it.isClickable }
             if (t?.performAction(AccessibilityNodeInfo.ACTION_CLICK) != true) gesture(x, y, x, y, 60)
@@ -694,6 +776,7 @@ class PhoneControl : AccessibilityService() {
             ?: throw ActionFailed("no text field is focused")
         if (field.isPassword) ask(local("Enter a password", "كتابة كلمة مرور"))
         if (privateScreen() || !Call.active) throw ActionFailed("No active editable field")
+        beforeTouch()
         val text = c.text
         val args = Bundle().apply {
             putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
@@ -829,6 +912,7 @@ class PhoneControl : AccessibilityService() {
         private set
 
     private suspend fun gesture(x1: Int, y1: Int, x2: Int, y2: Int, ms: Long) {
+        beforeTouch()
         // Our own floating buttons must not catch the agent's touch (it could hang up the call).
         overlay.setTouchable(false)
         gesturing = true
@@ -861,9 +945,11 @@ class PhoneControl : AccessibilityService() {
     companion object {
         /** Shapes that mark an element, as opposed to free drawing. */
         private val POINTING = setOf("box", "ellipse", "circle", "arrow", "step", "label")
-        private const val PROMPT_PENDING = "Permission request pending. Ask the user to respond, then inspect the screen."
-        private const val PROMPT_HIDDEN = "Permission request pending. Android hides the window in front from Jusvoq, " +
+        private const val PROMPT_START = "Permission request pending."
+        private const val PROMPT_PENDING = "$PROMPT_START Ask the user to respond, then inspect the screen."
+        private const val HIDDEN_ADVICE = "Android hides the window in front from Jusvoq, " +
             "so it is probably that request. Ask the user to respond on the phone, then inspect the screen."
+        private const val PROMPT_HIDDEN = "$PROMPT_START $HIDDEN_ADVICE"
         @Volatile var instance: PhoneControl? = null
             private set
     }

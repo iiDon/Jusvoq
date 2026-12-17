@@ -34,12 +34,19 @@ internal fun PhoneControl.notificationPending(target: String): Boolean {
 internal fun promptStillInFront(watchLeft: Boolean, controllerInFront: Boolean, hiddenPrompt: Boolean) =
     (watchLeft && controllerInFront) || hiddenPrompt
 
+/** A late prompt on the screen this long after the app's content first appeared is still watched for. */
+internal const val LATE_PROMPT_MS = 700L
+
+/** When the first action after a launch whose notification permission is pending may run. */
+internal fun firstActionUntil(firstContent: Long?, settled: Long) =
+    (firstContent ?: settled) + LATE_PROMPT_MS + PROMPT_SEEN_LAG_MS
+
 /** Charge the launch settling time against the same observation window. */
 internal class LaunchWindow(start: Long, firstContent: Long? = null) {
     private val end = start + 1200L
     // Keep one final observation after a 650 ms delayed prompt. A controller
     // already in front still gets the original deadline for verification.
-    private val pollUntil = firstContent?.let { it + 700L } ?: end
+    private val pollUntil = firstContent?.let { it + LATE_PROMPT_MS } ?: end
 
     fun open(now: Long) = now < end
     fun pollDelay(now: Long) = (pollUntil - now).coerceIn(0L, 75L)
