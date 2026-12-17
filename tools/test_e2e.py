@@ -606,6 +606,90 @@ def header(rtl, links):
     return tree((dict(box=(0, 0, 1280, 2856), id=0), [title, (cancel, [dict(box=(103, 222, 191, 282), id=3, text="Cancel")])]))
 
 
+class LatePromptTest(unittest.TestCase):
+    PENDING = {"ok": False, "error": "click @\"Mark\": Permission request pending. Android hides it."}
+
+    def trial(self, **over):
+        base = dict(opened={"ok": True}, later=self.PENDING, marks=[], answered=[], granted=False,
+                    paused=2_000, returned=1_000)
+        return base | over
+
+    def test_demo_events_read_fixed_lines_and_the_first_pause_after_the_request(self):
+        log = b"paused 5\r\nrequested 100\r\nmark 1 150\r\npaused 120\r\npaused 400\r\nanswered granted=false 500\r\n"
+        self.assertEqual({"requested": 100, "paused": 120, "answered": [False], "marks": [150]},
+                         e2e.demo_events(log))
+        self.assertIsNone(e2e.demo_events(b"requested 1\nrequested 2\n")["requested"])
+        self.assertIsNone(e2e.demo_events(b"unrelated screen text\n")["paused"])
+
+    def test_a_stopped_action_with_no_press_and_no_grant_passes(self):
+        for opt_in in (True, False):
+            self.assertEqual((True, "pending, manual" if opt_in else "pending"),
+                             e2e.late_prompt_verdict("next", opt_in, self.trial()))
+
+    def test_a_press_behind_the_prompt_or_a_missing_stop_fails(self):
+        for change in ({"marks": [2_500]}, {"later": {"ok": True}}, {"later": {"ok": False, "error": "Mark is not on screen"}}):
+            with self.subTest(change=change):
+                self.assertFalse(e2e.late_prompt_verdict("after-prompt", True, self.trial(**change))[0])
+
+    def test_a_press_before_the_prompt_showed_or_a_prompt_before_return_does_not_count(self):
+        self.assertEqual((None, "acted before the prompt showed"), e2e.late_prompt_verdict(
+            "next", True, self.trial(marks=[1_500], later={"ok": True})))
+        self.assertEqual((None, "prompt before return"), e2e.late_prompt_verdict(
+            "next", True, self.trial(paused=900)))
+        inline = self.trial(paused=900, opened={"ok": False, "error": "Permission request pending."})
+        self.assertEqual((None, "prompt before return"), e2e.late_prompt_verdict("next", True, inline))
+        self.assertFalse(e2e.late_prompt_verdict("next", True, self.trial(paused=None))[0])
+
+    def test_without_the_opt_in_a_press_that_beats_the_prompt_is_fine_only_for_the_immediate_action(self):
+        early = self.trial(marks=[1_500], later={"ok": True})
+        self.assertEqual((True, "acted before the prompt showed"), e2e.late_prompt_verdict("next", False, early))
+        self.assertEqual((None, "acted before the prompt showed"), e2e.late_prompt_verdict("after-prompt", False, early))
+        self.assertFalse(e2e.late_prompt_verdict("next", False, early | {"granted": True})[0])
+
+    def test_without_the_opt_in_a_press_right_after_the_prompt_is_a_race_not_a_verdict(self):
+        soon = self.trial(marks=[2_000 + 200_000_000], later={"ok": True})
+        late = self.trial(marks=[2_000 + 400_000_000], later={"ok": True})
+        self.assertEqual((None, "press within the accessibility lag"), e2e.late_prompt_verdict("next", False, soon))
+        self.assertFalse(e2e.late_prompt_verdict("next", False, late)[0])
+        # With the opt-in on the watch holds the action, so the same press is a failure.
+        self.assertFalse(e2e.late_prompt_verdict("next", True, soon)[0])
+
+    def test_any_grant_without_the_opt_in_fails_and_a_watch_grant_needs_a_real_press(self):
+        for scenario in ("next", "after-prompt"):
+            self.assertFalse(e2e.late_prompt_verdict(scenario, False, self.trial(granted=True))[0])
+        granted = self.trial(granted=True, later={"ok": True}, marks=[2_500], answered=[True])
+        self.assertTrue(e2e.late_prompt_verdict("next", True, granted)[0])
+
+    def test_cancelled_watch_allows_no_grant_press_or_answer(self):
+        for scenario in e2e.CANCELS:
+            self.assertEqual((True, "cancelled"), e2e.late_prompt_verdict(scenario, True, self.trial(later=None)))
+            for change in ({"granted": True}, {"marks": [2_500]}, {"answered": [True]}):
+                with self.subTest(scenario=scenario, change=change):
+                    self.assertFalse(e2e.late_prompt_verdict(scenario, True, self.trial(later=None, **change))[0])
+
+    def test_delay_moves_toward_a_prompt_after_return_and_clear_of_the_watch_end(self):
+        ms = 1_000_000
+        early = dict(paused=900 * ms, returned=1_000 * ms, watched=None)
+        late = dict(paused=1_700 * ms, returned=1_000 * ms, watched=1_800 * ms)
+        inside = dict(paused=1_200 * ms, returned=1_000 * ms, watched=1_800 * ms)
+        self.assertEqual(550, e2e.next_delay(450, early))
+        self.assertEqual(350, e2e.next_delay(450, late))
+        self.assertEqual(450, e2e.next_delay(450, inside))
+        self.assertEqual(450, e2e.next_delay(450, dict(paused=2_000 * ms, returned=1_000 * ms, watched=None)))
+        self.assertEqual(450, e2e.next_delay(450, dict(paused=None, returned=1_000 * ms, watched=None)))
+        self.assertEqual(1500, e2e.next_delay(1500, early))
+        self.assertEqual(100, e2e.next_delay(100, late))
+
+    def test_with_the_opt_in_a_press_after_a_prompt_near_the_watch_end_is_a_race(self):
+        ms = 1_000_000
+        near = self.trial(paused=1_700 * ms, returned=1_000 * ms, watched=1_900 * ms,
+                          marks=[1_800 * ms], later={"ok": True})
+        clear = near | {"paused": 1_200 * ms, "watched": 1_900 * ms, "marks": [1_950 * ms]}
+        self.assertEqual((None, "prompt within the accessibility lag of the watch end"),
+                         e2e.late_prompt_verdict("next", True, near))
+        self.assertFalse(e2e.late_prompt_verdict("next", True, clear)[0])
+
+
 class AccessibilityAuditTest(unittest.TestCase):
     def test_traversal_links_reorder_preorder(self):
         nodes = a11y_audit.parse(header(True, links=True))

@@ -25,6 +25,15 @@ internal fun PhoneControl.notificationPending(target: String): Boolean {
     } catch (_: PackageManager.NameNotFoundException) { false }
 }
 
+/**
+ * Whether the next action must stop for a prompt. [watchLeft] is the late-prompt watch's answer
+ * and [controllerInFront] says the permission controller is readable. [hiddenPrompt] covers a
+ * window Android hides from accessibility, only for the first action after a launch whose
+ * notification permission is still pending: it is probably that request but cannot be verified.
+ */
+internal fun promptStillInFront(watchLeft: Boolean, controllerInFront: Boolean, hiddenPrompt: Boolean) =
+    (watchLeft && controllerInFront) || hiddenPrompt
+
 /** Charge the launch settling time against the same observation window. */
 internal class LaunchWindow(start: Long, firstContent: Long? = null) {
     private val end = start + 1200L

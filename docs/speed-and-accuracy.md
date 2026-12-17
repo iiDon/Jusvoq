@@ -34,6 +34,16 @@ Keep both runs on the same emulator boot with the same installed APKs. Save the 
 - **Observation** measures device time from the end of settling until the notification check returns or is skipped, before the final screen read. The benchmark rejects a branch that disagrees with the selected mode. The polling window includes time spent verifying a populated target screen. A failed verification discards that candidate.
 - **Ready to return** measures device time from verified content until the tool response, including its screen, is ready to send.
 - **Return to next action** measures device time from that response until the late-prompt watch ends. Any phone action or screen read for a model waits this long at most. It is zero when the watch ended first or ran inline.
+
+### A real late prompt
+
+Build the Notify Demo with `./gradlew -PwithFixture :app:assembleDebug :notifydemo:assembleDebug` and install both. It asks for notifications a short time after a screen reader first looks at its title, then logs fixed events. Counting from that read keeps the request after the launch tool's own settling on any emulator speed, and the harness moves the delay until the prompt takes the screen after the tool returned and before the watch window ends. A trial where the prompt came earlier, or after the next action had already run, is retried and counted, not scored. Run `python tools/e2e.py --check-late-prompt on` (or `off`, add `--rtl` for Arabic, `--trials N`, `--scenarios a,b`) on an API 33+ disposable emulator with the debug build and accessibility on. The harness sets the opt-in and app language itself.
+
+- **next** and **after-prompt**: the next action comes at once or after the prompt shows. It must stop with "Permission request pending", and the demo's press counter must stay at zero. A press logged after the demo paused went behind the prompt and fails. Without the opt-in no grant may happen.
+- **stop**, **spoken**, **task-stop** and **takeover**: the watch is cancelled while the prompt is still due. No grant, no press and no answer may follow.
+- The demo's permission is reset with `pm clear` and `pm revoke` after every trial, and the fixture must stay denied. The run counts unwanted grants.
+
+On API 37 the permission dialog is the focused window with no readable root, so Jusvoq cannot see what it is or press Allow. The late-prompt watch ends with the person to respond, and the first action after such a launch stops with a message that does not name the permission.
 - **Tool round trip** runs on the host clock from the synthetic tool request to its response. It includes screen settling, notification observation and the final screen read. These measurements exclude speech recognition and cloud inference. The difference in host p95 values includes run-to-run variation and cannot isolate the cost of observation.
 
 ### Late notification prompts

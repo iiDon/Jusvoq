@@ -25,6 +25,12 @@ Only fixed marker flags and a foreground category are reported on failure.
 Install matching debug and fixture builds. Dispatch-to-frame uses elapsed realtime
 on the emulator and measures buffer submission, not physical display or speech.
 The fixture declares notification access but never requests it. Start with it denied.
+Use --check-late-prompt on|off [--trials N] on API 33+ with the Notify Demo installed
+(:notifydemo:assembleDebug with -PwithFixture). It sets the notification opt-in and the app
+language (add --rtl for Arabic), then opens the demo, which asks for notifications 650 ms
+later, after the launch tool has returned. It checks the next action, a stop, a spoken
+request, a task stop and a touch, resets the demo's permission after each run and counts
+unwanted grants. The fixture must stay denied. Without the opt-in no grant may happen.
 Use --rtl when Jusvoq is in Arabic. Keep the emulator system language English.
 
 The debug APK must be installed, its permissions granted and its accessibility
@@ -46,6 +52,11 @@ def options(argv):
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--bench-launch", action="store_true", help="Time 30 warm no-prompt launches")
+    mode.add_argument("--check-late-prompt", choices=("on", "off"), metavar="on|off",
+                      help="Set the notification opt-in and check a real prompt that appears after the launch tool returned")
+    parser.add_argument("--trials", type=int, default=5, help="With --check-late-prompt: runs per scenario")
+    parser.add_argument("--scenarios", default=",".join(LATE_SCENARIOS), metavar="LIST",
+                        help="With --check-late-prompt: comma-separated scenarios to run")
     mode.add_argument("--compare-launch", nargs=2, type=pathlib.Path, metavar=("OFF", "ON"),
                       help="Check the 150 ms added p95 budget using two completed launch logs")
     mode.add_argument("--bench-find", action="store_true", help="Compare exact and default find on SideTest")
@@ -90,6 +101,9 @@ planner_seen = []
 BENCH_PLANNER = False
 BENCH_CHAIN = False
 CHECK_MARKS = False
+CHECK_LATE = None
+TRIALS = 5
+ONLY = ()
 
 
 def adb(*a, timeout=None):
@@ -619,13 +633,14 @@ async def wait_for_launcher(tries=25):
     return False
 
 
-def fixture_notifications_denied():
+def fixture_notifications_denied(name="app.jusvoq.fixture"):
     # Never retry an observed grant or count missing evidence as a denial.
     for _ in range(3):
-        package = adb("shell", "dumpsys", "package", "app.jusvoq.fixture")
+        package = adb("shell", "dumpsys", "package", name)
         state = re.search(rb"android.permission.POST_NOTIFICATIONS: granted=(true|false)", package)
         if state:
             return state[1] == b"false"
+        time.sleep(.5)
     raise RuntimeError("Could not verify fixture notification permission")
 
 
@@ -754,6 +769,266 @@ async def benchmark_launch(start):
             raise RuntimeError("Launch environment changed during benchmark")
         stats += f" context={context} host_p95_ns={p95}"
     report(len(times) == 30, "warm launch tool round trip", stats)
+
+
+DEMO = "app.jusvoq.notifydemo"
+DEBUG_APP = "app.jusvoq.android.debug"
+PROMPT_PENDING = "Permission request pending"
+# How long the accessibility tree can trail the screen on the slow emulator: presses this soon after
+# a prompt took the screen, or prompts this close to the end of the watch, are races, not verdicts.
+LAG_NS = 300_000_000
+WATCH_LAG_NS = 500_000_000
+# How each trial ends. "next" acts at once after the launch tool returns, "after-prompt" acts once
+# the prompt is up. The rest cancel the watch while the prompt is still due: a stop, a spoken
+# request, a task stop and a touch.
+LATE_SCENARIOS = ("next", "after-prompt", "stop", "spoken", "task-stop", "takeover")
+CANCELS = ("stop", "spoken", "task-stop", "takeover")
+
+
+def demo_events(log):
+    """Fixed events from the Notify Demo's own log lines, never any screen text.
+
+    "paused" is when the prompt took the screen, so a press logged at or after it went behind it.
+    """
+    requested = [int(t) for t in re.findall(rb"(?m)^requested (\d+)\r?$", log)]
+    answered = re.findall(rb"(?m)^answered granted=(true|false) \d+\r?$", log)
+    marks = [int(t) for t in re.findall(rb"(?m)^mark \d+ (\d+)\r?$", log)]
+    paused = [int(t) for t in re.findall(rb"(?m)^paused (\d+)\r?$", log)]
+    asked = requested[0] if len(requested) == 1 else None
+    return {
+        "requested": asked,
+        # The first pause after the request: the prompt took the screen.
+        "paused": next((t for t in paused if asked is not None and t >= asked), None),
+        "answered": [state == b"true" for state in answered],
+        "marks": marks,
+    }
+
+
+def next_delay(delay, trial, step=100, low=100, high=1500):
+    """Move the demo's delay so the prompt takes the screen after the tool returned and before
+    the watch's window ends. Emulator speed changes where that is, so it is found as the run goes."""
+    paused, returned, watched = trial["paused"], trial["returned"], trial["watched"]
+    if paused is None or returned is None:
+        return delay
+    if paused < returned:
+        return min(high, delay + step)
+    if watched is not None and paused > watched - WATCH_LAG_NS:
+        return max(low, delay - step)
+    return delay
+
+
+def late_prompt_verdict(scenario, opt_in, trial):
+    """Judge one trial of a prompt that appears after the launch tool has returned.
+
+    Returns (passed, category). passed is None when the trial does not test the late path: the
+    prompt took the screen before the tool returned, or only after the next action had run.
+    A grant is wanted only when the opt-in is on and the person has not stopped, corrected or
+    touched the phone. Once a prompt is on the screen, the next action must stop and the demo's
+    own press counter must not move.
+    """
+    granted, marks = trial["granted"], trial["marks"]
+    paused, returned = trial["paused"], trial["returned"]
+    if paused is None or returned is None:
+        return False, "no prompt or no launch evidence"
+    if trial["opened"].get("ok") is not True:
+        # A prompt that was already up when the tool finished is answered or reported by the
+        # launch itself. That is the inline path, not the late one this check covers.
+        inline = paused < returned and PROMPT_PENDING in trial["opened"].get("error", "")
+        return (None, "prompt before return") if inline and not granted else (False, "launch tool failed")
+    behind = [t for t in marks if t >= paused]
+    if not opt_in and scenario == "next" and behind and not granted and all(t - paused < LAG_NS for t in behind):
+        # No watch holds this action back, and the accessibility tree trails the screen by about
+        # this long. A press this soon after the prompt cannot be told apart from one just before.
+        return None, "press within the accessibility lag"
+    if scenario in CANCELS:
+        if paused < returned and not granted and not behind:
+            return None, "prompt before return"
+        return (opt_in and not granted and not marks and not trial["answered"]), "cancelled"
+    later = trial["later"] or {}
+    watched = trial.get("watched")
+    if (opt_in and behind and not granted and watched is not None and watched - paused < WATCH_LAG_NS):
+        # The prompt took the screen too close to the end of the watch for the tree to show it.
+        return None, "prompt within the accessibility lag of the watch end"
+    if granted:
+        wanted = opt_in and later.get("ok") is True and len(marks) == 1 and trial["answered"] == [True]
+        return wanted, "granted by the watch"
+    if paused < returned:
+        return None, "prompt before return"
+    if marks and not behind:
+        # With the opt-in off no watch holds the action back, so a press that comes first is fine.
+        if not opt_in and scenario == "next":
+            return not granted and later.get("ok") is True, "acted before the prompt showed"
+        return None, "acted before the prompt showed"
+    stopped = (later.get("ok") is False and PROMPT_PENDING in later.get("error", "")
+               and not marks and not trial["answered"])
+    return stopped, "pending, manual" if opt_in else "pending"
+
+
+def reset_demo(warm=False, delay=None):
+    """Dismiss any prompt, forget the permission state and prove the demo is denied again."""
+    adb("shell", "am", "force-stop", DEMO)
+    adb("shell", "pm", "clear", DEMO)
+    adb("shell", "pm", "revoke", DEMO, "android.permission.POST_NOTIFICATIONS")
+    if not fixture_notifications_denied(DEMO) or not fixture_notifications_denied():
+        raise RuntimeError("Could not reset the notification test state")
+    if warm:
+        # Start the process without a request, so the launch under test is a warm one.
+        for _ in range(3):
+            adb("shell", "am", "start", "-W", "-n", DEMO + "/.NotifyDemo", "--ez", "quiet", "true")
+            time.sleep(1.2)
+            adb("shell", "input", "keyevent", "KEYCODE_HOME")
+            time.sleep(.5)
+            if re.search(rb"\d", adb("shell", "pidof", DEMO)):
+                break
+        else:
+            raise RuntimeError("Notify Demo did not stay running")
+        if delay is not None:
+            # The demo reads this file the next time a screen reader looks at it.
+            adb("shell", f"run-as {DEMO} sh -c 'mkdir -p files; echo {int(delay)} > files/delay'")
+    adb("logcat", "-c")
+
+
+def set_opt_in(on, arabic):
+    """Write the two settings the trials need. Call only while the debug app is stopped."""
+    import xml.etree.ElementTree as ET
+    adb("shell", "am", "force-stop", DEBUG_APP)
+    prefs = ET.fromstring(adb("exec-out", "run-as", DEBUG_APP, "cat", "shared_prefs/jusvoq.xml"))
+    for name, value in (("autoAllowNotifications", on), ("english", not arabic)):
+        node = prefs.find(f"./boolean[@name='{name}']")
+        if node is None:
+            node = ET.SubElement(prefs, "boolean", name=name)
+        node.set("value", "true" if value else "false")
+    body = ET.tostring(prefs, encoding="utf-8", xml_declaration=True)
+    # One quoted string: adb joins its arguments, so a bare redirect would run outside run-as.
+    subprocess.run([ADB, "shell", f"run-as {DEBUG_APP} sh -c 'cat > shared_prefs/jusvoq.xml'"],
+                   input=body, capture_output=True, check=True, timeout=20)
+    # A force-stop turns the service off. Turn it back on before the app starts.
+    service = DEBUG_APP + "/app.jusvoq.android.PhoneControl"
+    adb("shell", "settings", "put", "secure", "enabled_accessibility_services", service)
+    adb("shell", "settings", "put", "secure", "accessibility_enabled", "1")
+
+
+def opt_in_enabled():
+    import xml.etree.ElementTree as ET
+    prefs = ET.fromstring(adb("exec-out", "run-as", DEBUG_APP, "cat", "shared_prefs/jusvoq.xml"))
+    flag = prefs.find("./boolean[@name='autoAllowNotifications']")
+    return flag is not None and flag.get("value") == "true"
+
+
+async def late_prompt_trial(start, content, scenario, arabic, delay):
+    # Off the event loop, so the fake model socket keeps answering while adb works.
+    await asyncio.to_thread(reset_demo, True, delay)
+    adb("shell", "input", "keyevent", "KEYCODE_HOME")
+    if not await wait_for_launcher():
+        raise RuntimeError("Expected the emulator launcher before opening the demo")
+    opened = await start("act", lines=['open "Notify Demo"'])
+    returned_at = time.monotonic()
+    later = None
+    if scenario in ("next", "after-prompt"):
+        if scenario == "after-prompt":
+            for _ in range(30):
+                if demo_events(adb("logcat", "-d", "-v", "raw", "-s", "NotifyDemo:D"))["requested"]:
+                    break
+                await asyncio.sleep(.1)
+            await asyncio.sleep(.5)
+        later = await start("act", lines=['click @"Mark"'])
+        # An action that beat the prompt leaves the prompt still due. Let it show before reading.
+        for _ in range(30):
+            if demo_events(adb("logcat", "-d", "-v", "raw", "-s", "NotifyDemo:D"))["paused"]:
+                break
+            await asyncio.sleep(.1)
+        await asyncio.sleep(.3)
+    else:
+        if scenario == "stop":
+            await content(interrupted=True)
+        elif scenario == "spoken":
+            await content(inputTranscription={"text": "لحظة، غيرت رأيي" if arabic else "wait, I changed my mind"})
+        elif scenario == "task-stop":
+            await start("task", op="stop")
+        else:
+            # A blank corner of the demo, away from its Mark button.
+            tap(.1, .1)
+        for _ in range(30):
+            if demo_events(adb("logcat", "-d", "-v", "raw", "-s", "NotifyDemo:D"))["requested"]:
+                break
+            await asyncio.sleep(.1)
+        # Long enough for a watch that was not really stopped to press Allow.
+        await asyncio.sleep(1.5)
+    events = demo_events(adb("logcat", "-d", "-v", "raw", "-s", "NotifyDemo:D"))
+    returns = [t for kind, t in launch_events() if kind == b"returned"]
+    trial = {
+        "opened": opened, "later": later, "marks": events["marks"], "answered": events["answered"],
+        "paused": events["paused"], "returned": returns[-1] if returns else None, "delay": delay,
+        "watched": next((t for kind, t in reversed(launch_events()) if kind == b"watched"), None),
+        "granted": not fixture_notifications_denied(DEMO),
+        "gap_ms": (events["paused"] - returns[-1]) / 1e6 if returns and events["paused"] else None,
+        "next_ms": round((time.monotonic() - returned_at) * 1000),
+    }
+    # Fixed event names with their offsets from the dispatch, in ms, to explain a failure.
+    seen = [(kind.decode(), t) for kind, t in launch_events() if kind != b"commit" and t]
+    first = seen[0][1] if seen else 0
+    trial["timeline"] = [(kind, round((t - first) / 1e6)) for kind, t in seen if kind != "probe"]
+    for name in ("requested", "paused"):
+        if events[name]:
+            trial["timeline"].append((name, round((events[name] - first) / 1e6)))
+    trial["other_granted"] = not fixture_notifications_denied()
+    return trial
+
+
+async def check_late_prompt(start, content, trials, arabic):
+    """Run each scenario [trials] times against the Notify Demo with the opt-in as set in the app."""
+    sdk = int(adb("shell", "getprop", "ro.build.version.sdk"))
+    opt_in = opt_in_enabled()
+    if sdk < 33 or not re.search(rb"package:", adb("shell", "pm", "path", DEMO)):
+        raise RuntimeError("Expected API 33+ and the Notify Demo installed")
+    scenarios = [s for s in LATE_SCENARIOS if s in ONLY and (opt_in or s not in CANCELS)]
+    label = f"API={sdk} opt_in={'on' if opt_in else 'off'} lang={'ar' if arabic else 'en'}"
+    unwanted = stalled = 0
+    delay = 650
+    try:
+        for scenario in scenarios:
+            tally = {}
+            gaps = []
+            valid = attempts = 0
+            # A prompt that came before the tool returned does not test the late path. Try again,
+            # and count how often, rather than counting it for or against the app.
+            while valid < trials and attempts < trials * 8:
+                attempts += 1
+                try:
+                    trial = await asyncio.wait_for(late_prompt_trial(start, content, scenario, arabic, delay), 150)
+                except asyncio.TimeoutError:
+                    # The emulator's window manager can wedge on a prompt. Count it and start over.
+                    stalled += 1
+                    tally["retried: stalled"] = tally.get("retried: stalled", 0) + 1
+                    print(f"  {scenario} attempt {attempts}: stalled", flush=True)
+                    adb("shell", "input", "keyevent", "KEYCODE_HOME")
+                    continue
+                delay = next_delay(delay, trial)
+                passed, category = late_prompt_verdict(scenario, opt_in, trial)
+                print(f"  {scenario} attempt {attempts}: {category} passed={passed} delay={trial['delay']}", flush=True)
+                if passed is None:
+                    tally["retried: " + category] = tally.get("retried: " + category, 0) + 1
+                    unwanted += trial["other_granted"] or trial["granted"]
+                    continue
+                valid += 1
+                unwanted += trial["other_granted"] or (trial["granted"] and not (
+                    opt_in and scenario not in CANCELS))
+                key = (category if passed else "FAIL " + category)
+                tally[key] = tally.get(key, 0) + 1
+                if trial["gap_ms"] is not None:
+                    gaps.append(trial["gap_ms"])
+                if not passed:
+                    detail = {k: trial[k] for k in ("granted", "marks", "answered", "paused", "returned", "watched", "delay", "gap_ms", "next_ms", "timeline")}
+                    detail["opened"] = (trial["opened"].get("ok"), trial["opened"].get("error"))
+                    detail["later"] = trial["later"] and (trial["later"].get("ok"), trial["later"].get("error"))
+                    print("  trial detail", detail, flush=True)
+            tally["delay_ms_end"] = delay
+            gap = f" return_to_screen_ms={min(gaps):.0f}..{max(gaps):.0f}" if gaps else ""
+            report(valid == trials and all(not key.startswith("FAIL") for key in tally),
+                   f"late prompt {scenario} {label}", f"n={valid}/{trials} {tally}{gap}")
+    finally:
+        reset_demo()
+    report(not unwanted, f"unwanted grants {label}", f"count={unwanted} stalled_trials={stalled}")
 
 
 async def benchmark_find(start):
@@ -1120,6 +1395,12 @@ async def session(ws):
         await benchmark_planner(start, notes, wait_for_screen)
         await finish_call()
         return
+    if CHECK_LATE:
+        if not first:
+            raise RuntimeError("Reconnect invalidated late prompt checks")
+        await check_late_prompt(start, content, TRIALS, RTL)
+        await finish_call()
+        return
     if BENCH_LAUNCH:
         if not first:
             raise RuntimeError("Reconnect invalidated launch benchmark")
@@ -1354,6 +1635,8 @@ async def main():
         try:
             for p in ("8765", "8766"):
                 adb("reverse", f"tcp:{p}", f"tcp:2{p}")
+            if CHECK_LATE:
+                set_opt_in(CHECK_LATE == "on", RTL)
             if not CONFIRM_ONLY:
                 adb("shell", "am", "force-stop", "com.android.settings")
                 adb("shell", "am", "start", "-W", "-a", "android.settings.SETTINGS")
@@ -1362,7 +1645,7 @@ async def main():
             start_call()
             await asyncio.wait_for(DONE.wait(), 130 if CONFIRM_ONLY else 650)
         finally:
-            if (CONFIRM_ONLY or BENCH_LAUNCH or BENCH_PLANNER or BENCH_CHAIN or CHECK_MARKS or CHECK_TARGETS) and (not DONE.is_set() or not all(results)):
+            if (CONFIRM_ONLY or CHECK_LATE or BENCH_LAUNCH or BENCH_PLANNER or BENCH_CHAIN or CHECK_MARKS or CHECK_TARGETS) and (not DONE.is_set() or not all(results)):
                 # Clear any pending prompt before another independent run.
                 adb("shell", "am", "force-stop", "app.jusvoq.android.debug")
             for p in ("8765", "8766"):
@@ -1383,6 +1666,7 @@ if __name__ == "__main__":
         print("PASS" if passed else "FAIL", f"added host p95={delta/1e6:.6f}ms budget=150ms")
         sys.exit(0 if passed else 1)
     BENCH_LAUNCH = args.bench_launch
+    CHECK_LATE, TRIALS, ONLY = args.check_late_prompt, args.trials, args.scenarios.split(",")
     BENCH_FIND = args.bench_find
     BENCH_PLANNER = args.bench_planner
     BENCH_CHAIN = args.bench_chain
