@@ -377,18 +377,11 @@ internal class Agent(
     }
 
     private suspend fun delegate(t: Task) {
-        val note = try {
+        tellModel(delegatedNote(t.id, { t.state = it }) {
             brain.plan(t.text, apps(), look = { look() to picture() }, run = { command, timing ->
                 timed({ true }) { execute(command, timing = timing) }
-            }).also { t.state = "done" }
-        } catch (e: CancellationException) {
-            t.state = "stopped"
-            throw e
-        } catch (e: Exception) {
-            t.state = "failed"
-            e.message ?: e.javaClass.simpleName
-        }
-        tellModel("[note] Delegated task #${t.id} ended (${t.state}): ${note.take(400)}")
+            })
+        })
     }
 
     override fun stop() { planner?.cancel() }

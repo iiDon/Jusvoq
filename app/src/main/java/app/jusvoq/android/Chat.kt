@@ -209,6 +209,8 @@ internal class Chat(
         val tools = agent.tools(text = true)
         val toolScope = ToolScope(tools)
         val before = if (readOnly) emptyList() else history()
+        // One user request. A call that already ran here never runs again, even if a gateway sends it back.
+        val completed = CompletedCalls()
         for (step in 1..40) {
             val revision = pendingEnd.snapshot()
             // A private session never shares a picture, whatever the hands would offer.
@@ -240,8 +242,11 @@ internal class Chat(
                     JSONObject().put("ok", false).put("error",
                         "No tools ran. Use only the offered tools and request end_call separately.")
                 } else if (index == 0 && !corrected()) {
-                    dispatch()
-                    kotlinx.coroutines.withContext(ChatInputGuard(::corrected)) { agent.run(call) }
+                    if (completed.has(call)) CompletedCalls.refusal() else {
+                        dispatch()
+                        kotlinx.coroutines.withContext(ChatInputGuard(::corrected)) { agent.run(call) }
+                            .also { completed.add(call) }
+                    }
                 } else JSONObject().put("ok", false).put("error", "Not executed. Review the latest request and screen before choosing another step.")
                 trace("${call.name} ${call.args} -> ${result.toString().take(500)}")
                 done += "${call.name} ${call.args.toString().take(120)}: ${result.optString("error").ifEmpty { result.optJSONArray("done")?.join(", ") ?: result.optString("element", "ok") }.take(160)}"

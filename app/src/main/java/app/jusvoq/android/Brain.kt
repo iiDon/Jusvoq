@@ -180,15 +180,9 @@ internal class Brain(
      */
     internal suspend fun plan(
         task: String, apps: String, look: suspend () -> Pair<String, String?>, run: suspend (Command, PlannerTiming?) -> String,
-    ): String {
-        val done = ArrayList<String>()
+    ): String =
         // A quota or connection failure after some commands ran must still say what already happened.
-        try {
-            return planTurns(task, apps, look, run, done)
-        } catch (e: ActionFailed) {
-            throw plannerStopped(e, done)
-        }
-    }
+        withDoneReport { done -> planTurns(task, apps, look, run, done) }
 
     private suspend fun planTurns(
         task: String, apps: String, look: suspend () -> Pair<String, String?>, run: suspend (Command, PlannerTiming?) -> String,
