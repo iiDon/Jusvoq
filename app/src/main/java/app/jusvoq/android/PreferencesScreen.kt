@@ -81,6 +81,27 @@ private fun Modifier.pickerButton(actionLabel: String) = semantics {
     onClick(label = actionLabel, action = null)
 }
 
+/** A provider or model choice with a visual "Change" label, which moves under the text when crowded. */
+@Composable
+private fun PickerRow(avatar: (@Composable () -> Unit)? = null, body: @Composable ColumnScope.() -> Unit) {
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val stacked = crowded(maxWidth.value, if (avatar == null) 40f else 94f, 130f, LocalDensity.current.fontScale)
+        val change = @Composable {
+            Text(tr("Change", "تغيير"), Modifier.clearAndSetSemantics {},
+                color = colors.primary, style = MaterialTheme.typography.labelLarge)
+        }
+        Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            avatar?.invoke()
+            Column(Modifier.weight(1f)) {
+                body()
+                if (stacked) change()
+            }
+            if (!stacked) change()
+        }
+    }
+}
+
 private val workspace = Regex("[a-zA-Z0-9][a-zA-Z0-9-]{0,61}[a-zA-Z0-9]")
 
 @Composable
@@ -99,7 +120,7 @@ private fun ProviderPreset.detail() = when (this) {
 @Composable
 private fun ChoiceDialog(title: String, close: () -> Unit, body: @Composable ColumnScope.() -> Unit) {
     Dialog(onDismissRequest = close, properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn)) {
-        Surface(shape = RoundedCornerShape(28.dp), color = colors.surface) {
+        Surface(readingOrder, shape = RoundedCornerShape(28.dp), color = colors.surface) {
             Column(Modifier.fillMaxWidth().padding(16.dp)) {
                 Text(title, Modifier.padding(8.dp), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                 Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
@@ -259,7 +280,7 @@ internal fun PreferencesScreen(p: Prefs, close: () -> Unit) {
         } else close()
     }
     BackHandler { back() }
-    if (discard) AlertDialog(onDismissRequest = { discard = false },
+    if (discard) AlertDialog(onDismissRequest = { discard = false }, modifier = readingOrder,
         title = { Text(tr("Discard changes?", "تجاهل التغييرات؟")) },
         confirmButton = { TextButton(close) { Text(tr("Discard", "تجاهل"), color = colors.error) } },
         dismissButton = { TextButton({ discard = false }) { Text(tr("Keep editing", "متابعة التعديل")) } })
@@ -273,20 +294,16 @@ internal fun PreferencesScreen(p: Prefs, close: () -> Unit) {
                 Surface(onClick = { menu = true },
                     modifier = Modifier.pickerButton(tr("Change provider", "تغيير المزوّد")),
                     shape = RoundedCornerShape(18.dp), color = colors.background) {
-                    Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    PickerRow(avatar = {
                         Surface(shape = CircleShape, color = colors.secondaryContainer) {
                             Box(Modifier.size(42.dp).clearAndSetSemantics {}, contentAlignment = Alignment.Center) {
                                 Text(if (service == ProviderPreset.Custom) "+" else service.label.take(1),
                                     color = colors.primary, fontWeight = FontWeight.Bold, fontSize = 20.sp)
                             }
                         }
-                        Column(Modifier.weight(1f)) {
-                            Text(service.title(), fontWeight = FontWeight.Bold)
-                            Note(service.detail())
-                        }
-                        Text(tr("Change", "تغيير"), Modifier.clearAndSetSemantics {},
-                            color = colors.primary, style = MaterialTheme.typography.labelLarge)
+                    }) {
+                        Text(service.title(), fontWeight = FontWeight.Bold)
+                        Note(service.detail())
                     }
                 }
                 if (service == ProviderPreset.Qwen) {
@@ -399,9 +416,10 @@ internal fun PreferencesScreen(p: Prefs, close: () -> Unit) {
     }
     if (confirmClearMemory) AlertDialog(
         onDismissRequest = { confirmClearMemory = false },
+        modifier = readingOrder,
         title = { Text(tr("Clear all saved memory?", "مسح كل الذاكرة المحفوظة؟")) },
         text = {
-            Text(tr(
+            Text(modifier = Modifier.verticalScroll(rememberScrollState()), text = tr(
                 "This immediately deletes saved conversations and notes for all profiles and providers on this device. You can’t undo it. Your settings, API keys and any data held by providers are unaffected.",
                 "ستُحذف فورًا المحادثات والملاحظات المحفوظة لكل الملفات والمزوّدين على هذا الجهاز. لا يمكن التراجع عن الحذف. ستبقى إعداداتك ومفاتيحك والبيانات لدى المزوّدين دون تغيير."
             ))
@@ -415,9 +433,10 @@ internal fun PreferencesScreen(p: Prefs, close: () -> Unit) {
         },
         dismissButton = { TextButton({ confirmClearMemory = false }) { Text(tr("Cancel", "إلغاء")) } }
     )
-    if (naming) AlertDialog(onDismissRequest = { naming = false }, title = { Text(tr("New profile", "ملف جديد")) },
+    if (naming) AlertDialog(onDismissRequest = { naming = false }, modifier = readingOrder, title = { Text(tr("New profile", "ملف جديد")) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            // Scroll rather than squeeze: at 320 dp high and 200% font the name field lost its label.
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Note(tr("This saves a copy with the current model and reply settings.", "تُحفظ نسخة بالنموذج الحالي وإعدادات الرد."))
                 Field(tr("Name", "الاسم"), name) { name = it.take(40) }
                 if (nameUsed) Text(tr("This name is in use.", "الاسم مستخدم بالفعل."), color = colors.error)
@@ -428,11 +447,11 @@ internal fun PreferencesScreen(p: Prefs, close: () -> Unit) {
             save(profile.copy(id = UUID.randomUUID().toString(), name = name.trim()))
         }, enabled = name.isNotBlank() && !nameUsed) { Text(tr("Save", "حفظ")) } },
         dismissButton = { TextButton({ naming = false }) { Text(tr("Cancel", "إلغاء")) } })
-    if (remove) AlertDialog(onDismissRequest = { remove = false },
+    if (remove) AlertDialog(onDismissRequest = { remove = false }, modifier = readingOrder,
         title = { Text(tr("Delete this profile?", "حذف هذا الملف؟")) },
         text = {
             val savedName = initial.deletionLabel()
-            Text(tr("You’ll delete “$savedName” and switch to Everyday.",
+            Text(modifier = Modifier.verticalScroll(rememberScrollState()), text = tr("You’ll delete “$savedName” and switch to Everyday.",
                 "سيُحذف الملف «$savedName» وسيتفعّل الملف «يومي»."))
         },
         confirmButton = { TextButton({
@@ -550,7 +569,7 @@ private fun AppPicker(selected: String?, close: () -> Unit, choose: (String) -> 
         }
     }
     Dialog(onDismissRequest = close, properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn)) {
-        Surface(shape = RoundedCornerShape(28.dp), color = colors.surface) {
+        Surface(readingOrder, shape = RoundedCornerShape(28.dp), color = colors.surface) {
             Column(Modifier.fillMaxWidth().padding(16.dp)) {
                 Field(tr("Search apps", "البحث عن تطبيق"), query) { query = it }
                 val matches = apps?.filter { (label, id) ->
@@ -626,17 +645,12 @@ private fun ModelPicker(service: ProviderPreset, role: ModelRole, profile: Profi
         open = true
     }, modifier = Modifier.pickerButton(tr("Change model", "تغيير النموذج")),
         shape = RoundedCornerShape(18.dp), color = colors.background) {
-        Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Column(Modifier.weight(1f)) {
-                Note(title)
-                val model = selected?.label ?: current
-                Text(if (model.isBlank()) tr("Enter model ID", "أدخل معرّف النموذج") else displayIdentifier(model),
-                    fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.bodyLarge)
-            }
-            Text(tr("Change", "تغيير"), Modifier.clearAndSetSemantics {},
-                color = colors.primary, style = MaterialTheme.typography.labelLarge)
+        PickerRow {
+            Note(title)
+            val model = selected?.label ?: current
+            Text(if (model.isBlank()) tr("Enter model ID", "أدخل معرّف النموذج") else displayIdentifier(model),
+                fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.bodyLarge)
         }
     }
     if (open) ChoiceDialog(title, { open = false }) {

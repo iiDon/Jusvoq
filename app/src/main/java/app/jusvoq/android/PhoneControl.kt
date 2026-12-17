@@ -60,6 +60,14 @@ class PhoneControl : AccessibilityService() {
             i.getStringExtra("text")?.let(CallService::ask)
             if (i.hasExtra("play")) CallService.play(c)
             i.getStringExtra("replay")?.let { if (CallService.replaySpeech(it)) resultCode = 1 }
+            if (i.getBooleanExtra("tree", false)) {
+                // Off the main thread: the nodes come from this process's own UI thread.
+                val pending = goAsync()
+                Thread {
+                    runCatching { DebugTree.dump(this@PhoneControl) }.onSuccess { pending.setResult(1, it, null) }
+                    pending.finish()
+                }.start()
+            }
         }
     }
 

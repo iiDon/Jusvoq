@@ -40,10 +40,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -116,6 +118,23 @@ class MainActivity : ComponentActivity() {
 
 internal val colors @Composable get() = MaterialTheme.colorScheme
 
+/**
+ * Outside a traversal group Compose orders screen reader focus by the window root's direction,
+ * which follows the system locale. Each window's content uses this so Arabic rows on an
+ * English phone are read right to left. Dialogs are separate windows and need it too.
+ */
+internal val readingOrder = Modifier.semantics { isTraversalGroup = true }
+
+/** The sp value that renders as [dp] at any font scale, for logotypes only. */
+internal fun unscaledSp(dp: Float, fontScale: Float) = dp / fontScale
+
+/**
+ * Whether a row of [fixed] dp plus [text] dp of scalable text overflows [width] dp at [fontScale].
+ * A crowded row moves its trailing label or button to its own line, so the main text keeps
+ * whole words instead of a few letters per line (320 dp at 200% font).
+ */
+internal fun crowded(width: Float, fixed: Float, text: Float, fontScale: Float) = width < fixed + text * fontScale
+
 @Composable
 internal fun tr(en: String, ar: String) =
     if (LocalLayoutDirection.current == LayoutDirection.Rtl) ar else en
@@ -142,7 +161,8 @@ private fun Jusvoq(server: String?, resumes: Int) {
     )
     MaterialTheme(colorScheme = palette, typography = remember(english) { sessionType(english) }) {
         CompositionLocalProvider(LocalLayoutDirection provides if (english) LayoutDirection.Ltr else LayoutDirection.Rtl) {
-            Surface(Modifier.fillMaxSize(), color = colors.background, contentColor = colors.onBackground) {
+            Surface(Modifier.fillMaxSize().then(readingOrder), color = colors.background,
+                contentColor = colors.onBackground) {
                 BackHandler(settings && !active) { settings = false }
                 Box(Modifier.safeDrawingPadding().imePadding().padding(horizontal = 20.dp), contentAlignment = Alignment.TopCenter) {
                     Box(Modifier.widthIn(max = 560.dp).fillMaxSize()) {
@@ -205,7 +225,7 @@ private fun Home(state: CallState, server: String?, resumes: Int, p: Prefs, lang
         "If access is restricted, open App info and look for Allow restricted settings in the top menu. Only continue with a trusted app.",
         "إذا كان الإعداد مقيّدًا، ابحث عن السماح بالإعدادات المقيّدة في القائمة العلوية لمعلومات التطبيق. تابع فقط إذا وثقت بالتطبيق."
     )
-    if (privacy) AlertDialog(onDismissRequest = { privacy = false },
+    if (privacy) AlertDialog(onDismissRequest = { privacy = false }, modifier = readingOrder,
         title = { Text(tr("Privacy & controls", "الخصوصية والتحكّم")) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -225,8 +245,10 @@ private fun Home(state: CallState, server: String?, resumes: Int, p: Prefs, lang
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).heightIn(min = viewport),
             horizontalAlignment = Alignment.CenterHorizontally) {
             Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                // A logotype keeps its size (WCAG 1.4.4 exempts logos). Scaled to 200% at 320 dp it read "Jusvo".
+                val logoScale = LocalDensity.current.fontScale
                 Text("Jusvoq", Modifier.weight(1f), fontFamily = wordmark, fontWeight = FontWeight.Bold,
-                    fontSize = 25.sp, letterSpacing = (-1.2).sp, maxLines = 1)
+                    fontSize = unscaledSp(25f, logoScale).sp, letterSpacing = unscaledSp(-1.2f, logoScale).sp, maxLines = 1)
                 TextButton(language, contentPadding = PaddingValues(horizontal = 12.dp)) {
                     SessionGlyph(Glyph.Globe, 17.dp)
                     Spacer(Modifier.width(6.dp))
@@ -334,7 +356,7 @@ private fun Home(state: CallState, server: String?, resumes: Int, p: Prefs, lang
             maker.equals("OnePlus", true) || maker.equals("Xiaomi", true) -> tr("Downloaded apps", "التطبيقات التي تم تنزيلها")
             else -> tr("Downloaded apps or Services", "التطبيقات التي تم تنزيلها أو الخدمات")
         }
-        AlertDialog(onDismissRequest = { permissionDetails = false }, title = { Text(tr("Accessibility", "إمكانية الوصول")) },
+        AlertDialog(onDismissRequest = { permissionDetails = false }, modifier = readingOrder, title = { Text(tr("Accessibility", "إمكانية الوصول")) },
             text = { Column(Modifier.verticalScroll(rememberScrollState())) { Text(tr("Jusvoq uses Accessibility to read screen text, capture screenshots, tap, type and swipe for you. This may expose sensitive content to your model.\n\nOn $maker, look for Jusvoq under $menu. Names vary by device. Only grant access if you trust the app.",
                 "يستخدم Jusvoq إمكانية الوصول لقراءة الشاشة وتصويرها والنقر والكتابة والسحب نيابة عنك. قد يكشف ذلك محتوى حساسًا للنموذج.\n\nعلى $maker ابحث عن Jusvoq ضمن $menu. تختلف الأسماء حسب الجهاز. لا تمنح الإذن إلا إذا وثقت بالتطبيق.")); if (Build.VERSION.SDK_INT >= 33) { Spacer(Modifier.height(12.dp)); Note(restricted) } } },
             confirmButton = { TextButton({
@@ -354,17 +376,24 @@ internal fun Note(label: String) {
 @Composable
 private fun Step(icon: Glyph, name: String, why: String, done: Boolean, action: String? = null, click: () -> Unit) {
     Surface(onClick = click, enabled = !done, modifier = Modifier.fillMaxWidth()) {
-        Row(Modifier.padding(horizontal = 15.dp, vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Box(Modifier.size(38.dp).background(colors.secondaryContainer, CircleShape), contentAlignment = Alignment.Center) {
-                SessionGlyph(icon, 20.dp, colors.primary)
+        BoxWithConstraints {
+            val stacked = crowded(maxWidth.value, 92f, 155f, LocalDensity.current.fontScale)
+            val status = @Composable {
+                if (done) SessionGlyph(Glyph.Check, tint = colors.primary, label = tr("Ready", "جاهز"))
+                else Text(action ?: tr("Set up", "إعداد"), color = colors.primary, style = MaterialTheme.typography.labelLarge)
             }
-            Column(Modifier.weight(1f)) {
-                Text(name, fontWeight = FontWeight.SemiBold)
-                Note(why)
+            Row(Modifier.padding(horizontal = 15.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Box(Modifier.size(38.dp).background(colors.secondaryContainer, CircleShape), contentAlignment = Alignment.Center) {
+                    SessionGlyph(icon, 20.dp, colors.primary)
+                }
+                Column(Modifier.weight(1f)) {
+                    Text(name, fontWeight = FontWeight.SemiBold)
+                    Note(why)
+                    if (stacked) status()
+                }
+                if (!stacked) status()
             }
-            if (done) SessionGlyph(Glyph.Check, tint = colors.primary, label = tr("Ready", "جاهز"))
-            else Text(action ?: tr("Set up", "إعداد"), color = colors.primary, style = MaterialTheme.typography.labelLarge)
         }
     }
 }
@@ -403,6 +432,16 @@ private fun Session(s: CallState, p: Prefs) {
     }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val compact = maxHeight < 440.dp
+        val stopBelow = s.phase == Phase.Acting && crowded(maxWidth.value, 110f, 130f, LocalDensity.current.fontScale)
+        val stopTask = @Composable { modifier: Modifier ->
+            FilledTonalButton(onClick = { CallService.userTouched() },
+                modifier = modifier.heightIn(min = 48.dp),
+                contentPadding = PaddingValues(horizontal = 14.dp)) {
+                Box(Modifier.size(10.dp).background(colors.onSecondaryContainer, RoundedCornerShape(2.dp)))
+                Spacer(Modifier.width(8.dp))
+                Text(tr("Stop task", "أوقف المهمة"))
+            }
+        }
         val orb = minOf(maxWidth * .75f, maxHeight * .32f)
         Column(Modifier.fillMaxSize().padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 12.dp)) {
@@ -411,7 +450,8 @@ private fun Session(s: CallState, p: Prefs) {
             val centered = lines.isEmpty() && !compact
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 if (!centered) Beacon(48.dp, active = true)
-                Column(Modifier.weight(1f).padding(horizontal = 8.dp)) {
+                // One stop for the status and its timer, read before the Stop task button.
+                Column(Modifier.weight(1f).padding(horizontal = 8.dp).semantics(mergeDescendants = true) {}) {
                     Text(if (centered) "Jusvoq" else status,
                         fontSize = 21.sp, fontWeight = FontWeight.Bold,
                         fontFamily = if (centered) wordmark else LocalTextStyle.current.fontFamily)
@@ -421,19 +461,14 @@ private fun Session(s: CallState, p: Prefs) {
                     }
                 }
                 if (s.phase == Phase.Acting) {
-                    FilledTonalButton(onClick = { CallService.userTouched() },
-                        modifier = Modifier.heightIn(min = 48.dp),
-                        contentPadding = PaddingValues(horizontal = 14.dp)) {
-                        Box(Modifier.size(10.dp).background(colors.onSecondaryContainer, RoundedCornerShape(2.dp)))
-                        Spacer(Modifier.width(8.dp))
-                        Text(tr("Stop task", "أوقف المهمة"))
-                    }
+                    if (!stopBelow) stopTask(Modifier)
                 } else Surface(color = colors.secondaryContainer, shape = CircleShape) {
                     Text(elapsed,
                         Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
                         color = colors.onSecondaryContainer, fontFamily = wordmark)
                 }
             }
+            if (stopBelow) stopTask(Modifier.fillMaxWidth())
             if (centered) Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center) {
                 Beacon(orb, active = true)
