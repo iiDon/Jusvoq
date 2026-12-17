@@ -111,6 +111,7 @@ class Board(context: Context) : View(context) {
         strokeJoin = Paint.Join.ROUND
     }
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val halo = InkHalo.WIDTH_DP * d // past each side of the ink
     private val glow = Paint(line).apply { maskFilter = BlurMaskFilter(5 * d, BlurMaskFilter.Blur.NORMAL) }
     private val ink = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
         textSize = sp(15f)
@@ -341,8 +342,8 @@ class Board(context: Context) : View(context) {
                 val r = 14 * d * (if (k < 0.7f) 0.6f + 0.48f * k / 0.7f else 1.08f - 0.08f * (k - 0.7f) / 0.3f)
                 val x = (if (p.node != null) p.box.left - 4 * d else p.x).coerceIn(19 * d, width - 19 * d)
                 val y = p.y.coerceIn(19 * d, height - 19 * d)
-                fill.color = Color.WHITE
-                c.drawCircle(x, y, r + 2.5f * d, fill)
+                fill.color = haloFor(i.color)
+                c.drawCircle(x, y, r + halo, fill)
                 fill.color = i.color
                 c.drawCircle(x, y, r, fill)
                 ink.color = onColor(i.color)
@@ -407,12 +408,12 @@ class Board(context: Context) : View(context) {
         val marker = m.ink.shape == "marker"
         val w = (if (m.ink.width > 0) m.ink.width.toFloat() else if (marker) 18f else if (m.ink.shape in INK || m.ink.shape == "arrow") 3.5f else 3f) * d
         if (!marker) {
-            // Freefall's ink: a soft glow, a dark halo for light backgrounds, then the line.
-            glow.color = m.ink.color and 0x00FFFFFF or 0x8C000000.toInt()
+            // A faint glow, then a thin contrasting halo so the line shows on any screen, then the line.
+            glow.color = m.ink.color and 0x00FFFFFF or (InkHalo.GLOW_ALPHA shl 24)
             glow.strokeWidth = w + 5 * d
             c.drawPath(part, glow)
-            line.color = 0x47000000
-            line.strokeWidth = w + 2.5f * d
+            line.color = haloFor(m.ink.color)
+            line.strokeWidth = w + 2 * halo
             c.drawPath(part, line)
         }
         line.color = if (marker) m.ink.color and 0x00FFFFFF or 0x66000000 else m.ink.color
@@ -452,8 +453,8 @@ class Board(context: Context) : View(context) {
                 lineTo(tx - s * cos(a + 0.45f), ty - s * sin(a + 0.45f))
                 close()
             }
-            line.color = 0x47000000
-            line.strokeWidth = 2.5f * d
+            line.color = haloFor(m.ink.color)
+            line.strokeWidth = 2 * halo // centred on the edge, so [halo] shows outside the head
             c.drawPath(head, line)
             fill.color = m.ink.color
             c.drawPath(head, fill)
@@ -532,9 +533,11 @@ class Board(context: Context) : View(context) {
         val s = 0.9f + 0.1f * labelIn
         c.scale(s, s, r.centerX(), r.centerY())
         fill.setShadowLayer(5 * d, 0f, 2 * d, 0x55000000)
+        fill.color = haloFor(color)
+        c.drawRoundRect(RectF(r).apply { inset(-halo, -halo) }, round + halo, round + halo, fill)
+        fill.clearShadowLayer()
         fill.color = color
         c.drawRoundRect(r, round, round, fill)
-        fill.clearShadowLayer()
         line.color = 0xD9FFFFFF.toInt()
         line.strokeWidth = d
         c.drawRoundRect(r, round, round, line)
