@@ -96,6 +96,7 @@ internal class Agent(
     /** A written answer too long for the caption line. */
     override suspend fun write(answer: String) {
         if (!readOnly && Call.active && prefs.drawing && !prefs.silent && !Lines.requestsSecret(answer)) {
+            control().launchWatch.await()
             control().overlay.draw(Ink("answer", text = answer.take(4000)), emptyList())
         }
     }
@@ -172,7 +173,10 @@ internal class Agent(
         PhoneControl.instance ?: throw ActionFailed("phone control is off: ask the user to turn it on in Jusvoq")
 
     /** The screen as the model sees it. A page that is still nearly empty gets a moment to load first. */
-    private suspend fun look(afterNavigation: Boolean = false): String {
+    private suspend fun look(afterNavigation: Boolean = false, launchedSince: Long? = null): String {
+        // A launch's own result may show its screen while the late-prompt watch finishes.
+        // Every other read for a model waits for the watch first.
+        PhoneControl.instance?.launchWatch?.let { if (launchedSince == null || it.generation == launchedSince) it.await() }
         if (readOnly) {
             if (!Call.active || Call.access !== access) throw ActionFailed("Session ended")
             val snapshot = control().reader.read(keep = false)
@@ -225,8 +229,11 @@ internal class Agent(
         }
     }
 
-    private suspend fun act(lines: List<String>): JSONObject =
-        actionBatch(lines, screen = ::look) { execute(it) }
+    private suspend fun act(lines: List<String>): JSONObject {
+        val launches = PhoneControl.instance?.launchWatch?.generation
+        return actionBatch(lines, screen = { look(it, launches) }) { execute(it) }
+            .also { if (BuildConfig.DEBUG) PhoneControl.instance?.noteLaunchReturn() }
+    }
 
     /** Every line is checked before the first one is drawn, so a drawing is never left half done. */
     private suspend fun draw(lines: List<String>): JSONObject {

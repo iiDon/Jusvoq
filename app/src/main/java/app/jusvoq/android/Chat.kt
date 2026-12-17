@@ -54,6 +54,7 @@ internal class Chat(
     @Synchronized
     fun hear(pcm: ByteArray) {
         pendingEnd.invalidate()
+        LaunchWatch.cancelCurrent()
         scrolls.clear()
         val sound = Base64.encodeToString(Ears.wav(pcm), Base64.NO_WRAP)
         val part = JSONObject().put("inline_data", JSONObject().put("mime_type", "audio/wav").put("data", sound))
@@ -71,6 +72,8 @@ internal class Chat(
     @Synchronized
     private fun accept(request: SpeechDraft.Prepared, speech: SpeechDraft.Final?) {
         pendingEnd.invalidate()
+        // New input is a correction: never answer a prompt for the superseded request.
+        LaunchWatch.cancelCurrent()
         val text = request.text
         show(text)
         if (request.stop) {
@@ -129,6 +132,7 @@ internal class Chat(
     @Synchronized
     fun stop() {
         pendingEnd.invalidate()
+        LaunchWatch.cancelCurrent()
         scrolls.clear()
         waiting.clear()
         work?.cancel()

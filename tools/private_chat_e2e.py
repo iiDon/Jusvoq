@@ -1,4 +1,5 @@
 """Delayed Gemini chat exercise on the English Jusvoq_QA emulator with no secure lock.
+Set JUSVOQ_QA_AVD to use another disposable AVD name.
 
 Install the matching debug APK and SideTest. Select Android Settings as the
 only allowed app. Use python tools/private_chat_e2e.py with no credentials.
@@ -14,7 +15,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from e2e import adb, start_call
+from e2e import adb, on_qa_avd, qa_avd, start_call
 from read_only_e2e import EDITOR, expect_keyboard, memory_state, selected_split
 
 
@@ -326,8 +327,8 @@ def shade_boundary(server, pid):
 
 def require_qa():
     if (adb("shell", "getprop", "ro.hardware").strip() != b"ranchu"
-            or adb("emu", "avd", "name").splitlines()[:1] != [b"Jusvoq_QA"]):
-        raise RuntimeError("Select the disposable Jusvoq_QA emulator")
+            or not on_qa_avd()):
+        raise RuntimeError(f"Select the disposable {qa_avd()} emulator")
 
 
 def require_nonsecure():

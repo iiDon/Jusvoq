@@ -18,8 +18,12 @@ import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.core.net.toUri
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asExecutor
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -39,12 +43,17 @@ class PhoneControl : AccessibilityService() {
         private set
 
     @Volatile private var lastChange = 0L
+
+    // The late-prompt watch outlives the launch tool, never the service.
+    private val watchScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    internal val launchWatch = LaunchWatch(watchScope)
     private val volumeDowns = ArrayDeque<Long>()
 
     override fun onServiceConnected() {
         if (::overlay.isInitialized) overlay.hide(immediate = true)
         overlay = Overlay(this)
         instance = this
+        LaunchWatch.current = launchWatch
         Call.update { it.copy(controlReady = true) }
         if (Call.active && !overlay.show()) CallService.overlayUnavailable()
         // Debug builds: the computer (adb) can speak for the user. DUMP keeps other apps out.
@@ -72,6 +81,8 @@ class PhoneControl : AccessibilityService() {
     }
 
     override fun onUnbind(intent: Intent?): Boolean {
+        launchWatch.cancel()
+        if (LaunchWatch.current === launchWatch) LaunchWatch.current = null
         if (instance === this) {
             instance = null
             Call.update { it.copy(controlReady = false) }
@@ -80,6 +91,12 @@ class PhoneControl : AccessibilityService() {
         if (BuildConfig.DEBUG && Build.HARDWARE == "ranchu") runCatching { unregisterReceiver(asks) }
         if (::overlay.isInitialized) overlay.hide(immediate = true)
         return super.onUnbind(intent)
+    }
+
+    override fun onDestroy() {
+        launchWatch.cancel()
+        watchScope.cancel()
+        super.onDestroy()
     }
 
     @Volatile private var windowEpoch = Any()
@@ -146,6 +163,7 @@ class PhoneControl : AccessibilityService() {
 
     /** What the model gets to see. A page that is still opening reads as empty, so give it a moment. */
     suspend fun look(): Snapshot {
+        launchWatch.await()
         repeat(5) {
             reader.read(keep = true).let { if (it.hidden || it.elements.isNotEmpty()) return it }
             delay(250)
@@ -164,8 +182,10 @@ class PhoneControl : AccessibilityService() {
         findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.isPassword != true
 
     /** Check on both sides of the asynchronous capture in case focus or consent changes. */
-    internal suspend fun <T> withScreenshot(owner: SessionAccess, timeout: Long, consume: (Bitmap) -> T): T? =
-        withTimeoutOrNull(timeout) {
+    internal suspend fun <T> withScreenshot(owner: SessionAccess, timeout: Long, consume: (Bitmap) -> T): T? {
+        // A picture for a model must show the screen after any late prompt was answered.
+        launchWatch.await()
+        return withTimeoutOrNull(timeout) {
             repeat(5) {
                 currentCoroutineContext().ensureActive()
                 if (!canCapture(owner)) return@withTimeoutOrNull null
@@ -182,6 +202,7 @@ class PhoneControl : AccessibilityService() {
             }
             null
         }
+    }
 
     private suspend fun shoot(): Bitmap? = suspendCancellableCoroutine { cont ->
         takeScreenshot(Display.DEFAULT_DISPLAY, Dispatchers.Default.asExecutor(), object : TakeScreenshotCallback {
@@ -204,6 +225,9 @@ class PhoneControl : AccessibilityService() {
     /** Runs one command through the gate and returns a short description of what happened. */
     suspend fun perform(c: Command, confirmRisky: Boolean): String {
         currentCoroutineContext().ensureActive()
+        // Never act while a late-prompt watch could still answer a prompt.
+        val promptLeft = launchWatch.await(consume = true)
+        currentCoroutineContext().ensureActive()
         if (!Call.active) throw ActionFailed("Call ended")
         if (Call.access.readOnly) throw ActionFailed("This session is read-only.")
         if (c.acts && prefs.guide) throw ActionFailed("Guide mode cannot act.")
@@ -213,6 +237,7 @@ class PhoneControl : AccessibilityService() {
         if (c.blockedByPrivateScreen { privateScreen() }) {
             throw ActionFailed("Jusvoq itself is in front: open another app first")
         }
+        if (promptLeft && isController(rootInActiveWindow?.packageName)) throw ActionFailed(PROMPT_PENDING)
         return when (c.verb) {
             "settings" -> openSettings(c.text)
             "open" -> openApp(c.text)
@@ -366,6 +391,7 @@ class PhoneControl : AccessibilityService() {
             ?: throw ActionFailed("$label cannot be opened")
         val benchmark = BuildConfig.DEBUG && Build.HARDWARE == "ranchu" && target == "app.jusvoq.fixture"
         if (benchmark) {
+            launchReturn = true
             android.util.Log.d("JusvoqLaunch", "dispatch ${SystemClock.elapsedRealtimeNanos()}")
         }
         startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
@@ -391,25 +417,41 @@ class PhoneControl : AccessibilityService() {
         settle(contentReady = firstContent != null)
         if (benchmark) android.util.Log.d("JusvoqLaunch", "settled ${SystemClock.elapsedRealtimeNanos()}")
         if (watch) {
-            handleLaunchPrompt(label, target, window ?: LaunchWindow(SystemClock.uptimeMillis()))
-            // Some Android versions hide permission windows entirely. Let the person
-            // respond, without guessing coordinates or retrying the permission action.
-            val until = SystemClock.uptimeMillis() + 6_000
-            while (Call.active && !isLocked() && SystemClock.uptimeMillis() < until) {
-                val owner = rootInActiveWindow?.packageName
-                if (owner != null && !isController(owner)) break
-                delay(150)
+            val screen = PromptScreen(this, label, target, Call.access)
+            if (window != null && rootInActiveWindow?.packageName == target) {
+                // The content is up and nothing asked yet. Finish the late-prompt window after
+                // returning: the next action and screen read wait for it.
+                launchWatch.start(target, window, screen) {
+                    if (benchmark) android.util.Log.d("JusvoqLaunch", "watched ${SystemClock.elapsedRealtimeNanos()}")
+                }
+            } else {
+                // A prompt is already in front, or no content appeared. Answer it before returning.
+                launchWatch.start(target, window ?: LaunchWindow(SystemClock.uptimeMillis()), screen)
+                try {
+                    launchWatch.await(consume = true)
+                } catch (e: CancellationException) {
+                    launchWatch.cancel()
+                    throw e
+                }
             }
         }
         if (benchmark) {
             val mode = if (watch) "checked" else "skipped"
             android.util.Log.d("JusvoqLaunch", "$mode ${SystemClock.elapsedRealtimeNanos()}")
         }
-        if (isController(rootInActiveWindow?.packageName))
-            throw ActionFailed("Permission request pending. Ask the user to respond, then inspect the screen.")
+        if (isController(rootInActiveWindow?.packageName)) throw ActionFailed(PROMPT_PENDING)
         if (rootInActiveWindow?.packageName != target && reader.read().app != target)
             throw ActionFailed("Started $label, but it did not come to the foreground. Inspect the screen.")
         return "opened $label"
+    }
+
+    // Debug benchmark only: set by a fixture launch, consumed when its tool response is ready.
+    @Volatile private var launchReturn = false
+
+    internal fun noteLaunchReturn() {
+        if (!launchReturn) return
+        launchReturn = false
+        android.util.Log.d("JusvoqLaunch", "returned ${SystemClock.elapsedRealtimeNanos()}")
     }
 
     private fun launcherEntries() = if (Call.active && Call.access.readOnly) emptyList() else packageManager
@@ -782,6 +824,7 @@ class PhoneControl : AccessibilityService() {
     companion object {
         /** Shapes that mark an element, as opposed to free drawing. */
         private val POINTING = setOf("box", "ellipse", "circle", "arrow", "step", "label")
+        private const val PROMPT_PENDING = "Permission request pending. Ask the user to respond, then inspect the screen."
         @Volatile var instance: PhoneControl? = null
             private set
     }

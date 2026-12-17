@@ -1,4 +1,5 @@
 """Replay fixed bilingual recognition events on the disposable Jusvoq_QA API 37 emulator.
+Set JUSVOQ_QA_AVD to use another disposable AVD name.
 
 Install matching debug and SideTest builds. Enable accessibility, use control mode
 with guidance off, and leave credentials empty. No microphone or live provider.
@@ -10,7 +11,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from e2e import ADB, adb, fixture_notifications_denied, start_call
+from e2e import ADB, adb, fixture_notifications_denied, on_qa_avd, qa_avd, start_call
 from read_only_e2e import memory_state
 from speech_evidence import read_samples, verify_change
 
@@ -161,15 +162,15 @@ def require_emulator():
     if not __debug__:
         raise RuntimeError("Assertions must be enabled")
     if (adb("shell", "getprop", "ro.hardware").strip() != b"ranchu"
-            or adb("emu", "avd", "name").splitlines()[:1] != [b"Jusvoq_QA"]
+            or not on_qa_avd()
             or adb("shell", "getprop", "ro.build.version.sdk").strip() != b"37"):
-        raise RuntimeError("Select the disposable Jusvoq_QA API 37 emulator")
+        raise RuntimeError(f"Select the disposable {qa_avd()} API 37 emulator")
     assert APP.encode() in adb("shell", "settings", "get", "secure", "enabled_accessibility_services")
     assert b".CallService" not in adb("shell", "dumpsys", "activity", "services", APP)
     assert fixture_notifications_denied(), "start with fixture notifications denied"
     version = re.search(rb"versionName=(\S+)", adb("shell", "dumpsys", "package", APP))
     assert version
-    print(f"Jusvoq_QA API 37 debug {version[1].decode()}")
+    print(f"{qa_avd()} API 37 debug {version[1].decode()}")
 
 
 def main(rounds, *, saver_only=False):
