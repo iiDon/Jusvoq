@@ -17,4 +17,6 @@ include(":app")
 if (providers.gradleProperty("withFixture").isPresent) {
     include(":fixture")
     project(":fixture").projectDir = file("tools/sidetest-page")
+    include(":notifydemo")
+    project(":notifydemo").projectDir = file("tools/notify-demo")
 }

@@ -21,6 +21,13 @@ internal interface LaunchScreen {
 }
 
 /**
+ * The accessibility tree trails the screen. A prompt that takes the screen in the last moments of
+ * the window is not in it yet, and an action sent then would press the app behind the prompt. So
+ * the watch keeps looking, without a new rule for pressing, for this long after the window ends.
+ */
+internal const val PROMPT_LAG_MS = 300L
+
+/**
  * Answers only the target's notification prompt within [window], exactly as the inline
  * watch did. Then gives a hidden prompt up to six seconds for the person to respond.
  * Returns true when a permission controller is still in front.
@@ -28,8 +35,10 @@ internal interface LaunchScreen {
 internal suspend fun watchLaunchPrompt(
     target: String, window: LaunchWindow, screen: LaunchScreen, touch: (() -> Boolean) -> Boolean,
 ): Boolean {
+    var last: String? = null
     while (window.open(screen.now()) && screen.permitted()) {
         val owner = screen.front() ?: break
+        last = owner
         if (owner == target) {
             val wait = window.pollDelay(screen.now())
             if (wait == 0L) break
@@ -38,6 +47,19 @@ internal suspend fun watchLaunchPrompt(
         }
         if (isController(owner)) screen.allow(window, touch)
         break
+    }
+    if (last == target && screen.permitted()) {
+        val lagEnds = screen.now() + PROMPT_LAG_MS
+        while (screen.permitted() && screen.now() < lagEnds) {
+            val owner = screen.front()
+            if (owner == target) {
+                screen.sleep(50)
+                continue
+            }
+            // Pressing stays inside the window: allow() refuses once the window has closed.
+            if (owner != null && isController(owner)) screen.allow(window, touch)
+            break
+        }
     }
     // Some Android versions hide permission windows entirely. Let the person respond,
     // without guessing coordinates or retrying the permission action.

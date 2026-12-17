@@ -37,6 +37,8 @@ private class FakeScreen(var now: Long, private val events: List<Pair<Long, Stri
         if (!verifies) return
         beforeTouch()
         val clicked = touch {
+            // The real screen refuses to press once the window has closed.
+            if (!window.open(now)) return@touch false
             clicks++
             log += "allow@$now"
             true
@@ -58,8 +60,9 @@ class LaunchWatchTest {
         assertEquals(1250L, screen.now)
         assertTrue(watch.active)
         assertFalse(watch.await())
-        assertEquals(1700L, ended)
-        assertEquals(1700L, screen.now)
+        // The window closes at 1700 ms. The watch then looks for 300 ms more, without pressing.
+        assertEquals(2000L, ended)
+        assertEquals(2000L, screen.now)
         assertEquals(0, screen.clicks)
         assertFalse(watch.active)
     }
@@ -89,6 +92,25 @@ class LaunchWatchTest {
         assertTrue(screen.now >= 1500L + 6000L)
         assertTrue(watch.await(consume = true))
         assertFalse(watch.await(consume = true))
+    }
+
+    @Test fun promptShownJustAfterTheWindowClosesStillStopsTheNextAction() = runBlocking {
+        // The window closed at 1700 ms. The prompt takes the screen at 1750 ms, but the tree only shows it later.
+        val screen = FakeScreen(1250L, listOf(1750L to CONTROLLER)).apply { verifies = false }
+        val watch = LaunchWatch(CoroutineScope(coroutineContext))
+        watch.start(APP, window(), screen)
+        assertFalse(watch.await())
+        assertEquals(0, screen.clicks)
+        assertTrue(watch.await(consume = true))
+    }
+
+    @Test fun lagAfterTheWindowNeverPressesOutsideIt() = runBlocking {
+        // Past the 1200 ms limit from the start of the launch the real press is refused.
+        val screen = FakeScreen(2250L, listOf(2350L to CONTROLLER))
+        val watch = LaunchWatch(CoroutineScope(coroutineContext))
+        watch.start(APP, LaunchWindow(1000L, firstContent = 1000L), screen)
+        assertFalse(watch.await())
+        assertEquals(0, screen.clicks)
     }
 
     @Test fun latePromptAfterCancelIsLeftAlone() = runBlocking {
@@ -141,7 +163,7 @@ class LaunchWatchTest {
         watch.start(APP, LaunchWindow(5000L, firstContent = 5000L), second)
         assertEquals(before + 1, watch.generation)
         assertFalse(watch.await())
-        assertEquals(5700L, second.now)
+        assertEquals(6000L, second.now)
         assertEquals(0, second.clicks)
         assertEquals(1, first.clicks)
     }

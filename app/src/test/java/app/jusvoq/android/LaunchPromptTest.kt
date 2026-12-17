@@ -49,6 +49,17 @@ class LaunchPromptTest {
         assertFalse(window.open(6200))
     }
 
+    @Test fun nextActionStopsForAPromptAndroidHidesFromAccessibility() {
+        // API 37: the prompt is the focused window with no readable root. The watch cannot verify
+        // its owner, so only the first action after the launch stops, once.
+        assertTrue(promptStillInFront(watchLeft = false, controllerInFront = false, hiddenPrompt = true))
+        // A readable controller still needs the watch's answer, as before.
+        assertTrue(promptStillInFront(watchLeft = true, controllerInFront = true, hiddenPrompt = false))
+        assertFalse(promptStillInFront(watchLeft = false, controllerInFront = true, hiddenPrompt = false))
+        assertFalse(promptStillInFront(watchLeft = true, controllerInFront = false, hiddenPrompt = false))
+        assertFalse(promptStillInFront(watchLeft = false, controllerInFront = false, hiddenPrompt = false))
+    }
+
     @Test fun requiresExactOwner() {
         assertTrue(isController("com.google.android.permissioncontroller"))
         assertTrue(isController("com.android.permissioncontroller"))
