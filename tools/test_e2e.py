@@ -10,6 +10,12 @@ import e2e
 import talkback_traversal
 from speech_evidence import read_samples, verify_change
 
+try:
+    import numpy  # noqa: F401  (pixel helpers only; CI runs the standard library)
+    HAS_NUMPY = True
+except ImportError:
+    HAS_NUMPY = False
+
 
 class SpeechEvidenceTest(unittest.TestCase):
     @patch("speech_evidence.subprocess.run")
@@ -551,6 +557,7 @@ class InkCheckTest(unittest.TestCase):
         self.assertAlmostEqual(1, e2e.contrast_ratio((10, 20, 30), (10, 20, 30)))
         self.assertGreaterEqual(e2e.contrast_ratio((0xE9, 0x61, 0x00), (0xF3, 0xF6, 0xFC)), 3.1)
 
+    @unittest.skipUnless(HAS_NUMPY, "needs numpy for synthetic screenshots")
     def test_measure_counts_ink_pixels_and_contrast_against_the_screen(self):
         import numpy
         band = numpy.full((20, 100, 3), 255, dtype=numpy.int16)
@@ -575,6 +582,7 @@ class InkCheckTest(unittest.TestCase):
             e2e.options(["--check-ink", "--check-targets"])
 
 
+@unittest.skipUnless(HAS_NUMPY, "needs numpy for synthetic screenshots")
 class TalkBackTraversalTest(unittest.TestCase):
     def nodes(self):
         root = dict(box=(0, 0, 1280, 2856), id=0)
