@@ -19,6 +19,7 @@ import android.text.TextPaint
 import android.util.TypedValue
 import android.view.View
 import android.view.accessibility.AccessibilityNodeInfo
+import androidx.core.graphics.withTranslation
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
@@ -282,10 +283,7 @@ class Board(context: Context) : View(context) {
             val top = height - l.height - 96 * d
             fill.color = 0xE6121826.toInt()
             c.drawRoundRect(16 * d, top - 12 * d, width - 16 * d, top + l.height + 12 * d, 18 * d, 18 * d, fill)
-            c.save()
-            c.translate(32 * d, top)
-            l.draw(c)
-            c.restore()
+            c.withTranslation(32 * d, top) { l.draw(this) }
         }
         if (moving) postInvalidateOnAnimation()
     }
@@ -370,24 +368,21 @@ class Board(context: Context) : View(context) {
                 line.color = i.color
                 line.strokeWidth = 2 * d
                 c.drawRoundRect(r, 16 * d, 16 * d, line)
-                c.save()
-                c.translate(left - (if (l.getParagraphDirection(0) < 0) l.width - w else 0f), top)
-                l.draw(c)
-                c.restore()
+                c.withTranslation(left - (if (l.getParagraphDirection(0) < 0) l.width - w else 0f), top) { l.draw(this) }
             }
             "text" -> {
                 val l = layout(i.text, ink, width - (32 * d).toInt())
                 val w = (0 until l.lineCount).maxOf { l.getLineWidth(it) }
-                c.save()
-                c.translate((p.x - w / 2).coerceIn(16 * d, maxOf(16 * d, width - w - 16 * d)) - (if (l.getParagraphDirection(0) < 0) l.width - w else 0f), p.y - l.height / 2f)
-                ink.style = Paint.Style.STROKE // a halo keeps the words readable on any background
-                ink.strokeWidth = 5 * d
-                ink.color = if (onColor(i.color) == Color.WHITE) Color.WHITE else Color.BLACK
-                l.draw(c)
-                ink.style = Paint.Style.FILL
-                ink.color = i.color
-                l.draw(c)
-                c.restore()
+                val x = (p.x - w / 2).coerceIn(16 * d, maxOf(16 * d, width - w - 16 * d)) - (if (l.getParagraphDirection(0) < 0) l.width - w else 0f)
+                c.withTranslation(x, p.y - l.height / 2f) {
+                    ink.style = Paint.Style.STROKE // a halo keeps the words readable on any background
+                    ink.strokeWidth = 5 * d
+                    ink.color = if (onColor(i.color) == Color.WHITE) Color.WHITE else Color.BLACK
+                    l.draw(this)
+                    ink.style = Paint.Style.FILL
+                    ink.color = i.color
+                    l.draw(this)
+                }
             }
         }
         return false
@@ -545,10 +540,7 @@ class Board(context: Context) : View(context) {
         line.strokeWidth = d
         c.drawRoundRect(r, round, round, line)
         ink.color = onColor(color)
-        c.save()
-        c.translate(left - (if (l.getParagraphDirection(0) < 0) l.width - w else 0f), top)
-        l.draw(c)
-        c.restore()
+        c.withTranslation(left - (if (l.getParagraphDirection(0) < 0) l.width - w else 0f), top) { l.draw(this) }
         c.restoreToCount(layer)
     }
 

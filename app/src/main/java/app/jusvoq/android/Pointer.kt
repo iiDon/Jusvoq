@@ -12,6 +12,7 @@ import android.graphics.Path
 import android.graphics.Shader
 import android.graphics.SweepGradient
 import android.os.SystemClock
+import androidx.core.graphics.withTranslation
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.hypot
@@ -192,10 +193,7 @@ class Pointer(private val d: Float) {
         val scale = d * grow * if (drawing) 1.15f else 1.38f
         c.scale(scale, scale)
         c.drawPath(shape, aura)
-        c.save()
-        c.translate(0.5f, 2.5f)
-        c.drawPath(shape, shade)
-        c.restore()
+        c.withTranslation(0.5f, 2.5f) { drawPath(shape, shade) }
         c.drawPath(shape, rim)
         c.drawPath(shape, body)
         c.drawCircle(18f, 18f, 5.25f, rim)
