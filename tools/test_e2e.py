@@ -5,6 +5,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock, call, patch
 
+import a11y_audit
 import e2e
 from speech_evidence import read_samples, verify_change
 
@@ -519,3 +520,103 @@ class FocusedTest(unittest.IsolatedAsyncioTestCase):
             await e2e.confirmations(self.start, self.wait, "-", False, include_timeout=False)
         self.start.assert_called_once()
         self.tap.assert_not_called()
+
+
+def tree(*windows):
+    """Synthetic accessibility dump: each node is (attrs, children) with bounds as a 4-tuple."""
+    def node(spec):
+        attrs, children = spec if isinstance(spec, tuple) and len(spec) == 2 and isinstance(spec[1], list) else (spec, [])
+        attrs = dict(attrs)
+        l, t, r, b = attrs.pop("box")
+        extra = "".join(f' {k}="{v}"' for k, v in attrs.items())
+        inner = "".join(node(c) for c in children)
+        return f'<node package="{a11y_audit.PKG}" enabled="true" bounds="[{l},{t}][{r},{b}]"{extra}>{inner}</node>'
+    return "<?xml version='1.0' ?><hierarchy>" + "".join(node(w) for w in windows) + "</hierarchy>"
+
+
+def header(rtl, links):
+    """A settings header row: title at the start, Cancel at the end, as on API 37 at 3x density."""
+    title = dict(box=(234, 214, 1220, 290) if rtl else (60, 214, 1046, 290), id=1, text="Settings")
+    cancel = dict(box=(60, 180, 234, 324) if rtl else (1046, 180, 1220, 324), id=2, clickable="true")
+    if links:
+        cancel["before"] = 1  # Compose sorted by an LTR root: the left Cancel goes first.
+    return tree((dict(box=(0, 0, 1280, 2856), id=0), [title, (cancel, [dict(box=(103, 222, 191, 282), id=3, text="Cancel")])]))
+
+
+class AccessibilityAuditTest(unittest.TestCase):
+    def test_traversal_links_reorder_preorder(self):
+        nodes = a11y_audit.parse(header(True, links=True))
+        self.assertEqual([nodes[i].text or a11y_audit.label(nodes, i) for i in a11y_audit.focus_stops(nodes)],
+                         ["Cancel", "Settings"])
+
+    def test_arabic_row_read_left_to_right_is_an_order_break(self):
+        self.assertEqual(a11y_audit.audit(header(True, links=True), 3, rtl=True)["order"], [("Cancel", "Settings")])
+        self.assertEqual(a11y_audit.audit(header(True, links=False), 3, rtl=True)["order"], [])
+        self.assertEqual(a11y_audit.audit(header(False, links=False), 3, rtl=False)["order"], [])
+
+    def test_timer_after_the_button_beside_it_is_an_order_break(self):
+        status = dict(box=(204, 160, 700, 220), id=1, text="Working")
+        stop = dict(box=(760, 150, 1220, 294), id=2, clickable="true", text="Stop task")
+        timer = dict(box=(204, 220, 300, 270), id=3, text="0:09")
+        root = dict(box=(0, 0, 1280, 2856), id=0)
+        split = tree((root, [status, stop, timer]))
+        self.assertEqual(a11y_audit.audit(split, 3, rtl=False)["order"], [("Stop task", "0:09")])
+        merged = tree((root, [dict(box=(204, 160, 700, 270), id=1, text="Working 0:09"), stop]))
+        self.assertEqual(a11y_audit.audit(merged, 3, rtl=False)["order"], [])
+
+    def test_small_and_unlabeled_targets(self):
+        root = dict(box=(0, 0, 1280, 2856), id=0)
+        icon = dict(box=(100, 400, 220, 520), id=1, clickable="true", **{"class": "android.view.View"})  # 40 dp, no label
+        button = (dict(box=(100, 600, 244, 744), id=2, clickable="true"), [dict(box=(120, 640, 200, 700), id=3, text="Done")])
+        result = a11y_audit.audit(tree((root, [icon, button])), 3, rtl=False)
+        self.assertEqual(result["targets"], [("android.view.View", 40, 40)])
+        self.assertEqual(result["labels"], [(100, 400, 220, 520)])
+
+    def test_scroll_edge_rows_are_not_measured(self):
+        scroll = dict(box=(0, 300, 1280, 2000), id=0, scrollable="true")
+        half = (dict(box=(0, 1950, 1280, 2094), id=1, clickable="true"), [dict(box=(40, 1990, 400, 2050), id=2, text="Advanced")])
+        footer = dict(box=(0, 2000, 1280, 2144), id=3, clickable="true", text="Save as new")
+        result = a11y_audit.audit(tree((dict(box=(0, 0, 1280, 2856), id=4), [(scroll, [half]), footer])), 3, rtl=False)
+        self.assertEqual((result["targets"], result["order"], result["text"]), ([], [], []))
+
+    def test_clipped_and_overlapping_text(self):
+        root = dict(box=(0, 0, 1280, 2856), id=0)
+        box = (dict(box=(0, 100, 600, 200), id=1), [dict(box=(0, 100, 700, 160), id=2, text="Wide")])
+        a = dict(box=(0, 400, 600, 480), id=3, text="Top")
+        b = dict(box=(0, 450, 600, 530), id=4, text="Bottom")
+        found = a11y_audit.audit(tree((root, [box, a, b])), 3, rtl=False)["text"]
+        self.assertEqual(found, [("clipped", "Wide"), ("overlap", "Top | Bottom")])
+
+    def test_latin_identifiers_in_arabic_need_an_isolate(self):
+        check = a11y_audit.bidi_breaks
+        self.assertEqual(check("نموذج gemini-2.5-flash"), ["gemini-2.5-flash"])
+        self.assertEqual(check("يُرسل المفتاح إلى example.com"), ["example.com"])
+        self.assertEqual(check("نموذج \u2066gemini-2.5-flash\u2069"), [])
+        self.assertEqual(check("Model gemini-2.5-flash"), [])
+        self.assertEqual(check("مفتاح API"), [])
+        line = "هذه المكالمة تستخدم gemini-live-2.5-flash-preview."
+        self.assertEqual(check(line, transcript=(line,)), [])
+
+    def test_text_squeezed_by_a_trailing_label(self):
+        root = dict(box=(0, 0, 1280, 2856), id=0)
+        row = (dict(box=(152, 773, 1128, 2134), id=1, clickable="true"),
+               [dict(box=(424, 829, 641, 1333), id=2, text="Gemini")])
+        paragraph = dict(box=(100, 2200, 600, 2800), id=3, text="Turn off for text-only models.")
+        found = a11y_audit.audit(tree((root, [row, paragraph])), 3, rtl=False)["text"]
+        self.assertEqual(found, [("squeezed", "Gemini")])
+
+    def test_merged_status_is_one_stop(self):
+        root = dict(box=(0, 0, 1280, 2856), id=0)
+        status = (dict(box=(100, 150, 700, 300), id=1, **{"screen-reader-focusable": "true"}),
+                  [dict(box=(100, 150, 400, 220), id=2, text="Working"), dict(box=(100, 220, 300, 300), id=3, text="0:09")])
+        stop = dict(box=(760, 150, 1220, 294), id=4, clickable="true", text="Stop task")
+        nodes = a11y_audit.parse(tree((root, [status, stop])))
+        self.assertEqual([a11y_audit.label(nodes, i) for i in a11y_audit.focus_stops(nodes)], ["Working 0:09", "Stop task"])
+        self.assertEqual(a11y_audit.audit(tree((root, [status, stop])), 3, rtl=False)["order"], [])
+
+    def test_empty_field_is_labelled_by_its_hint(self):
+        root = dict(box=(0, 0, 1280, 2856), id=0)
+        field = dict(box=(100, 600, 1100, 824), id=1, clickable="true", **{"class": "android.widget.EditText"})
+        self.assertEqual(a11y_audit.audit(tree((root, [field])), 3, rtl=False)["labels"], [(100, 600, 1100, 824)])
+        field["hint"] = "Name"
+        self.assertEqual(a11y_audit.audit(tree((root, [field])), 3, rtl=False)["labels"], [])
