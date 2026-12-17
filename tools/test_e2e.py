@@ -43,11 +43,11 @@ class SpeechEvidenceTest(unittest.TestCase):
 class ChainBenchmarkTest(unittest.IsolatedAsyncioTestCase):
     def test_root_events_count_only_new_exact_categories_from_debug_pid(self):
         old = b"active_null\nno_windows\n"
-        new = old + b"active_null\r\nno_candidate\nPRIVATE\nactive_unowned PRIVATE\nno_app_windows\n"
+        new = old + b"active_null\r\nno_candidate\nPRIVATE\nactive_unowned PRIVATE\nno_app_windows\nactive_recovered\n"
         with patch.object(e2e, "adb", return_value=b"135\n"), patch.object(
                 subprocess, "run", side_effect=[Mock(stdout=old), Mock(stdout=new)]) as run:
             summary = e2e.root_summary(e2e.root_events(), e2e.root_events())
-        self.assertEqual("Root observations active_null=1 active_unowned=0 no_windows=0 no_app_windows=1 no_candidate=1",
+        self.assertEqual("Root observations active_null=1 active_unowned=0 no_windows=0 no_app_windows=1 no_candidate=1 active_recovered=1",
                          summary)
         self.assertIn("--pid=135", run.call_args.args[0])
         self.assertIn("JusvoqRoot:D", run.call_args.args[0])

@@ -6,15 +6,20 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ActionBatchTest {
-    @Test fun onlySuccessfulBatchesEndingWithBackRequestATransitionCheck() = runBlocking {
+    @Test fun onlySuccessfulNavigationRequestsATransitionCheck() = runBlocking {
         for ((lines, expected) in listOf(
             listOf("press back") to true,
+            listOf("click #3") to true,
+            listOf("settings wifi") to true,
+            listOf("open \"Settings\"") to true,
+            listOf("click #3", "invalid") to false,
+            listOf("click #3", "scroll down") to false,
             listOf("press back", "press back") to true,
             listOf("press back", "press home") to false,
             listOf("press back", "invalid") to false,
             listOf("press back", "press enter") to false,
         )) {
-            val result = actionBatch(lines, { afterBack -> afterBack.toString() }) {
+            val result = actionBatch(lines, { afterNavigation -> afterNavigation.toString() }) {
                 if (it.text == "enter") throw ActionFailed("refused")
                 "done"
             }

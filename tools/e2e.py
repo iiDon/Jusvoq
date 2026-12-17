@@ -661,7 +661,7 @@ async def check_back_twice(start, label):
     report(False, label, f"elapsed_ms={elapsed} accepted={accepted} complete={complete} " + " ".join(samples))
 
 
-ROOT_REASONS = ("active_null", "active_unowned", "no_windows", "no_app_windows", "no_candidate")
+ROOT_REASONS = ("active_null", "active_unowned", "no_windows", "no_app_windows", "no_candidate", "active_recovered")
 
 
 def root_events():

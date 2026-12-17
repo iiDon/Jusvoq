@@ -685,8 +685,36 @@ class PhoneControl : AccessibilityService() {
         return rows.firstOrNull()?.box
     }
 
+    // Back can finish before Android publishes the next root. Probe only for readiness:
+    // the destination can legitimately keep the same window (a fragment or a closed IME).
+    private suspend fun awaitBackRoot(session: SessionAccess, origin: Int?) {
+        val started = SystemClock.uptimeMillis()
+        val deadline = started + 1_200L
+        var pause = 40L
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            if (!Call.active || Call.access !== session || session.readOnly) throw ActionFailed("Session ended")
+            if (isLocked()) return
+            val root = rootInActiveWindow
+            if (root != null) {
+                val owner = root.packageName?.toString()
+                if (owner.isNullOrBlank() || owner == packageName || isController(owner)) return
+                if (root.isPassword) return
+                val ready = root.isVisibleToUser && (root.childCount > 0 ||
+                    !root.text.isNullOrBlank() || !root.contentDescription.isNullOrBlank())
+                if (ready && (root.windowId != origin || SystemClock.uptimeMillis() - started >= 400L)) return
+            }
+            val remaining = deadline - SystemClock.uptimeMillis()
+            if (remaining <= 0L) return
+            delay(minOf(pause, remaining))
+            pause = minOf(pause * 2, 160L)
+        }
+    }
+
     private suspend fun key(k: String): String {
+        val session = Call.access
         val audio = getSystemService(AudioManager::class.java)
+        val origin = if (k == "back") rootInActiveWindow?.windowId else null
         val baseline = lastChange
         val ok = when (k) {
             "back" -> performGlobalAction(GLOBAL_ACTION_BACK)
@@ -705,6 +733,7 @@ class PhoneControl : AccessibilityService() {
         }
         if (!ok) throw ActionFailed("key $k did not work")
         if (k != "volume_up" && k != "volume_down") settle(baseline = baseline)
+        if (k == "back") awaitBackRoot(session, origin)
         return "pressed $k"
     }
 

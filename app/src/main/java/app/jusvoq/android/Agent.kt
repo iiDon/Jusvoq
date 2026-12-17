@@ -172,7 +172,7 @@ class Agent(
         PhoneControl.instance ?: throw ActionFailed("phone control is off: ask the user to turn it on in Jusvoq")
 
     /** The screen as the model sees it. A page that is still nearly empty gets a moment to load first. */
-    private suspend fun look(afterBack: Boolean = false): String {
+    private suspend fun look(afterNavigation: Boolean = false): String {
         if (readOnly) {
             if (!Call.active || Call.access !== access) throw ActionFailed("Session ended")
             val snapshot = control().reader.read(keep = false)
@@ -181,12 +181,14 @@ class Agent(
             }
         }
         val c = control()
-        val end = SystemClock.uptimeMillis() + 480
+        // A command receipt may arrive while Android still exposes the departing window.
+        // Retry only the observation. A readable screen or explicit privacy refusal returns immediately.
+        val end = SystemClock.uptimeMillis() + if (afterNavigation) 2400L else 480L
         while (true) {
-            if (afterBack && (!Call.active || Call.access !== access)) throw ActionFailed("Session ended")
-            val s = c.reader.read(keep = true)
+            if (afterNavigation && (!Call.active || Call.access !== access)) throw ActionFailed("Session ended")
+            val s = c.reader.read(keep = true, afterNavigation = afterNavigation)
             val remaining = end - SystemClock.uptimeMillis()
-            if (s.readyForResponse(afterBack) || remaining <= 0) return s.describe()
+            if (s.readyForResponse(afterNavigation) || remaining <= 0) return s.describe()
             delay(minOf(120L, remaining))
         }
     }

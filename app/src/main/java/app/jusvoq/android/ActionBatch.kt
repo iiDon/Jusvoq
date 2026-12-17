@@ -6,7 +6,7 @@ import org.json.JSONObject
 /** Stop on the first refused or malformed step. Only model calls consume a post-action screen. */
 internal suspend fun actionBatch(
     lines: List<String>,
-    screen: (suspend (afterBack: Boolean) -> String)?,
+    screen: (suspend (afterNavigation: Boolean) -> String)?,
     execute: suspend (Command) -> String,
 ): JSONObject {
     val done = JSONArray()
@@ -26,8 +26,12 @@ internal suspend fun actionBatch(
         }
     }
     if (screen != null) {
-        val afterBack = done.length() == lines.size && last?.verb == "press" && last.text == "back"
-        out.put("screen", screen(afterBack))
+        val afterNavigation = done.length() == lines.size && when (last?.verb) {
+            "click", "settings", "open" -> true
+            "press" -> last.text == "back"
+            else -> false
+        }
+        out.put("screen", screen(afterNavigation))
     }
     return out
 }
