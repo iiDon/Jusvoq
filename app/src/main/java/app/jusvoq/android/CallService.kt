@@ -110,7 +110,7 @@ class CallService : Service() {
         }
         if (chatFixture || speechFixture) {
             // Typed, loopback-only traffic. No recognizer, microphone or speech output.
-            chat = Chat(scope, brain, agent, memory, prefs, {}, { event ->
+            chat = Chat(scope, brain, agent, ChatMemory(memory::add), prefs.chatSettings(), {}, { event ->
                 if (event.startsWith("said:")) android.util.Log.d("JusvoqPrivateFixture", "reply")
             }, pendingEnd) { deferEnd(it, null) }
             if (speechFixture) replay = SpeechReplay(checkNotNull(chat))
@@ -120,7 +120,7 @@ class CallService : Service() {
         if (own) {
             val systemInput = prefs.provider != "gemini"
             speech = SystemSpeech(this, prefs.english) { chat?.ask(it) }
-            chat = Chat(scope, brain, agent, memory, prefs, { speech?.speak(it) }, ::trace, pendingEnd) {
+            chat = Chat(scope, brain, agent, ChatMemory(memory::add), prefs.chatSettings(), { speech?.speak(it) }, ::trace, pendingEnd) {
                 deferEnd(it, null)
             }
             speech?.start(listen = systemInput, read = !prefs.quiet && !prefs.silent)
@@ -554,7 +554,7 @@ class CallService : Service() {
         /** What the model did, for testing: only on the emulator, never in a real phone's log. */
         private fun trace(what: String) {
             if (BuildConfig.DEBUG && android.os.Build.HARDWARE == "ranchu") {
-                android.util.Log.d("Jusvoq", "Agent event (${what.length} chars)")
+                android.util.Log.d("Jusvoq", agentEventLog(what))
             }
         }
 

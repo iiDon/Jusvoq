@@ -33,18 +33,18 @@ import org.json.JSONObject
  *                                      |            `- fast judge
  *                                      `- PhoneControl (gate, then press, type, scroll)
  */
-class Agent(
+internal class Agent(
     private val context: Context,
     private val prefs: Prefs,
     private val brain: Brain,
     private val scope: CoroutineScope,
     private val memory: Memory,
     private val tellModel: (String) -> Unit,
-) {
+) : ChatHands {
     private val access = Call.access
-    internal val readOnly = access.readOnly
+    override val readOnly = access.readOnly
 
-    internal fun readOnlyGuard(): ReadOnlyTurn? {
+    override fun readOnlyGuard(): ReadOnlyTurn? {
         if (!readOnly) return null
         return ReadOnlyTurn(access, { Call.access.takeIf { Call.active } }) {
             try {
@@ -68,7 +68,7 @@ class Agent(
     private val installedApps by lazy { PhoneControl.instance?.launcherApps().orEmpty().joinToString(", ") { it.first } }
     private fun apps() = installedApps
 
-    fun systemPrompt(text: Boolean = false): String = buildString {
+    override fun systemPrompt(text: Boolean): String = buildString {
         if (readOnly) {
             append(ReadOnlyTools.prompt(access, prefs.english))
             return@buildString
@@ -87,14 +87,14 @@ class Agent(
         append(contextData)
     }
 
-    fun tools(text: Boolean = false) = if (readOnly) ReadOnlyTools.declarations(toolCatalog())
+    override fun tools(text: Boolean) = if (readOnly) ReadOnlyTools.declarations(toolCatalog())
         else policy.declarations(toolCatalog(), text, visionEnabled)
 
     /** The screen for a model that asks nothing first; a missing one must not stop the conversation. */
-    suspend fun seen(): String = try { look() } catch (e: ActionFailed) { if (readOnly) "Screen unavailable" else e.message!! }
+    override suspend fun seen(): String = try { look() } catch (e: ActionFailed) { if (readOnly) "Screen unavailable" else e.message!! }
 
     /** A written answer too long for the caption line. */
-    suspend fun write(answer: String) {
+    override suspend fun write(answer: String) {
         if (!readOnly && Call.active && prefs.drawing && !prefs.silent && !Lines.requestsSecret(answer)) {
             control().overlay.draw(Ink("answer", text = answer.take(4000)), emptyList())
         }
@@ -102,11 +102,11 @@ class Agent(
 
     private val timings = if (BuildConfig.DEBUG) ToolTimings() else null
 
-    suspend fun run(call: ToolCall): JSONObject =
+    override suspend fun run(call: ToolCall): JSONObject =
         timed({ it.optBoolean("ok") }) { dispatch(call) }
 
     /** Local navigation consumes only a receipt. Models always get fresh screen evidence. */
-    internal suspend fun shortcut(attempt: ScrollContext.Attempt, beforeDispatch: () -> Unit): JSONObject =
+    override suspend fun shortcut(attempt: ScrollContext.Attempt, beforeDispatch: () -> Unit): JSONObject =
         timed({ it.optBoolean("ok") }) {
             actionBatch(listOf(attempt.line), screen = null) { execute(it, beforeDispatch) }
         }
@@ -349,7 +349,7 @@ class Agent(
 
     private val visionEnabled get() = !readOnly && prefs.vision
 
-    suspend fun picture(): String? = if (!visionEnabled) null else PhoneControl.instance?.withScreenshot(access, 2500, ::jpeg)
+    override suspend fun picture(): String? = if (!visionEnabled) null else PhoneControl.instance?.withScreenshot(access, 2500, ::jpeg)
 
     /** The gate's question to the fast model, in screen pixels. */
     suspend fun risky(x: Int, y: Int): Boolean {
@@ -391,7 +391,7 @@ class Agent(
         tellModel("[note] Delegated task #${t.id} ended (${t.state}): ${note.take(400)}")
     }
 
-    fun stop() { planner?.cancel() }
+    override fun stop() { planner?.cancel() }
 
     private suspend fun contacts(name: String): JSONObject {
         if (context.checkSelfPermission(Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) {
