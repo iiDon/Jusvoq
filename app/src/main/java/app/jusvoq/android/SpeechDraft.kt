@@ -1,6 +1,10 @@
 package app.jusvoq.android
 
-/** One recognition cycle, owned by the main thread. Partial text never leaves this class. */
+/**
+ * One recognition cycle. Recognizer callbacks arrive on the main thread, but the cycle stays correct
+ * if a cancel, mute or session close lands from another thread: a cycle yields at most one final.
+ * Partial text never leaves this class.
+ */
 internal class SpeechDraft(private val now: () -> Long) {
     private var pending: Prepared? = null
     private var ended = false
@@ -24,23 +28,28 @@ internal class SpeechDraft(private val now: () -> Long) {
         private var reported = false
 
         fun firstDispatch(report: (Long, Boolean) -> Unit) {
-            if (reported) return
-            reported = true
+            synchronized(this) {
+                if (reported) return
+                reported = true
+            }
             report(now() - at, reused)
         }
     }
 
+    @Synchronized
     fun partial(text: String?) {
         if (ended || pending?.text == text) return
         pending = text?.takeIf { it.length <= 128 && it.isNotBlank() }?.let(::Prepared)
             ?.takeIf { it.stop || it.repeat || it.command != null }
     }
 
+    @Synchronized
     fun cancel() {
         pending = null
         ended = true
     }
 
+    @Synchronized
     fun finish(text: String?): Final? {
         if (ended) return null
         val at = now()

@@ -149,28 +149,25 @@ internal class SystemSpeech(
         if (failures >= 3) unavailable() else restart(400L shl failures)
     }
 
-    private inner class Listener(private val cycle: SpeechDraft) : RecognitionListener {
-        override fun onPartialResults(partialResults: Bundle?) {
-            if (cycle === cycles.draft && canHear()) cycle.partial(first(partialResults))
-        }
+    private inner class Listener(cycle: SpeechDraft) : RecognitionListener {
+        private val route = SpeechRoute(cycles, cycle, ::canHear, onText)
+
+        override fun onPartialResults(partialResults: Bundle?) = route.partial(first(partialResults))
 
         override fun onResults(results: Bundle?) {
-            if (!cycles.complete(cycle)) return
+            if (!route.result(first(results))) return
             failures = 0
-            if (canHear()) cycle.finish(first(results))?.let(onText) else cycle.cancel()
             restart()
         }
 
         override fun onError(error: Int) {
-            if (!cycles.complete(cycle)) return
-            cycle.cancel()
-            handleError(error)
+            if (route.error()) handleError(error)
         }
         override fun onReadyForSpeech(params: Bundle?) = Unit
         override fun onBeginningOfSpeech() = Unit
-        override fun onRmsChanged(rmsdB: Float) { if (cycle === cycles.draft && canHear()) Call.level.value = (rmsdB / 12).coerceIn(0f, 1f) }
+        override fun onRmsChanged(rmsdB: Float) { if (route.hears()) Call.level.value = (rmsdB / 12).coerceIn(0f, 1f) }
         override fun onBufferReceived(buffer: ByteArray?) = Unit
-        override fun onEndOfSpeech() { if (cycle === cycles.draft) Call.level.value = 0f }
+        override fun onEndOfSpeech() { if (route.live) Call.level.value = 0f }
         override fun onEvent(eventType: Int, params: Bundle?) = Unit
     }
 }
