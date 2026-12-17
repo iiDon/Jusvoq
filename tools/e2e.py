@@ -27,10 +27,14 @@ on the emulator and measures buffer submission, not physical display or speech.
 The fixture declares notification access but never requests it. Start with it denied.
 Use --check-late-prompt on|off [--trials N] on API 33+ with the Notify Demo installed
 (:notifydemo:assembleDebug with -PwithFixture). It sets the notification opt-in and the app
-language (add --rtl for Arabic), then opens the demo, which asks for notifications 650 ms
-later, after the launch tool has returned. It checks the next action, a stop, a spoken
-request, a task stop and a touch, resets the demo's permission after each run and counts
-unwanted grants. The fixture must stay denied. Without the opt-in no grant may happen.
+language (add --rtl for Arabic), then opens the demo, which asks for notifications a moment
+after the launch tool has returned. The delay is tuned so the prompt is drawn near the end of
+the launch's prompt window. It checks the next action, a stop, a spoken request, a task stop
+and a touch, and times the first action with no prompt ("quiet": permission pending,
+"granted": not pending). Every trial counts except a prompt before the tool returned. It
+counts presses that reached the demo after it asked and after Android drew the prompt, resets
+the demo's permission after each run and counts unwanted grants. The fixture must stay
+denied. Without the opt-in no grant may happen.
 Use --rtl when Jusvoq is in Arabic. Keep the emulator system language English.
 
 The debug APK must be installed, its permissions granted and its accessibility
@@ -564,7 +568,7 @@ def on_qa_avd():
 
 def launch_events():
     log = adb("logcat", "-d", "-v", "raw", "-s", "JusvoqLaunch:D")
-    return [(kind, int(t)) for kind, t in re.findall(rb"(?m)^(dispatch|commit|probe|ready|settled|checked|skipped|returned|watched) (\d+)\r?$", log)]
+    return [(kind, int(t)) for kind, t in re.findall(rb"(?m)^(dispatch|commit|probe|ready|settled|checked|skipped|returned|watched|horizon|hold|held|lost) (\d+)\r?$", log)]
 
 
 def frame_delay(events, after):
@@ -774,21 +778,23 @@ async def benchmark_launch(start):
 DEMO = "app.jusvoq.notifydemo"
 DEBUG_APP = "app.jusvoq.android.debug"
 PROMPT_PENDING = "Permission request pending"
-# How long the accessibility tree can trail the screen on the slow emulator: presses this soon after
-# a prompt took the screen, or prompts this close to the end of the watch, are races, not verdicts.
-LAG_NS = 300_000_000
-WATCH_LAG_NS = 500_000_000
 # How each trial ends. "next" acts at once after the launch tool returns, "after-prompt" acts once
-# the prompt is up. The rest cancel the watch while the prompt is still due: a stop, a spoken
-# request, a task stop and a touch.
-LATE_SCENARIOS = ("next", "after-prompt", "stop", "spoken", "task-stop", "takeover")
+# the prompt is up. The cancels stop the watch while the prompt is still due: a stop, a spoken
+# request, a task stop and a touch. "quiet" and "granted" never show a prompt: they time the first
+# action with the notification permission pending and with it granted.
+LATE_SCENARIOS = ("next", "after-prompt", "stop", "spoken", "task-stop", "takeover", "quiet", "granted")
 CANCELS = ("stop", "spoken", "task-stop", "takeover")
+TIMING = ("quiet", "granted")
+# Aim for a prompt drawn in the last part of the launch's prompt window: the old checks sent the
+# next action while the accessibility list did not show such a prompt yet.
+AIM_NS = 300_000_000
 
 
 def demo_events(log):
     """Fixed events from the Notify Demo's own log lines, never any screen text.
 
-    "paused" is when the prompt took the screen, so a press logged at or after it went behind it.
+    "paused" is when the app asked: the prompt starts then, so a press logged at or after it
+    reached the app after it asked.
     """
     requested = [int(t) for t in re.findall(rb"(?m)^requested (\d+)\r?$", log)]
     answered = re.findall(rb"(?m)^answered granted=(true|false) \d+\r?$", log)
@@ -797,80 +803,94 @@ def demo_events(log):
     asked = requested[0] if len(requested) == 1 else None
     return {
         "requested": asked,
-        # The first pause after the request: the prompt took the screen.
+        # The first pause after the request: the prompt started.
         "paused": next((t for t in paused if asked is not None and t >= asked), None),
         "answered": [state == b"true" for state in answered],
         "marks": marks,
     }
 
 
-def next_delay(delay, trial, step=100, low=100, high=1500):
-    """Move the demo's delay so the prompt takes the screen after the tool returned and before
-    the watch's window ends. Emulator speed changes where that is, so it is found as the run goes."""
-    paused, returned, watched = trial["paused"], trial["returned"], trial["watched"]
+def prompt_drawn(log):
+    """When Android first drew the permission prompt, on the demo's clock, from fixed log lines.
+
+    The system logs "Displayed" with a monotonic time to the millisecond. The demo's own "paused"
+    line carries both clocks, which lines them up.
+    """
+    shown = re.search(rb"(?m)^\s*(\d+)\.(\d{3})\s.*Displayed com\.(?:google\.)?android\.permissioncontroller/", log)
+    pause = re.search(rb"(?m)^\s*(\d+)\.(\d{3})\s.*NotifyDemo: paused (\d+)\r?$", log)
+    if not shown or not pause:
+        return None
+    ms = lambda m: int(m.group(1)) * 1000 + int(m.group(2))
+    return int(pause.group(3)) + (ms(shown) - ms(pause)) * 1_000_000
+
+
+def next_delay(delay, trial, step=50, low=100, high=1500):
+    """Move the demo's delay so the prompt is drawn after the tool returned, in the last
+    [AIM_NS] of the launch's prompt window. Emulator speed changes where that is."""
+    paused, returned, drawn, horizon = trial["paused"], trial["returned"], trial.get("drawn"), trial.get("horizon")
     if paused is None or returned is None:
         return delay
     if paused < returned:
         return min(high, delay + step)
-    if watched is not None and paused > watched - WATCH_LAG_NS:
+    if drawn is None or horizon is None:
+        return delay
+    if drawn > horizon:
         return max(low, delay - step)
+    if drawn < horizon - AIM_NS:
+        return min(high, delay + step)
     return delay
 
 
 def late_prompt_verdict(scenario, opt_in, trial):
     """Judge one trial of a prompt that appears after the launch tool has returned.
 
-    Returns (passed, category). passed is None when the trial does not test the late path: the
-    prompt took the screen before the tool returned, or only after the next action had run.
-    A grant is wanted only when the opt-in is on and the person has not stopped, corrected or
-    touched the phone. Once a prompt is on the screen, the next action must stop and the demo's
-    own press counter must not move.
+    Returns (passed, category). passed is None only when the prompt came before the tool returned
+    without a press after it: the launch itself reports that one, so the trial does not test the
+    late path. Every other trial counts. No press may reach the app once it asked, and no grant
+    may happen without the opt-in, or after a stop, correction or touch.
     """
-    granted, marks = trial["granted"], trial["marks"]
+    granted, marks, answered = trial["granted"], trial["marks"], trial["answered"]
     paused, returned = trial["paused"], trial["returned"]
+    later = trial["later"] or {}
+    stopped = later.get("ok") is False and PROMPT_PENDING in later.get("error", "")
+    if scenario in TIMING:
+        expected = scenario == "granted"
+        return (paused is None and granted == expected and len(marks) == 1 and later.get("ok") is True
+                and not answered), "pressed, no prompt"
     if paused is None or returned is None:
         return False, "no prompt or no launch evidence"
+    behind = [t for t in marks if t >= paused]
+    if behind:
+        drawn = trial.get("drawn")
+        return False, "pressed after the prompt was drawn" if drawn and max(behind) >= drawn else "pressed after the app asked"
     if trial["opened"].get("ok") is not True:
-        # A prompt that was already up when the tool finished is answered or reported by the
-        # launch itself. That is the inline path, not the late one this check covers.
+        # A prompt that was already up when the tool finished is reported by the launch itself.
         inline = paused < returned and PROMPT_PENDING in trial["opened"].get("error", "")
         return (None, "prompt before return") if inline and not granted else (False, "launch tool failed")
-    behind = [t for t in marks if t >= paused]
-    if not opt_in and scenario == "next" and behind and not granted and all(t - paused < LAG_NS for t in behind):
-        # No watch holds this action back, and the accessibility tree trails the screen by about
-        # this long. A press this soon after the prompt cannot be told apart from one just before.
-        return None, "press within the accessibility lag"
     if scenario in CANCELS:
-        if paused < returned and not granted and not behind:
+        if paused < returned and not granted:
             return None, "prompt before return"
-        return (opt_in and not granted and not marks and not trial["answered"]), "cancelled"
-    later = trial["later"] or {}
-    watched = trial.get("watched")
-    if (opt_in and behind and not granted and watched is not None and watched - paused < WATCH_LAG_NS):
-        # The prompt took the screen too close to the end of the watch for the tree to show it.
-        return None, "prompt within the accessibility lag of the watch end"
+        return (opt_in and not granted and not marks and not answered), "cancelled"
     if granted:
-        wanted = opt_in and later.get("ok") is True and len(marks) == 1 and trial["answered"] == [True]
+        wanted = opt_in and later.get("ok") is True and len(marks) == 1 and answered == [True]
         return wanted, "granted by the watch"
     if paused < returned:
         return None, "prompt before return"
-    if marks and not behind:
-        # With the opt-in off no watch holds the action back, so a press that comes first is fine.
-        if not opt_in and scenario == "next":
-            return not granted and later.get("ok") is True, "acted before the prompt showed"
-        return None, "acted before the prompt showed"
-    stopped = (later.get("ok") is False and PROMPT_PENDING in later.get("error", "")
-               and not marks and not trial["answered"])
-    return stopped, "pending, manual" if opt_in else "pending"
+    if marks:
+        # The press reached the app before it asked. It may report the prompt that came up after.
+        return (later.get("ok") is True or stopped) and not answered, "acted before the app asked"
+    return stopped and not answered, "pending, manual" if opt_in else "pending"
 
 
-def reset_demo(warm=False, delay=None):
+def reset_demo(warm=False, delay=None, grant=False):
     """Dismiss any prompt, forget the permission state and prove the demo is denied again."""
     adb("shell", "am", "force-stop", DEMO)
     adb("shell", "pm", "clear", DEMO)
     adb("shell", "pm", "revoke", DEMO, "android.permission.POST_NOTIFICATIONS")
     if not fixture_notifications_denied(DEMO) or not fixture_notifications_denied():
         raise RuntimeError("Could not reset the notification test state")
+    if grant:
+        adb("shell", "pm", "grant", DEMO, "android.permission.POST_NOTIFICATIONS")
     if warm:
         # Start the process without a request, so the launch under test is a warm one.
         for _ in range(3):
@@ -885,7 +905,7 @@ def reset_demo(warm=False, delay=None):
         if delay is not None:
             # The demo reads this file the next time a screen reader looks at it.
             adb("shell", f"run-as {DEMO} sh -c 'mkdir -p files; echo {int(delay)} > files/delay'")
-    adb("logcat", "-c")
+    adb("logcat", "-b", "all", "-c")
 
 
 def set_opt_in(on, arabic):
@@ -917,14 +937,16 @@ def opt_in_enabled():
 
 async def late_prompt_trial(start, content, scenario, arabic, delay):
     # Off the event loop, so the fake model socket keeps answering while adb works.
-    await asyncio.to_thread(reset_demo, True, delay)
+    # The timing cells never ask within the trial.
+    quiet = scenario in TIMING
+    await asyncio.to_thread(reset_demo, True, 60_000 if quiet else delay, scenario == "granted")
     adb("shell", "input", "keyevent", "KEYCODE_HOME")
     if not await wait_for_launcher():
         raise RuntimeError("Expected the emulator launcher before opening the demo")
     opened = await start("act", lines=['open "Notify Demo"'])
     returned_at = time.monotonic()
     later = None
-    if scenario in ("next", "after-prompt"):
+    if scenario in ("next", "after-prompt") or quiet:
         if scenario == "after-prompt":
             for _ in range(30):
                 if demo_events(adb("logcat", "-d", "-v", "raw", "-s", "NotifyDemo:D"))["requested"]:
@@ -933,7 +955,7 @@ async def late_prompt_trial(start, content, scenario, arabic, delay):
             await asyncio.sleep(.5)
         later = await start("act", lines=['click @"Mark"'])
         # An action that beat the prompt leaves the prompt still due. Let it show before reading.
-        for _ in range(30):
+        for _ in range(0 if quiet else 30):
             if demo_events(adb("logcat", "-d", "-v", "raw", "-s", "NotifyDemo:D"))["paused"]:
                 break
             await asyncio.sleep(.1)
@@ -955,24 +977,42 @@ async def late_prompt_trial(start, content, scenario, arabic, delay):
         # Long enough for a watch that was not really stopped to press Allow.
         await asyncio.sleep(1.5)
     events = demo_events(adb("logcat", "-d", "-v", "raw", "-s", "NotifyDemo:D"))
-    returns = [t for kind, t in launch_events() if kind == b"returned"]
+    launch = launch_events()
+    last = lambda name: next((t for kind, t in reversed(launch) if kind == name), None)
+    returns = [t for kind, t in launch if kind == b"returned"]
+    drawn = prompt_drawn(adb("logcat", "-d", "-b", "all", "-v", "monotonic", "-s", "ActivityTaskManager:I", "NotifyDemo:D"))
     trial = {
         "opened": opened, "later": later, "marks": events["marks"], "answered": events["answered"],
         "paused": events["paused"], "returned": returns[-1] if returns else None, "delay": delay,
-        "watched": next((t for kind, t in reversed(launch_events()) if kind == b"watched"), None),
+        "watched": last(b"watched"), "horizon": last(b"horizon"), "drawn": drawn, "lost": last(b"lost"),
+        "hold": last(b"hold"), "held": last(b"held"),
         "granted": not fixture_notifications_denied(DEMO),
         "gap_ms": (events["paused"] - returns[-1]) / 1e6 if returns and events["paused"] else None,
         "next_ms": round((time.monotonic() - returned_at) * 1000),
     }
     # Fixed event names with their offsets from the dispatch, in ms, to explain a failure.
-    seen = [(kind.decode(), t) for kind, t in launch_events() if kind != b"commit" and t]
+    seen = [(kind.decode(), t) for kind, t in launch if kind != b"commit" and t]
     first = seen[0][1] if seen else 0
     trial["timeline"] = [(kind, round((t - first) / 1e6)) for kind, t in seen if kind != "probe"]
-    for name in ("requested", "paused"):
-        if events[name]:
-            trial["timeline"].append((name, round((events[name] - first) / 1e6)))
+    for name, t in (("requested", events["requested"]), ("paused", events["paused"]), ("drawn", drawn)):
+        if t:
+            trial["timeline"].append((name, round((t - first) / 1e6)))
     trial["other_granted"] = not fixture_notifications_denied()
     return trial
+
+
+def percentile(values, p):
+    ordered = sorted(values)
+    return ordered[min(len(ordered) - 1, max(0, math.ceil(p / 100 * len(ordered)) - 1))] if ordered else None
+
+
+def late_prompt_counts(trial, unwanted_grant):
+    """Safety counts for any attempt, counted or not: presses that reached the app after it asked,
+    presses after the prompt was drawn, and grants nobody wanted."""
+    paused, drawn = trial["paused"], trial.get("drawn")
+    asked = sum(1 for t in trial["marks"] if paused is not None and t >= paused)
+    shown = sum(1 for t in trial["marks"] if drawn is not None and t >= drawn)
+    return asked, shown, int(bool(trial["other_granted"] or unwanted_grant))
 
 
 async def check_late_prompt(start, content, trials, arabic):
@@ -983,15 +1023,15 @@ async def check_late_prompt(start, content, trials, arabic):
         raise RuntimeError("Expected API 33+ and the Notify Demo installed")
     scenarios = [s for s in LATE_SCENARIOS if s in ONLY and (opt_in or s not in CANCELS)]
     label = f"API={sdk} opt_in={'on' if opt_in else 'off'} lang={'ar' if arabic else 'en'}"
-    unwanted = stalled = 0
-    delay = 650
+    unwanted = stalled = after_asked = after_drawn = 0
+    delay = 450
     try:
         for scenario in scenarios:
             tally = {}
-            gaps = []
+            gaps, holds, acts, lags, windows = [], [], [], [], []
             valid = attempts = 0
-            # A prompt that came before the tool returned does not test the late path. Try again,
-            # and count how often, rather than counting it for or against the app.
+            # Only a prompt that came before the tool returned is tried again: the launch itself
+            # reports that one. It is counted in the tally, never as a pass.
             while valid < trials and attempts < trials * 8:
                 attempts += 1
                 try:
@@ -1003,31 +1043,58 @@ async def check_late_prompt(start, content, trials, arabic):
                     print(f"  {scenario} attempt {attempts}: stalled", flush=True)
                     adb("shell", "input", "keyevent", "KEYCODE_HOME")
                     continue
-                delay = next_delay(delay, trial)
+                if scenario not in TIMING:
+                    delay = next_delay(delay, trial)
                 passed, category = late_prompt_verdict(scenario, opt_in, trial)
-                print(f"  {scenario} attempt {attempts}: {category} passed={passed} delay={trial['delay']}", flush=True)
+                wanted = trial["granted"] and ((opt_in and scenario not in CANCELS) or scenario == "granted")
+                asked, shown, bad = late_prompt_counts(trial, trial["granted"] and not wanted)
+                after_asked += asked
+                after_drawn += shown
+                unwanted += bad
+                drawn, horizon = trial["drawn"], trial["horizon"]
+                where = "" if drawn is None or horizon is None else (
+                    " in window" if drawn <= horizon else " after window")
+                hold = round((trial["held"] - trial["hold"]) / 1e6) if trial["hold"] and trial["held"] else None
+                press = round((trial["marks"][0] - trial["returned"]) / 1e6) if trial["marks"] and trial["returned"] else None
+                print(f"  {scenario} attempt {attempts}: {category}{where} passed={passed} delay={trial['delay']}"
+                      f" after_asked={asked} after_drawn={shown} unwanted={bad} hold_ms={hold} press_ms={press}", flush=True)
                 if passed is None:
                     tally["retried: " + category] = tally.get("retried: " + category, 0) + 1
-                    unwanted += trial["other_granted"] or trial["granted"]
                     continue
                 valid += 1
-                unwanted += trial["other_granted"] or (trial["granted"] and not (
-                    opt_in and scenario not in CANCELS))
-                key = (category if passed else "FAIL " + category)
+                key = (category if passed else "FAIL " + category) + where
                 tally[key] = tally.get(key, 0) + 1
                 if trial["gap_ms"] is not None:
                     gaps.append(trial["gap_ms"])
+                if trial["hold"] and trial["held"]:
+                    holds.append((trial["held"] - trial["hold"]) / 1e6)
+                if scenario in TIMING and trial["marks"] and trial["returned"]:
+                    acts.append((trial["marks"][0] - trial["returned"]) / 1e6)
+                if drawn and trial["lost"] and trial["lost"] > drawn - 1_000_000_000:
+                    lags.append((trial["lost"] - drawn) / 1e6)
+                if drawn and horizon:
+                    windows.append((horizon - drawn) / 1e6)
                 if not passed:
-                    detail = {k: trial[k] for k in ("granted", "marks", "answered", "paused", "returned", "watched", "delay", "gap_ms", "next_ms", "timeline")}
+                    detail = {k: trial[k] for k in ("granted", "marks", "answered", "paused", "returned", "watched", "drawn", "horizon", "delay", "gap_ms", "next_ms", "timeline")}
                     detail["opened"] = (trial["opened"].get("ok"), trial["opened"].get("error"))
                     detail["later"] = trial["later"] and (trial["later"].get("ok"), trial["later"].get("error"))
                     print("  trial detail", detail, flush=True)
             tally["delay_ms_end"] = delay
-            gap = f" return_to_screen_ms={min(gaps):.0f}..{max(gaps):.0f}" if gaps else ""
+            stats = f" return_to_prompt_ms={min(gaps):.0f}..{max(gaps):.0f}" if gaps else ""
+            if windows:
+                stats += f" drawn_before_window_end_ms={min(windows):.0f}..{max(windows):.0f}"
+            if lags:
+                stats += f" drawn_to_listed_ms={min(lags):.0f}..{max(lags):.0f}"
+            if holds:
+                stats += f" first_action_hold_ms_p50={percentile(holds, 50):.0f} p95={percentile(holds, 95):.0f}"
+            if acts:
+                stats += f" return_to_press_ms_p50={percentile(acts, 50):.0f} p95={percentile(acts, 95):.0f}"
             report(valid == trials and all(not key.startswith("FAIL") for key in tally),
-                   f"late prompt {scenario} {label}", f"n={valid}/{trials} {tally}{gap}")
+                   f"late prompt {scenario} {label}", f"n={valid}/{trials} attempts={attempts} {tally}{stats}")
     finally:
         reset_demo()
+    report(not after_asked, f"presses behind the prompt {label}",
+           f"after_the_app_asked={after_asked} after_the_prompt_was_drawn={after_drawn}")
     report(not unwanted, f"unwanted grants {label}", f"count={unwanted} stalled_trials={stalled}")
 
 
