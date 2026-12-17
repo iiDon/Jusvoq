@@ -119,6 +119,31 @@ private suspend fun streamFragments(candidate: JSONObject): List<String> {
     }
 }
 
+/** A model that cannot answer now. [limit] marks a quota answer, so callers rest that model longer. */
+internal class GeminiBusy(message: String, val limit: Boolean = false) : Exception(message)
+
+/** One buffered request. The caller owns any retry, and nothing is dispatched from a response that fails here. */
+internal suspend fun geminiOnce(http: OkHttpClient, request: Request, model: String): JSONObject =
+    withContext(Dispatchers.IO) {
+        val call = http.newCall(request)
+        val watcher = launch(start = CoroutineStart.UNDISPATCHED) { try { awaitCancellation() } finally { call.cancel() } }
+        try {
+            call.execute().use { r ->
+                val text = r.body.string()
+                if (r.code in setOf(429, 500, 502, 503, 504)) {
+                    throw GeminiBusy("model $model answered HTTP ${r.code} (busy, or the key's limit is used up)", r.code == 429)
+                }
+                if (!r.isSuccessful) throw ActionFailed("model $model answered HTTP ${r.code}")
+                geminiContent(text) ?: throw GeminiBusy("model $model gave no answer")
+            }
+        } catch (_: IOException) {
+            ensureActive()
+            throw GeminiBusy("no connection to $model")
+        } finally {
+            watcher.cancel()
+        }
+    }
+
 /** Only a rejected HTTP request can switch models. Never restart a stream after reading its body. */
 internal suspend fun geminiStream(
     http: OkHttpClient,

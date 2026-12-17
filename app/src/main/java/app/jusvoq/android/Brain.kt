@@ -1,19 +1,14 @@
 package app.jusvoq.android
 
-import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 /** The two models besides the live one: a planner that streams command lines, and a fast yes/no judge. */
@@ -46,8 +41,6 @@ internal class Brain(
             .put("generationConfig", gen).toString()
     }
 
-    private class Busy(message: String, val limit: Boolean = false) : Exception(message)
-
     /** Models that just refused, and until when to leave them alone, so a user never waits for the same refusal twice. */
     private val resting = java.util.concurrent.ConcurrentHashMap<String, Long>()
     private fun rested(model: String) = (resting[model] ?: 0) < android.os.SystemClock.elapsedRealtime()
@@ -66,28 +59,12 @@ internal class Brain(
         }, onText = onText)
     }
 
-    private suspend fun once(model: String, body: String): JSONObject = withContext(Dispatchers.IO) {
-        val call = http.newCall(
-            Request.Builder().url("$base/models/$model:generateContent")
-                .header("x-goog-api-key", geminiKey()).post(body.toRequestBody("application/json".toMediaType())).build()
-        )
-        val watcher = launch(start = CoroutineStart.UNDISPATCHED) { try { kotlinx.coroutines.awaitCancellation() } finally { call.cancel() } }
-        try {
-            call.execute().use { r ->
-                val text = r.body.string()
-                if (r.code in setOf(429, 500, 502, 503, 504)) throw Busy("model $model answered HTTP ${r.code} (busy, or the key's limit is used up)", r.code == 429)
-                if (!r.isSuccessful) {
-                    throw ActionFailed("model $model answered HTTP ${r.code}")
-                }
-                geminiContent(text) ?: throw Busy("model $model gave no answer")
-            }
-        } catch (_: IOException) {
-            ensureActive()
-            throw Busy("no connection to $model")
-        } finally {
-            watcher.cancel()
-        }
-    }
+    private suspend fun once(model: String, body: String): JSONObject = geminiOnce(
+        http,
+        Request.Builder().url("$base/models/$model:generateContent")
+            .header("x-goog-api-key", geminiKey()).post(body.toRequestBody("application/json".toMediaType())).build(),
+        model,
+    )
 
     /** One step of a conversation with tools. Old screens are dropped; the newest one comes with its picture. */
     override suspend fun chat(
@@ -100,7 +77,7 @@ internal class Brain(
             }
             return Turn(reply, adapter.model)
         }
-        var last: Busy? = null
+        var last: GeminiBusy? = null
         val rateLimited = mutableSetOf<String>()
         // Thinking takes a moment, but a model that hangs must not hold the user up.
         val order = listOf(prefs.plannerModel, prefs.fastModel).sortedBy { if (rested(it)) 0 else resting[it] } + prefs.fastModel
@@ -114,15 +91,15 @@ internal class Brain(
                 val content = try {
                     kotlinx.coroutines.withTimeoutOrNull(wait) {
                         sendIfCurrent(guard, { request(system, turns, tools, jpeg, model) }) { once(model, it) }
-                    } ?: throw Busy("model $model took too long")
-                } catch (e: Busy) {
+                    } ?: throw GeminiBusy("model $model took too long")
+                } catch (e: GeminiBusy) {
                     resting[model] = android.os.SystemClock.elapsedRealtime() + if (e.limit) 10 * 60_000 else 2 * 60_000
                     trace("$model: ${e.message} after ${android.os.SystemClock.elapsedRealtime() - from} ms")
                     throw e
                 }
                 trace("$model answered in ${android.os.SystemClock.elapsedRealtime() - from} ms")
                 return Turn(content.put("role", "model"), model)
-            } catch (e: Busy) {
+            } catch (e: GeminiBusy) {
                 if (e.limit) rateLimited.add(model)
                 last = e
             }
@@ -151,7 +128,7 @@ internal class Brain(
         val c = kotlinx.coroutines.withTimeoutOrNull(9000) {
             try {
                 once(primary, b)
-            } catch (e: Busy) {
+            } catch (e: GeminiBusy) {
                 if (e.limit && primary == fallback) return@withTimeoutOrNull null
                 once(fallback, b)
             }
@@ -205,6 +182,18 @@ internal class Brain(
         task: String, apps: String, look: suspend () -> Pair<String, String?>, run: suspend (Command, PlannerTiming?) -> String,
     ): String {
         val done = ArrayList<String>()
+        // A quota or connection failure after some commands ran must still say what already happened.
+        try {
+            return planTurns(task, apps, look, run, done)
+        } catch (e: ActionFailed) {
+            throw plannerStopped(e, done)
+        }
+    }
+
+    private suspend fun planTurns(
+        task: String, apps: String, look: suspend () -> Pair<String, String?>, run: suspend (Command, PlannerTiming?) -> String,
+        done: MutableList<String>,
+    ): String {
         val feedback = ArrayList<String>()
         val notes = ArrayList<String>()
         var quiet = 0
@@ -283,4 +272,14 @@ internal class Brain(
         private const val MAX_TURNS = 25
 
     }
+}
+
+/**
+ * The note for the live model is its only record of a delegated task. When the planner fails after commands ran,
+ * name them, or the live model may delegate the same steps again.
+ */
+internal fun plannerStopped(error: ActionFailed, done: List<String>): ActionFailed {
+    if (done.isEmpty()) return error
+    val steps = done.takeLast(4).joinToString("; ") { it.take(50) }
+    return ActionFailed("${error.message}. Already done, do not repeat without checking the screen: $steps")
 }
