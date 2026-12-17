@@ -851,6 +851,46 @@ class LatePromptTest(unittest.TestCase):
         self.assertIsNone(e2e.percentile([], 50))
 
 
+class CaptionCheckTest(unittest.TestCase):
+    """Helpers of --check-captions, on synthetic accessibility trees."""
+    def nodes(self, rtl, numbers):
+        root = dict(box=(0, 0, 1280, 2856), id=0)
+        scroll = dict(box=(0, 400, 1280, 2200), id=1, scrollable="true")
+        bubbles = [dict(box=(40, 450 + 200 * i, 900, 600 + 200 * i), id=10 + i, text=e2e.caption_text(n, rtl))
+                   for i, n in enumerate(numbers)]
+        title = dict(box=(0, 100, 600, 200), id=2, text="Listening")
+        return a11y_audit.parse(tree((root, [title, (scroll, bubbles)])))
+
+    def test_caption_text_carries_its_number_in_both_languages(self):
+        for rtl in (False, True):
+            found = e2e.CAPTION_NUMBER.match(e2e.caption_text(37, rtl))
+            self.assertEqual("37", found[1])
+        self.assertRegex(e2e.caption_text(5, True), "[\u0600-\u06ff]")
+        self.assertIn("gemini-live-2.5", e2e.caption_text(5, True))
+
+    def test_visible_captions_map_number_to_top_edge(self):
+        for rtl in (False, True):
+            self.assertEqual({7: 450, 8: 650, 9: 850}, e2e.visible_captions(self.nodes(rtl, [7, 8, 9])))
+        self.assertEqual({}, e2e.visible_captions(self.nodes(False, [])))
+
+    def test_jump_labels_differ_by_language(self):
+        self.assertEqual("Jump to latest", e2e.CAPTION_JUMP[False])
+        self.assertNotEqual(e2e.CAPTION_JUMP[False], e2e.CAPTION_JUMP[True])
+
+    def test_drag_back_moves_the_finger_down_inside_the_list(self):
+        nodes = self.nodes(False, [1, 2])
+        x, (start, end) = e2e.caption_scroll_points(nodes, back=True)
+        self.assertEqual(640, x)
+        self.assertTrue(400 < start < end < 2200)
+        x, (start, end) = e2e.caption_scroll_points(nodes, back=False)
+        self.assertTrue(400 < end < start < 2200)
+
+    def test_missing_list_is_an_error(self):
+        nodes = a11y_audit.parse(tree((dict(box=(0, 0, 1280, 2856), id=0), [])))
+        with self.assertRaisesRegex(RuntimeError, "Caption list"):
+            e2e.caption_scroll_points(nodes, back=True)
+
+
 class AccessibilityAuditTest(unittest.TestCase):
     def test_traversal_links_reorder_preorder(self):
         nodes = a11y_audit.parse(header(True, links=True))

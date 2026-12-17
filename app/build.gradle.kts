@@ -4,7 +4,7 @@ plugins {
 }
 android {
     namespace = "app.jusvoq.android"
-    compileSdk = 37
+    compileSdk { version = release(37) { minorApiLevel = 1 } }
     defaultConfig {
         applicationId = "app.jusvoq.android"
         minSdk = 30 // AccessibilityService.takeScreenshot and IME enter need Android 11
@@ -22,7 +22,7 @@ android {
     }
 }
 dependencies {
-    implementation(platform("androidx.compose:compose-bom:2026.09.00"))
+    implementation(platform("androidx.compose:compose-bom:2026.12.00"))
     implementation("androidx.compose.material3:material3")
     implementation("androidx.activity:activity-compose:1.13.0")
     implementation("androidx.core:core-ktx:1.20.0")

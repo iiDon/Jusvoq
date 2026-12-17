@@ -68,7 +68,7 @@ Keys and optional saved memories are encrypted using Android Keystore. Use a tru
 
 ### Development
 
-Use JDK 21, the Android SDK with platform 37.0, platform-tools and the included Gradle wrapper. On Windows use gradlew.bat.
+Use JDK 21, the Android SDK with platform 37.1, platform-tools and the included Gradle wrapper. On Windows use gradlew.bat.
 
 ~~~sh
 ./gradlew :app:assembleDebug :app:testDebugUnitTest :app:lintRelease :app:assembleRelease

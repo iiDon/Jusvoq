@@ -1,7 +1,7 @@
 """End-to-end test on an English emulator, with fake Gemini servers instead of a key.
 
     pip install websockets
-    python tools/e2e.py [--confirm-only | --bench-find | --bench-launch | --bench-planner | --bench-chain | --check-marks] [--rtl] [folder for screenshots]
+    python tools/e2e.py [--confirm-only | --check-captions | --bench-find | --bench-launch | --bench-planner | --bench-chain | --check-marks] [--rtl] [folder for screenshots]
 
 Use --confirm-only with the current SideTest build for decisions, a resized target
 and manual takeover without the timeout drill.
@@ -24,6 +24,11 @@ screens the ink itself keeps 3:1 against the screen. On every screen the ink or 
 halo against the screen, or the ink against the halo, all measured from the screenshot. White is only
 drawn on the dark screen and black on the light ones.
 It saves two captures with every ink, ink-light.png and ink-dark.png, in the folder.
+Use --check-captions (add --rtl when Jusvoq is in Arabic) on the QA AVD. It sends 40 captions, scrolls
+back, sends 30 more and requires the same captions at the same positions, with the jump button still
+shown. Then it presses the jump button, and again scrolls back and forward to the end: both must show
+the newest caption with no jump button. It reads Jusvoq's own accessibility tree, saves two captures
+and needs no Pillow.
 Use --check-marks with Pillow and the portrait Jusvoq_QA fixture at 100% font
 scale and vision enabled. Check outline pixels and visual lookup across a
 fixture restart. With motion enabled, temporarily disable animator duration
@@ -78,6 +83,8 @@ def options(argv):
                       help="Check one mark and one pointer per fixture row after scrolling and rotation")
     mode.add_argument("--check-ink", action="store_true",
                       help="Draw every named ink on a light and a dark screen and count its pixels")
+    mode.add_argument("--check-captions", action="store_true",
+                      help="Check that caption scrolling keeps the reader's place and returns to live captions")
     mode.add_argument("--confirm-only", action="store_true", help="Only test SideTest confirmations and takeover")
     parser.add_argument("--rtl", action="store_true", help="Use Arabic Jusvoq confirmation layout")
     parser.add_argument("--drawing-off", action="store_true",
@@ -115,6 +122,7 @@ BENCH_PLANNER = False
 BENCH_CHAIN = False
 CHECK_MARKS = False
 CHECK_INK = False
+CHECK_CAPTIONS = False
 CHECK_LATE = None
 TRIALS = 5
 ONLY = ()
@@ -756,6 +764,107 @@ async def takeover(start, *, fixture=False):
     if fixture:
         require_fixture()
     report("stopped" in (r.get("error") or ""), "a touch stops the agent", r.get("error"))
+
+
+CAPTION_JUMP = {False: "Jump to latest", True: "انتقل إلى آخر رسالة"}
+CAPTION_NUMBER = re.compile(r"^(?:Caption|السطر) (\d+):")
+
+
+def caption_text(number, rtl):
+    """A synthetic caption that wraps to two lines. Arabic carries a Latin identifier, as real captions do."""
+    if rtl:
+        return f"السطر {number}: افتح إعدادات gemini-live-2.5 الآن وتأكد من اتصال الشبكة"
+    return f"Caption {number}: open the network settings now and check the Wi-Fi connection"
+
+
+def visible_captions(nodes):
+    """{caption number: top edge in px} for every caption bubble in the accessibility tree."""
+    found = {}
+    for node in nodes:
+        match = CAPTION_NUMBER.match(node.text)
+        if match:
+            found[int(match[1])] = node.bounds[1]
+    return found
+
+
+def caption_scroll_points(nodes, back):
+    """Start and end y of a drag inside the caption list, and its x. Back means toward older captions."""
+    lists = [n for n in nodes if n.scrollable and n.width > 0 and n.height > 0]
+    if not lists:
+        raise RuntimeError("Caption list not found")
+    left, top, right, bottom = max(lists, key=lambda n: n.width * n.height).bounds
+    low, high = top + (bottom - top) * 3 // 4, top + (bottom - top) // 4
+    return (left + right) // 2, (high, low) if back else (low, high)
+
+
+async def check_captions(content, rtl):
+    """Issue #72: a reader who scrolls back keeps their place through 30 new captions, and both
+    "Jump to latest" and scrolling to the end return to the live captions."""
+    import a11y_audit
+    label = CAPTION_JUMP[rtl]
+
+    async def say(number):
+        side = "inputTranscription" if number % 2 == 0 else "outputTranscription"
+        await content(**{side: {"text": caption_text(number, rtl)}})
+        await content(turnComplete=True)
+
+    def look():
+        xml = a11y_audit.dump()
+        return visible_captions(a11y_audit.parse(xml)), a11y_audit.find(xml, lambda s: s == label), xml
+
+    def drag(back):
+        x, (start_y, end_y) = caption_scroll_points(a11y_audit.parse(a11y_audit.dump()), back)
+        adb("shell", "input", "swipe", str(x), str(start_y), str(x), str(end_y), "400")
+        time.sleep(.9)
+
+    language = "Arabic" if rtl else "English"
+    for number in range(40):
+        await say(number)
+        await asyncio.sleep(.05)
+    await asyncio.sleep(1.2)
+    seen, jump, _ = look()
+    report(seen and max(seen) == 39 and jump is None, f"{language} captions follow the call at the end",
+           f"visible={sorted(seen)}")
+
+    drag(back=True)
+    drag(back=True)
+    anchor, jump, _ = look()
+    report(anchor and max(anchor) < 39 and jump is not None, f"{language} reader scrolled back sees the jump button",
+           f"visible={sorted(anchor)}")
+    shot(f"captions-{'ar' if rtl else 'en'}-reading")
+
+    for number in range(40, 70):
+        await say(number)
+        await asyncio.sleep(.05)
+    await asyncio.sleep(1.2)
+    kept, jump, _ = look()
+    report(kept == anchor and jump is not None, f"{language} reader keeps their place across 30 updates",
+           f"before={sorted(anchor)} after={sorted(kept)} moved={[n for n in kept if n in anchor and kept[n] != anchor[n]]}")
+
+    adb("shell", "input", "tap", *map(str, jump))
+    await asyncio.sleep(1.5)
+    live, jump, _ = look()
+    report(live and max(live) == 69 and jump is None, f"{language} the jump button returns to the live captions",
+           f"visible={sorted(live)}")
+    shot(f"captions-{'ar' if rtl else 'en'}-live")
+
+    drag(back=True)
+    drag(back=True)
+    anchor, jump, _ = look()
+    await say(70)
+    await say(71)
+    await asyncio.sleep(1.2)
+    kept, jump, _ = look()
+    report(anchor and kept == anchor and jump is not None, f"{language} reader holds still while two more arrive",
+           f"visible={sorted(kept)}")
+    live = kept
+    for _ in range(10):
+        if jump is None:
+            break
+        drag(back=False)
+        live, jump, _ = look()
+    report(live and max(live) == 71 and jump is None, f"{language} scrolling to the end returns to the live captions",
+           f"visible={sorted(live)}")
 
 
 def qa_avd():
@@ -1635,6 +1744,12 @@ async def session(ws):
         await check_ink(start, wait_for_screen)
         await finish_call()
         return
+    if CHECK_CAPTIONS:
+        if not first:
+            raise RuntimeError("Reconnect invalidated caption checks")
+        await check_captions(content, RTL)
+        await finish_call()
+        return
     if CHECK_TARGETS:
         if not first:
             raise RuntimeError("Reconnect invalidated target checks")
@@ -1899,7 +2014,7 @@ async def main():
     global DONE
     if adb("shell", "getprop", "ro.hardware").strip() != b"ranchu":
         raise RuntimeError("Use a disposable emulator")
-    if (CHECK_MARKS or CHECK_TARGETS or CHECK_INK) and (not __debug__ or not on_qa_avd()
+    if (CHECK_MARKS or CHECK_TARGETS or CHECK_INK or CHECK_CAPTIONS) and (not __debug__ or not on_qa_avd()
                         or adb("shell", "settings", "get", "system", "font_scale").strip() not in (b"1", b"1.0")):
         raise RuntimeError(f"Use {qa_avd()} with assertions enabled and the default font scale")
     OUT.mkdir(parents=True, exist_ok=True)
@@ -1919,7 +2034,7 @@ async def main():
             start_call()
             await asyncio.wait_for(DONE.wait(), 130 if CONFIRM_ONLY else 650)
         finally:
-            if (CONFIRM_ONLY or CHECK_LATE or BENCH_LAUNCH or BENCH_PLANNER or BENCH_CHAIN or CHECK_MARKS or CHECK_TARGETS or CHECK_INK) and (not DONE.is_set() or not all(results)):
+            if (CONFIRM_ONLY or CHECK_LATE or BENCH_LAUNCH or BENCH_PLANNER or BENCH_CHAIN or CHECK_MARKS or CHECK_TARGETS or CHECK_INK or CHECK_CAPTIONS) and (not DONE.is_set() or not all(results)):
                 # Clear any pending prompt before another independent run.
                 adb("shell", "am", "force-stop", "app.jusvoq.android.debug")
             for p in ("8765", "8766"):
@@ -1947,6 +2062,7 @@ if __name__ == "__main__":
     CHECK_MARKS = args.check_marks
     CHECK_TARGETS = args.check_targets
     CHECK_INK = args.check_ink
+    CHECK_CAPTIONS = args.check_captions
     DRAWING_OFF = args.drawing_off
     OUT, RTL, CONFIRM_ONLY = args.folder, args.rtl, args.confirm_only
     asyncio.run(main())

@@ -36,7 +36,7 @@ jobs:
             ~/.gradle/caches/modules-2/metadata-*
             ~/.gradle/caches/modules-2/resources-*
       - name: Install Android SDK packages
-        run: $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "platforms;android-37.0" "build-tools;36.0.0"
+        run: $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "platforms;android-37.1" "build-tools;36.0.0"
       - name: Resolve build plugins and report repository diagnostics
         run: ./gradlew --no-daemon --info help
       - name: Test, lint and build
