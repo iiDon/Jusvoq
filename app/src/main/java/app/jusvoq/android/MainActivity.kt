@@ -148,18 +148,7 @@ private fun Jusvoq(server: String?, resumes: Int) {
     val state by Call.state.collectAsState()
     val active = state.phase != Phase.Idle
     val dark = isSystemInDarkTheme()
-    val palette = if (dark) darkColorScheme(
-        background = Color(0xff0d111c), surface = Color(0xff171e2c),
-        primary = Color(0xff9fc1ff), onPrimary = Color(0xff062355),
-        secondaryContainer = Color(0xff20396a), onSecondaryContainer = Color(0xffdae8ff),
-        onSurfaceVariant = Color(0xffbdc8db)
-    ) else lightColorScheme(
-        background = Color(0xfff3f6fc), surface = Color.White,
-        primary = Color(0xff1455dc), onPrimary = Color.White,
-        secondaryContainer = Color(0xffe1ebff), onSecondaryContainer = Color(0xff072968),
-        onSurfaceVariant = Color(0xff52617a)
-    )
-    MaterialTheme(colorScheme = palette, typography = remember(english) { sessionType(english) }) {
+    MaterialTheme(colorScheme = jusvoqScheme(dark), typography = remember(english) { sessionType(english) }) {
         CompositionLocalProvider(LocalLayoutDirection provides if (english) LayoutDirection.Ltr else LayoutDirection.Rtl) {
             Surface(Modifier.fillMaxSize().then(readingOrder), color = colors.background,
                 contentColor = colors.onBackground) {
@@ -331,8 +320,8 @@ private fun Home(state: CallState, server: String?, resumes: Int, p: Prefs, lang
                 Surface({
                     if (ctx.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) refresh++
                     else if (!Call.active) CallService.start(ctx, server)
-                }, shape = CircleShape, color = Color(0xff1254df)) {
-                    Row(Modifier.fillMaxWidth().background(Brush.linearGradient(listOf(Color(0xff246bfa), Color(0xff104dd2))))
+                }, shape = CircleShape, color = CallButtonColors.START) {
+                    Row(Modifier.fillMaxWidth().background(Brush.linearGradient(listOf(CallButtonColors.START_TOP, CallButtonColors.START_BOTTOM)))
                         .heightIn(min = 68.dp).padding(12.dp), verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally)) {
                         SessionGlyph(Glyph.Phone, 23.dp, Color.White)
@@ -575,7 +564,7 @@ private fun Session(s: CallState, p: Prefs) {
                     modifier = Modifier.weight(1.55f).heightIn(min = if (compact) 48.dp else 62.dp)
                         .semantics { contentDescription = endCall },
                     contentPadding = pad,
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xffc52c44), contentColor = Color.White)) {
+                    colors = ButtonDefaults.buttonColors(containerColor = CallButtonColors.DANGER, contentColor = Color.White)) {
                     SessionGlyph(Glyph.End)
                     Spacer(Modifier.width(8.dp))
                     Text(tr("End", "إنهاء"), Modifier.clearAndSetSemantics {}, fontWeight = FontWeight.Bold)

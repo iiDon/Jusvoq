@@ -170,11 +170,11 @@ class Overlay(private val context: PhoneControl) {
         }.apply {
             orientation = LinearLayout.VERTICAL
             layoutDirection = if (rtl) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
-            background = round(0xF7121826.toInt(), 24)
+            background = round(PanelColors.ANSWER, 24)
             setPadding(dp(16), dp(16), dp(16), dp(8))
             val scroll = ScrollView(context).apply { addView(words) }
             addView(scroll, LinearLayout.LayoutParams(-1, minOf(words.measuredHeight, screen.height() * 36 / 100)))
-            addView(button(if (rtl) "تم" else "Done", 0xFF263149.toInt()) { closeAnswer() }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
+            addView(button(if (rtl) "تم" else "Done", PanelColors.BUTTON) { closeAnswer() }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
         }
         val p = params(width, -2)
         if (!attachOverlay(rollback = { detach(view) }) { wm.addView(view, p) }) {
@@ -218,22 +218,22 @@ class Overlay(private val context: PhoneControl) {
                     var answered = false
                     fun answer(v: Boolean) { if (!answered) { answered = true; cont.resume(v) } }
                     val row = LinearLayout(context).apply {
-                        addView(button(allow, 0xFF2F6BFF.toInt()) { answer(true) }, LinearLayout.LayoutParams(0, -2, 1f))
+                        addView(button(allow, PanelColors.ALLOW) { answer(true) }, LinearLayout.LayoutParams(0, -2, 1f))
                         addView(
-                            button(refuse, 0xFF263149.toInt()) { answer(false) },
+                            button(refuse, PanelColors.BUTTON) { answer(false) },
                             LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(8) },
                         )
                     }
                     val view = LinearLayout(context).apply {
                         orientation = LinearLayout.VERTICAL
                         layoutDirection = if (english) View.LAYOUT_DIRECTION_LTR else View.LAYOUT_DIRECTION_RTL
-                        background = round(0xFF121826.toInt(), 24)
+                        background = round(PanelColors.QUESTION, 24)
                         setPadding(dp(20), dp(20), dp(20), dp(20))
                         addView(TextView(context).apply { text = title; textSize = 18f; setTextColor(Color.WHITE) })
                         addView(TextView(context).apply {
                             text = what
                             textSize = 15f
-                            setTextColor(0xFFB8C2D9.toInt())
+                            setTextColor(PanelColors.SECONDARY_TEXT)
                             setPadding(0, dp(8), 0, dp(16))
                         })
                         addView(row)

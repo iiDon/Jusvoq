@@ -50,13 +50,13 @@ class Pointer(private val d: Float) {
         transform(Matrix().apply { setScale(.125f, .125f) })
     }
     private val dot = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        shader = RadialGradient(16f, 15f, 10f, intArrayOf(0xFF85E0FF.toInt(), BLUE, 0xFF1842DE.toInt()), null, Shader.TileMode.CLAMP)
+        shader = RadialGradient(16f, 15f, 10f, intArrayOf(PointerColors.DOT_CENTER, BLUE, PointerColors.DOT_EDGE), null, Shader.TileMode.CLAMP)
     }
     private val body = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        shader = LinearGradient(0f, 0f, 14f, 18f, 0xFF3A3F4D.toInt(), 0xFF07080C.toInt(), Shader.TileMode.CLAMP)
+        shader = LinearGradient(0f, 0f, 14f, 18f, PointerColors.BODY_TOP, PointerColors.BODY_BOTTOM, Shader.TileMode.CLAMP)
     }
     private val rim = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE; strokeWidth = 1.9f; strokeJoin = Paint.Join.ROUND; color = Color.WHITE
+        style = Paint.Style.STROKE; strokeWidth = 1.9f; strokeJoin = Paint.Join.ROUND; color = PointerColors.RIM
     }
     private val shade = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL_AND_STROKE; strokeWidth = 3f; color = 0x59000000
@@ -68,7 +68,7 @@ class Pointer(private val d: Float) {
         maskFilter = BlurMaskFilter(8f, BlurMaskFilter.Blur.NORMAL)
     }
     private val ribbon = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
-    private val halo = SweepGradient(0f, 0f, intArrayOf(BLUE, VIOLET, PINK, BLUE), null)
+    private val halo = SweepGradient(0f, 0f, intArrayOf(RING_BLUE, VIOLET, RING_SKY, RING_BLUE), null)
     private val turn = Matrix()
     private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; shader = halo }
 
@@ -242,9 +242,11 @@ class Pointer(private val d: Float) {
         const val DRAW_REST = 120L
         const val JOIN = 0.35f
         const val TAIL = 0.45f // ribbon length, as a share of the flight
-        const val BLUE = 0xFF4DA3FF.toInt()
-        const val VIOLET = 0xFF376BFF.toInt()
-        const val PINK = 0xFF79C4FF.toInt()
+        const val BLUE = PointerColors.BLUE
+        const val VIOLET = PointerColors.VIOLET
+        const val PINK = PointerColors.PINK
+        const val RING_BLUE = PointerColors.RING_BLUE
+        const val RING_SKY = PointerColors.RING_SKY
     }
 }
 

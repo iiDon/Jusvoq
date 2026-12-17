@@ -81,11 +81,18 @@ private fun Modifier.pickerButton(actionLabel: String) = semantics {
     onClick(label = actionLabel, action = null)
 }
 
+/**
+ * Whether a provider or model row stacks its "Change" label under the text. [width] is the row's
+ * width in dp, [avatar] adds the provider logo. The provider and model rows both use this.
+ */
+internal fun pickerCrowded(width: Float, avatar: Boolean, fontScale: Float) =
+    crowded(width, if (avatar) 94f else 40f, 130f, fontScale)
+
 /** A provider or model choice with a visual "Change" label, which moves under the text when crowded. */
 @Composable
 private fun PickerRow(avatar: (@Composable () -> Unit)? = null, body: @Composable ColumnScope.() -> Unit) {
     BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val stacked = crowded(maxWidth.value, if (avatar == null) 40f else 94f, 130f, LocalDensity.current.fontScale)
+        val stacked = pickerCrowded(maxWidth.value, avatar != null, LocalDensity.current.fontScale)
         val change = @Composable {
             Text(tr("Change", "تغيير"), Modifier.clearAndSetSemantics {},
                 color = colors.primary, style = MaterialTheme.typography.labelLarge)
@@ -179,7 +186,7 @@ private fun Field(label: String, value: String, password: Boolean = false, chang
     OutlinedTextField(value, change, Modifier.fillMaxWidth(), singleLine = true,
         textStyle = LocalTextStyle.current.copy(textDirection = TextDirection.ContentOrLtr),
         shape = RoundedCornerShape(16.dp), label = { Text(label) },
-        colors = OutlinedTextFieldDefaults.colors(unfocusedBorderColor = colors.onSurfaceVariant.copy(alpha = .36f)),
+        colors = OutlinedTextFieldDefaults.colors(unfocusedBorderColor = colors.onSurfaceVariant.copy(alpha = FIELD_BORDER_ALPHA)),
         keyboardOptions = KeyboardOptions(keyboardType = if (password) KeyboardType.Password else KeyboardType.Text, autoCorrectEnabled = false),
         visualTransformation = if (password) PasswordVisualTransformation() else VisualTransformation.None)
 
