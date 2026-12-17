@@ -281,7 +281,7 @@ class Board(context: Context) : View(context) {
             val shown = if (caption.length > 130) "…" + caption.takeLast(130) else caption
             val l = layout(shown, plain, width - (64 * d).toInt(), Layout.Alignment.ALIGN_CENTER)
             val top = height - l.height - 96 * d
-            fill.color = 0xE6121826.toInt()
+            fill.color = PanelColors.CAPTION
             c.drawRoundRect(16 * d, top - 12 * d, width - 16 * d, top + l.height + 12 * d, 18 * d, 18 * d, fill)
             c.withTranslation(32 * d, top) { l.draw(this) }
         }
@@ -362,7 +362,7 @@ class Board(context: Context) : View(context) {
                 val left = (p.x - w / 2).coerceIn(24 * d, maxOf(24 * d, width - w - 24 * d))
                 val below = if (p.node != null) p.box.bottom + 20 * d else p.y
                 val top = below.coerceAtMost(height - l.height - 40 * d)
-                fill.color = 0xF2121826.toInt()
+                fill.color = PanelColors.CARD
                 val r = RectF(left - 14 * d, top - 12 * d, left + w + 14 * d, top + l.height + 12 * d)
                 c.drawRoundRect(r, 16 * d, 16 * d, fill)
                 line.color = i.color
@@ -388,8 +388,7 @@ class Board(context: Context) : View(context) {
         return false
     }
 
-    private fun onColor(c: Int) =
-        if (Color.red(c) * 0.3 + Color.green(c) * 0.59 + Color.blue(c) * 0.11 > 165) Color.BLACK else Color.WHITE
+    private fun onColor(c: Int) = readableOn(c)
 
     private fun smooth(p: List<PointF>) = Path().apply {
         moveTo(p[0].x, p[0].y)

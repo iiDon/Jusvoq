@@ -289,7 +289,7 @@ class Island(context: Context, private val wm: WindowManager, private val onOuts
         glow += ((if (phase == Phase.Listening) 0f else 1f) - glow) * 0.1f
 
         val show = (born.at * 2 - 1).coerceIn(0f, 1f)
-        fill.color = Color.BLACK
+        fill.color = IslandColors.BACKGROUND
         fill.alpha = (born.at * 4 * 255).toInt().coerceIn(0, 255)
         c.drawRoundRect(body, round, round, fill)
         // A light that runs around the edge while it works or talks.
@@ -345,14 +345,14 @@ class Island(context: Context, private val wm: WindowManager, private val onOuts
         c.drawCircle(endX(), y, 25 * d * pop, fill)
         icon(c, hangUp, endX(), y, 26 * d * pop, Color.WHITE, alpha)
         // Mute: white when on, as on a phone call
-        fill.color = if (state.muted) Color.WHITE else 0xFF2A2F3A.toInt()
+        fill.color = if (state.muted) Color.WHITE else IslandColors.KEY
         fill.alpha = alpha
         c.drawCircle(muteX(), y, 25 * d * pop, fill)
         if (state.muted) mutedIcon(c, muteX(), y, 24 * d * pop, Color.BLACK, Color.WHITE, alpha)
         else icon(c, mic, muteX(), y, 24 * d * pop, Color.WHITE, alpha)
         // Loudspeaker: white when on
         if (!state.written) {
-            fill.color = if (state.speaker) Color.WHITE else 0xFF2A2F3A.toInt()
+            fill.color = if (state.speaker) Color.WHITE else IslandColors.KEY
             fill.alpha = alpha
             c.drawCircle(loudX(), y, 25 * d * pop, fill)
             icon(c, loudIcon, loudX(), y, 24 * d * pop, if (state.speaker) Color.BLACK else Color.WHITE, alpha)
@@ -471,11 +471,11 @@ class Island(context: Context, private val wm: WindowManager, private val onOuts
         const val SMALL_H = 37f
         const val BIG_H = 118f
         val SHAPE = floatArrayOf(0.55f, 0.85f, 1f, 0.8f, 0.5f)
-        const val GREEN = 0xFF4ADE80.toInt()
-        const val BLUE = 0xFF6EA8FF.toInt()
-        const val ORANGE = 0xFFFF9A3C.toInt()
-        const val RED = 0xFFFF453A.toInt()
-        const val GREY = 0xFF9AA4B8.toInt()
+        const val GREEN = IslandColors.GREEN
+        const val BLUE = IslandColors.BLUE
+        const val ORANGE = IslandColors.ORANGE
+        const val RED = IslandColors.RED
+        const val GREY = IslandColors.GREY
         const val MIC = "M12,14c1.66,0 2.99,-1.34 2.99,-3L15,5c0,-1.66 -1.34,-3 -3,-3S9,3.34 9,5v6C9,12.66 10.34,14 12,14zM17.3,11c0,3 -2.54,5.1 -5.3,5.1S6.7,14 6.7,11H5c0,3.41 2.72,6.23 6,6.72V21h2v-3.28c3.28,-0.48 6,-3.3 6,-6.72H17.3z"
         const val LOUD = "M3,9v6h4l5,5L12,4L7,9L3,9zM16.5,12c0,-1.77 -1.02,-3.29 -2.5,-4.03v8.05c1.48,-0.73 2.5,-2.25 2.5,-4.02zM14,3.23v2.06c2.89,0.86 5,3.54 5,6.71s-2.11,5.85 -5,6.71v2.06c4.01,-0.91 7,-4.49 7,-8.77s-2.99,-7.86 -7,-8.77z"
         const val HANG_UP = "M12,9c-1.6,0 -3.15,0.25 -4.6,0.72v3.1c0,0.39 -0.23,0.74 -0.56,0.9 -0.98,0.49 -1.87,1.12 -2.66,1.85 -0.18,0.18 -0.43,0.28 -0.7,0.28 -0.28,0 -0.53,-0.11 -0.71,-0.29L0.29,13.08C0.11,12.91 0,12.66 0,12.38c0,-0.28 0.11,-0.53 0.29,-0.71C3.34,8.78 7.46,7 12,7s8.66,1.78 11.71,4.67c0.18,0.18 0.29,0.43 0.29,0.71 0,0.28 -0.11,0.53 -0.29,0.71l-2.48,2.48c-0.18,0.18 -0.43,0.29 -0.71,0.29 -0.27,0 -0.52,-0.11 -0.7,-0.28 -0.79,-0.74 -1.69,-1.36 -2.67,-1.85 -0.33,-0.16 -0.56,-0.5 -0.56,-0.9v-3.1C15.15,9.25 13.6,9 12,9z"

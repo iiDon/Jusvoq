@@ -7,7 +7,7 @@ import org.junit.Test
 /** Widths are the space each row gets inside the 20 dp screen margins (and 18 dp card padding). */
 class CrowdedRowTest {
     private fun picker(screen: Float, font: Float, avatar: Boolean = true) =
-        crowded(screen - 40 - 36, if (avatar) 94f else 40f, 130f, font)
+        pickerCrowded(screen - 40 - 36, avatar, font)
 
     private fun step(screen: Float, font: Float) = crowded(screen - 40, 92f, 155f, font)
     private fun header(screen: Float, font: Float) = crowded(screen - 40, 110f, 130f, font)

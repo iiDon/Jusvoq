@@ -25,7 +25,7 @@ data class Ink(
     /** Mark only the picture inside the element. */
     val icon: Boolean = false,
 ) {
-    companion object { const val ORANGE = 0xFFFF7A1A.toInt() }
+    companion object { const val ORANGE = InkColors.ORANGE }
 }
 
 data class Command(
@@ -70,10 +70,7 @@ object Lines {
         "tap" to "click", "long_press" to "hold", "key" to "press", "highlight" to "box", "rect" to "box", "point" to "label",
         "badge" to "step", "oval" to "ellipse", "highlighter" to "marker", "callout" to "card", "swipe" to "drag",
     )
-    private val COLORS = mapOf(
-        "red" to 0xFFE5383B, "orange" to 0xFFFF7A1A, "yellow" to 0xFFFFC300, "green" to 0xFF2BB673, "blue" to 0xFF2F6BFF,
-        "purple" to 0xFF8B5CF6, "pink" to 0xFFEC4899, "white" to 0xFFFFFFFF, "black" to 0xFF111111,
-    ).mapValues { it.value.toInt() }
+    private val COLORS = InkColors.named
     private val SPEEDS = mapOf("slow" to 300, "normal" to 700, "fast" to 1600)
 
     // A drawing that asks for a password or code could pass for a system prompt.
