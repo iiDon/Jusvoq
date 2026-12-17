@@ -380,4 +380,12 @@ class ChatRetryTest {
         assertFalse(done.has(bare))
         assertFalse(done.has(call("", "screen", "{}")))
     }
+
+    @Test fun readingTheScreenAgainIsNeverRefused() {
+        val done = CompletedCalls()
+        val look = call("call_0", "screen", "{}")
+        done.add(look)
+        assertFalse(done.has(look))
+        assertFalse(done.has(call("call_0", "screen", "{}")))
+    }
 }

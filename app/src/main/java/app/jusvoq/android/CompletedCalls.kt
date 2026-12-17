@@ -11,12 +11,15 @@ import org.json.JSONObject
 internal class CompletedCalls {
     private val ran = HashSet<String>()
 
-    fun has(call: ToolCall) = call.id.isNotEmpty() && key(call) in ran
+    fun has(call: ToolCall) = kept(call) && key(call) in ran
 
     /** Call this once the tool has run, whatever it answered. A call without an ID cannot be matched, so it is never kept. */
     fun add(call: ToolCall) {
-        if (call.id.isNotEmpty()) ran += key(call)
+        if (kept(call)) ran += key(call)
     }
+
+    // Reading the screen changes nothing, and a model must always be able to look again before it reports success.
+    private fun kept(call: ToolCall) = call.id.isNotEmpty() && call.name != "screen"
 
     private fun key(call: ToolCall) = JSONArray().put(call.id).put(call.name).put(canonical(call.args)).toString()
 
