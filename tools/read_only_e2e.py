@@ -4,10 +4,12 @@
     python tools/read_only_e2e.py private
     python tools/read_only_e2e.py keyboard
     python tools/read_only_e2e.py split
+    python tools/read_only_e2e.py keyguard
 
 For keyboard, restrict the session to Jusvoq fixture and enable the software
 keyboard on the dedicated Jusvoq_QA emulator. No typing is required. For split,
 restrict to Android Settings on Jusvoq_QA and install the matching SideTest build.
+For keyguard, restrict to Android Settings. A throwaway PIN is set and always removed.
 Set JUSVOQ_QA_AVD to use another disposable AVD name.
 
 Uses the local Live fixture and the inert SideTest app described in tools/e2e.py.
@@ -15,8 +17,10 @@ Never prints screen text or records microphone data.
 """
 import argparse
 import asyncio
+import contextlib
 import json
 
+import keyguard_qa
 from e2e import adb, on_qa_avd, qa_avd, start_call
 from websockets.asyncio.server import serve
 
@@ -157,6 +161,18 @@ async def exercise(ws, mode, resumed=False):
         assert (await ask("screen")).get("screen") == "Screen unavailable"
         await open_settings()
 
+    if mode == "keyguard":
+        await asyncio.sleep(1)
+        await open_settings()
+        await asyncio.to_thread(keyguard_qa.lock)  # Keep answering socket pings.
+        # The secure keyguard hides Settings: no text, no picture and no action.
+        assert (await ask("screen")).get("screen") == "Screen unavailable"
+        assert (await ask("act", lines=["press home"])).get("ok") is False
+        assert keyguard_qa.keyguard_showing(), "unexpected unlock"
+        await asyncio.to_thread(keyguard_qa.unlock)
+        await open_settings()
+        await hang_up()
+        return
     if mode in ("keyboard", "split"):
         await asyncio.sleep(1)
         if mode == "keyboard":
@@ -235,7 +251,7 @@ async def main(mode):
         raise RuntimeError("Assertions must be enabled")
     if adb("shell", "getprop", "ro.hardware").strip() != b"ranchu":
         raise RuntimeError("Use a disposable emulator")
-    if mode in ("keyboard", "split") and not on_qa_avd():
+    if mode in ("keyboard", "split", "keyguard") and not on_qa_avd():
         raise RuntimeError(f"Select the disposable {qa_avd()} emulator")
     if not adb("shell", "pm", "path", "app.jusvoq.fixture").strip():
         raise RuntimeError("Install SideTest first")
@@ -258,15 +274,20 @@ async def main(mode):
             if not finished.done() and (mode != "private" or resumed):
                 finished.set_result(None)
 
-    async with serve(run, "127.0.0.1", 28765, max_size=None):
+    lock = keyguard_qa.secure_lock() if mode == "keyguard" else contextlib.nullcontext()
+    # A sleeping emulator may miss the fixture's keepalive pings, which is not under test.
+    pings = None if mode == "keyguard" else 20
+    async with serve(run, "127.0.0.1", 28765, max_size=None, ping_interval=pings):
         try:
             adb("reverse", "tcp:8765", "tcp:28765")
             adb("shell", "am", "start", "-W", "-n",
                 "app.jusvoq.android.debug/app.jusvoq.android.MainActivity",
                 "--es", "ws", "ws://127.0.0.1:8765")
-            await asyncio.sleep(3)
-            start_call()
-            await asyncio.wait_for(finished, 40)
+            with lock:
+                await asyncio.sleep(3)
+                start_call()
+                # Locking and entering the PIN adds about 15 seconds.
+                await asyncio.wait_for(finished, 70 if mode == "keyguard" else 40)
         finally:
             adb("reverse", "--remove", "tcp:8765")
     assert memory_state() == before, "encrypted session storage changed"
@@ -275,5 +296,5 @@ async def main(mode):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=["preview", "private", "keyboard", "split"])
+    parser.add_argument("mode", choices=["preview", "private", "keyboard", "split", "keyguard"])
     asyncio.run(main(parser.parse_args().mode))
