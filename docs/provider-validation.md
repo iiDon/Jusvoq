@@ -35,6 +35,8 @@ A delegated planner that fails after some commands ran (quota, lost connection, 
 
 The Live emulator fixture sends a settings request, cancels another ID, resumes the socket and reuses both IDs. The client must reject both and accept a fresh screen request. Each call remembers up to 4,096 request IDs, with 64 additional slots reserved for cancellation and hang-up IDs. Missing, oversized (over 256 characters), duplicate and over-limit IDs cannot trigger a model hang-up. Manual stop remains immediate. The fixture checks reconnect, replay, cancellation and a spoken correction during a delayed hang-up. This protects against delivery of the same ID twice. A new ID for the same user intent still requires a fresh screen check by the model.
 
+`ProviderRecoveryTest` adds offline fixtures for every route: bodies split into tiny pieces, cut tool responses, 429 and 503 after a completed tool, and cancellation mid-body. A cut tool call releases no tool and starts no second request. `ChatRetryTest` runs the real chat loop and refuses a tool call whose ID, name and arguments match one already completed in the same user request. A gateway that reuses an ID for a genuinely new identical step gets an "already done" reply.
+
 ## Live validation record
 
 No live requests have been made for this matrix. For each authorized check record the date, route, model, input mode, vision setting, expected outcome and observed outcome. Use synthetic screen content and a reversible action. Verify cancellation during a pending request and check for duplicate actions after reconnect. Keep keys, private endpoints, screen captures and raw provider payloads out of the record.
