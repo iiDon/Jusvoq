@@ -57,6 +57,25 @@ internal object InkColors {
     )
 }
 
+/**
+ * A thin outline under every drawn mark, so it shows on any screen without changing the ink.
+ * No single ink reaches 3:1 on white, light grey, mid grey and black at once (orange is 2.8:1 on
+ * #E6E6E6 and 1.3:1 on #808080). Light and mid-tone inks get a dark outline, dark ink a light one,
+ * whichever contrasts more with the ink. Partial opacity keeps it soft on screens where the ink
+ * already shows. ContrastTest checks the ink-or-halo edge on white to black.
+ */
+internal object InkHalo {
+    const val DARK = 0x9E000000.toInt() // 62% black
+    const val LIGHT = 0x80FFFFFF.toInt() // 50% white
+    /** How far the halo reaches past each side of the ink, in dp. */
+    const val WIDTH_DP = 1.75f
+    /** The soft ink-coloured glow outside the halo. Kept faint so it cannot wash out the halo's edge. */
+    const val GLOW_ALPHA = 0x40
+}
+
+/** The halo for [ink]: light under dark ink, dark under everything else. Ink alpha is ignored. */
+internal fun haloFor(ink: Int) = if (readableOn(ink or (0xFF shl 24)) == InkColors.WHITE) InkHalo.LIGHT else InkHalo.DARK
+
 /** Dark panels the board and overlay draw over other apps. Alpha is part of the value. */
 internal object PanelColors {
     const val CAPTION = 0xE6121826.toInt()

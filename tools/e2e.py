@@ -18,9 +18,11 @@ landscape screen is skipped. Add --drawing-off after picking a profile with draw
 off: draw and find marks must leave zero pink pixels. The press pointer still shows.
 Set JUSVOQ_QA_AVD to run the mark checks on another disposable AVD name.
 Use --check-ink [folder] with Pillow and numpy to draw one line in every named ink (and the default)
-on a light screen (SideTest) and a dark screen (Android Settings in night mode). Each line must show
-at least 1,000 pixels in the colour Palette.kt defines, and keep 3:1 against the screen behind it,
-measured from the screenshot. White is only drawn on the dark screen and black on the light one.
+on a light screen (SideTest), across SideTest's light-grey cards, and on a dark screen (Android Settings
+in night mode). Each line must show at least 1,000 pixels in the colour Palette.kt defines. On the plain
+screens the ink itself keeps 3:1 against the screen. On every screen the ink or its halo keeps 3:1: the
+halo against the screen, or the ink against the halo, all measured from the screenshot. White is only
+drawn on the dark screen and black on the light ones.
 It saves two captures with every ink, ink-light.png and ink-dark.png, in the folder.
 Use --check-marks with Pillow and the portrait Jusvoq_QA fixture at 100% font
 scale and vision enabled. Check outline pixels and visual lookup across a
@@ -420,6 +422,52 @@ def ink_measure(band, color, tolerance=14):
     return count, contrast_ratio(color, screen)
 
 
+def halo_width_dp(source=None):
+    """How far Palette.kt's InkHalo reaches past each side of the ink, in dp."""
+    text = (source if source is not None else PALETTE.read_text(encoding="utf-8"))
+    found = re.search(r"object InkHalo \{.*?WIDTH_DP = ([0-9.]+)f", text, re.S)
+    return float(found[1]) if found else None
+
+
+def halo_measure(band, color, halo_px, tolerance=14):
+    """The halo of a horizontal line in [band]: its colour as drawn and the mark's edge contrast.
+
+    The halo is sampled a little over half its width above and below the ink, clear of the
+    anti-aliased edges, in every column that holds the ink. The edge is the better of the halo
+    against the screen (the mark's outline) and the ink against the halo (the line inside it).
+    Returns (halo colour, screen colour, edge ratio), or Nones when no ink shows."""
+    import numpy
+    mask = (abs(band - numpy.array(color, dtype=numpy.int16)) < tolerance).all(axis=2)
+    columns = numpy.nonzero(mask.any(axis=0))[0]
+    if not len(columns):
+        return None, None, None
+    away = max(2, round(halo_px * .6))
+    reach = round(3 * halo_px)
+    samples = []
+    near = numpy.zeros_like(mask)
+    for x in columns:
+        rows = numpy.nonzero(mask[:, x])[0]
+        for y in (rows.min() - away, rows.max() + away):
+            if 0 <= y < band.shape[0]:
+                samples.append(band[y, x])
+        near[max(0, rows.min() - reach):rows.max() + reach + 1, x] = True
+
+    def common(pixels):
+        pixels = numpy.asarray(pixels).reshape(-1, 3)
+        if not len(pixels):
+            return None
+        packed = (pixels[:, 0].astype(numpy.int64) << 16) | (pixels[:, 1].astype(numpy.int64) << 8) | pixels[:, 2]
+        values, seen = numpy.unique(packed, return_counts=True)
+        top = int(values[seen.argmax()])
+        return top >> 16 & 255, top >> 8 & 255, top & 255
+
+    halo = common(samples)
+    screen = common(band[~near])
+    if halo is None or screen is None:
+        return halo, screen, None
+    return halo, screen, max(contrast_ratio(halo, screen), contrast_ratio(color, halo))
+
+
 def ink_on_screen(name, dark):
     """White is the explicit pick for a dark screen and black for a light one, so each is only drawn there."""
     return not ((name == "white" and not dark) or (name == "black" and dark))
@@ -430,6 +478,11 @@ def ink_passes(count, ratio, minimum=1000):
     return count >= minimum and ratio is not None and ratio >= 3
 
 
+def halo_passes(count, edge, minimum=1000):
+    """The ink shows in its own colour and the ink or its halo keeps 3:1 at the mark's edge."""
+    return count >= minimum and edge is not None and edge >= 3
+
+
 async def check_ink(start, wait_for_screen):
     import numpy
     inks = ink_colors()
@@ -438,6 +491,8 @@ async def check_ink(start, wait_for_screen):
     original = adb("shell", "cmd", "uimode", "night").decode().strip()
     height = screen_pixels().shape[0]
     density = int(adb("shell", "wm", "density").split()[-1]) / 160
+    halo_px = (halo_width_dp() or 0) * density
+    assert halo_px >= 2, "InkHalo.WIDTH_DP not found in Palette.kt"
     # SideTest keeps its top 120 dp empty and Settings has a blank title band, so the line has a plain
     # screen behind it. 1000 is the screen height.
     line_y = 90
@@ -453,7 +508,15 @@ async def check_ink(start, wait_for_screen):
         pixel_y = round(y * rgb.shape[0] / 1000)
         pad = round(14 * density)
         band = rgb[pixel_y - pad:pixel_y + pad, round(.08 * rgb.shape[1]):round(.92 * rgb.shape[1])]
-        return drawn.get("ok"), *ink_measure(band, color)
+        count, ratio = ink_measure(band, color)
+        halo, screen, edge = halo_measure(band, color, halo_px)
+        return drawn.get("ok"), count, ratio, halo, screen, edge
+
+    def detail(color, count, ratio, halo, screen, edge):
+        hexed = lambda rgb: "-" if rgb is None else "#%02X%02X%02X" % tuple(rgb)
+        number = lambda v: "-" if v is None else f"{v:.2f}"
+        return (f"rgb={hexed(color)} pixels={count} screen={hexed(screen)} contrast={number(ratio)}"
+                f" halo={hexed(halo)} edge={number(edge)}")
 
     async def theme(label, dark, shot_name):
         adb("shell", "cmd", "uimode", "night", "yes" if dark else "no")
@@ -470,10 +533,28 @@ async def check_ink(start, wait_for_screen):
             if name and not ink_on_screen(name, dark):
                 continue
             expected = inks[name or "orange"]
-            ok, count, ratio = await stripe(name, expected, line_y)
-            report(ok and ink_passes(count, ratio),
+            ok, count, ratio, halo, screen, edge = await stripe(name, expected, line_y)
+            report(ok and ink_passes(count, ratio) and halo_passes(count, edge),
                    f"{name or 'default'} ink on the {label} screen",
-                   f"rgb={'#%02X%02X%02X' % expected} pixels={count} contrast={'-' if ratio is None else f'{ratio:.2f}'}")
+                   detail(expected, count, ratio, halo, screen, edge))
+        if not dark:
+            # Across the Stores row: light-grey cards, where several inks alone are below 3:1.
+            await start("draw", lines=["clear"])
+            await asyncio.sleep(.6)
+            rgb = screen_pixels()
+            center = element_center((await start("screen")).get("screen", ""), "Nike", (rgb.shape[1], rgb.shape[0]))
+            assert center is not None, "Nike card not found"
+            card = rgb[center[1], center[0]]
+            assert card.min() > 200 and card.max() - card.min() < 60, f"card is not light grey: {card}"
+            card_y = round(center[1] * 1000 / rgb.shape[0])
+            for name in [None, *sorted(inks)]:
+                if name and not ink_on_screen(name, dark):
+                    continue
+                expected = inks[name or "orange"]
+                ok, count, ratio, halo, screen, edge = await stripe(name, expected, card_y)
+                report(ok and halo_passes(count, edge),
+                       f"{name or 'default'} ink on the light-grey cards",
+                       detail(expected, count, ratio, halo, screen, edge))
         # One capture with every ink, to look at.
         await start("draw", lines=["clear"])
         await asyncio.sleep(.6)

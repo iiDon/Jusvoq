@@ -576,6 +576,37 @@ class InkCheckTest(unittest.TestCase):
         self.assertFalse(e2e.ink_passes(0, None))
         self.assertFalse(e2e.ink_passes(30, 5.0), "a speck is not a mark")
 
+    def test_halo_width_comes_from_palette_kt(self):
+        self.assertTrue(1.5 <= e2e.halo_width_dp() <= 2)
+        self.assertIsNone(e2e.halo_width_dp("object InkColors { }"))
+
+    def test_halo_passes_needs_a_visible_mark_and_a_3_to_1_edge(self):
+        self.assertTrue(e2e.halo_passes(8244, 6.5))
+        self.assertFalse(e2e.halo_passes(8244, 2.9))
+        self.assertFalse(e2e.halo_passes(8244, None))
+        self.assertFalse(e2e.halo_passes(30, 6.5), "a speck is not a mark")
+
+    @unittest.skipUnless(HAS_NUMPY, "needs numpy for synthetic screenshots")
+    def test_halo_measure_finds_the_halo_and_the_edge(self):
+        import numpy
+        card, orange, halo = (0xDD, 0xE6, 0xFF), (0xE9, 0x61, 0x00), (0x55, 0x4E, 0x50)
+        band = numpy.full((60, 200, 3), card, dtype=numpy.int16)
+        band[22:38, 10:190] = halo  # 5 px of halo on each side of the ink
+        band[27:33, 10:190] = orange
+        found, screen, edge = e2e.halo_measure(band, orange, 5)
+        self.assertEqual(halo, found)
+        self.assertEqual(card, screen)
+        self.assertGreaterEqual(edge, 6)
+        # Orange alone on the card is below 3:1, which is why the halo is there.
+        self.assertLess(e2e.ink_measure(band, orange)[1], 3)
+        # Without a halo the edge is just the ink against the card.
+        band[22:38, 10:190] = card
+        band[27:33, 10:190] = orange
+        found, screen, edge = e2e.halo_measure(band, orange, 5)
+        self.assertEqual(card, found)
+        self.assertLess(edge, 3)
+        self.assertEqual((None, None, None), e2e.halo_measure(band, (0x25, 0x9E, 0x64), 5))
+
     def test_ink_option(self):
         self.assertTrue(e2e.options(["--check-ink"]).check_ink)
         with self.assertRaises(SystemExit):

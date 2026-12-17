@@ -153,6 +153,40 @@ class ContrastTest {
     }
 
     @Test
+    fun everyInkOrItsHaloStandsOutOnAnyScreen() {
+        // The board draws over any app, so one ink colour cannot suit every screen. The halo under
+        // the ink must give the mark a 3:1 edge: either the halo against the screen (the mark's
+        // outline) or the ink against the halo (the line inside it). The ink's faint glow tints
+        // the screen just outside the halo, so both plain and tinted screens are checked.
+        val anyScreen = listOf(white, 0xFFE6E6E6.toInt(), 0xFF808080.toInt(), 0xFF121212.toInt(), black)
+        val inks = InkColors.named + ("default" to InkColors.ORANGE) + mapOf(
+            "tap ring blue" to PointerColors.RING_BLUE, "tap ring violet" to PointerColors.VIOLET,
+            "tap ring sky" to PointerColors.RING_SKY,
+        )
+        for ((name, ink) in inks) for (screen in anyScreen) {
+            val glow = (InkHalo.GLOW_ALPHA shl 24) or (ink and 0xFFFFFF)
+            for ((at, behind) in listOf("" to screen, " with glow" to composite(glow, screen))) {
+                val halo = composite(haloFor(ink), behind)
+                pairs++
+                val edge = maxOf(contrast(halo, behind), contrast(ink, halo))
+                if (edge < 3.0) failures += "%s ink or halo over %06X%s: %.2f:1 (needs 3.0)".format(name, screen and 0xFFFFFF, at, edge)
+            }
+        }
+        done()
+    }
+
+    @Test
+    fun haloIsLightUnderDarkInkAndDarkUnderLightInk() {
+        assertEquals(InkHalo.LIGHT, haloFor(InkColors.BLACK))
+        for (ink in listOf(InkColors.WHITE, InkColors.ORANGE, InkColors.YELLOW, InkColors.GREEN, InkColors.PINK)) {
+            assertEquals(InkHalo.DARK, haloFor(ink))
+        }
+        // Partial opacity: soft on screens where the ink already shows.
+        assertTrue(InkHalo.DARK ushr 24 in 1..254 && InkHalo.LIGHT ushr 24 in 1..254)
+        assertTrue(InkHalo.WIDTH_DP in 1.5f..2f)
+    }
+
+    @Test
     fun tagAndBadgeTextReadsOnEveryInkFill() {
         for ((name, ink) in InkColors.named + ("default" to InkColors.ORANGE)) {
             check("tag text on $name", readableOn(ink), ink, 4.5)

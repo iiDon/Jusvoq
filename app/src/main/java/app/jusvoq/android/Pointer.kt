@@ -71,6 +71,8 @@ class Pointer(private val d: Float) {
     private val halo = SweepGradient(0f, 0f, intArrayOf(RING_BLUE, VIOLET, RING_SKY, RING_BLUE), null)
     private val turn = Matrix()
     private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; shader = halo }
+    // The ring's colours are all mid-tone blues, so one dark halo suits every stop (ContrastTest).
+    private val under = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
 
     /** Never fly from or ripple around a point in the previous display geometry. */
     internal fun reset() {
@@ -223,13 +225,20 @@ class Pointer(private val d: Float) {
         turn.postTranslate(x, y)
         halo.setLocalMatrix(turn)
         ring.shader = halo
-        ring.alpha = (240 * (1 - r)).toInt()
-        ring.strokeWidth = (4 - 3 * out) * d
-        c.drawCircle(x, y, (4 + 24 * out) * d, ring)
+        circle(c, (4 + 24 * out) * d, (4 - 3 * out) * d, 240 * (1 - r))
         val late = ((r - 0.15f) / 0.85f).coerceIn(0f, 1f)
-        ring.alpha = (120 * (1 - late)).toInt()
-        ring.strokeWidth = 1.2f * d
-        c.drawCircle(x, y, (4 + 36 * (1 - (1 - late).pow(3))) * d, ring)
+        circle(c, (4 + 36 * (1 - (1 - late).pow(3))) * d, 1.2f * d, 120 * (1 - late))
+    }
+
+    /** One ring of the ripple over its thin halo, both fading together. [alpha] is 0..255. */
+    private fun circle(c: Canvas, radius: Float, width: Float, alpha: Float) {
+        under.color = InkHalo.DARK
+        under.alpha = (Color.alpha(InkHalo.DARK) * alpha / 255).toInt()
+        under.strokeWidth = width + 2 * InkHalo.WIDTH_DP * d
+        c.drawCircle(x, y, radius, under)
+        ring.alpha = alpha.toInt()
+        ring.strokeWidth = width
+        c.drawCircle(x, y, radius, ring)
     }
 
     private fun blend(a: Int, b: Int, t: Float): Int {
