@@ -7,6 +7,7 @@ import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.RectF
 import android.view.accessibility.AccessibilityNodeInfo
+import androidx.core.graphics.createBitmap
 import kotlin.math.abs
 
 /** Finds the picture inside an element, so a drawing can mark just the icon and not the whole row. */
@@ -46,7 +47,7 @@ object Icons {
         val cols = 4
         val cell = 180
         val tall = 220
-        val page = Bitmap.createBitmap(cols * cell, (icons.size + cols - 1) / cols * tall, Bitmap.Config.ARGB_8888)
+        val page = createBitmap(cols * cell, (icons.size + cols - 1) / cols * tall)
         val c = Canvas(page).apply { drawColor(Color.WHITE) }
         val smooth = Paint(Paint.FILTER_BITMAP_FLAG)
         val words = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 36f; textAlign = Paint.Align.CENTER; isFakeBoldText = true }

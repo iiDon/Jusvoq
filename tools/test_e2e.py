@@ -432,6 +432,39 @@ class ConfirmationTest(unittest.TestCase):
             self.assertFalse(e2e.confirmation_passed(dict(success, done=[]), previous, label, True))
 
 
+class TargetCheckTest(unittest.TestCase):
+    def test_target_options(self):
+        self.assertFalse(e2e.options(["--check-targets"]).drawing_off)
+        self.assertTrue(e2e.options(["--check-targets", "--drawing-off"]).drawing_off)
+        with self.assertRaises(SystemExit):
+            e2e.options(["--check-targets", "--check-marks"])
+
+    def test_element_center_needs_one_exact_button(self):
+        screen = '#4 button "Nike" (514 346)\n#5 button "Nike Air" (700 346)\n#9 button "هرفي" (486 552)'
+        self.assertEqual((658, 988), e2e.element_center(screen, "Nike", (1280, 2856)))
+        self.assertEqual((622, 1577), e2e.element_center(screen, "هرفي", (1280, 2856)))
+        self.assertIsNone(e2e.element_center(screen, "Zara", (1280, 2856)))
+        self.assertIsNone(e2e.element_center(screen + '\n#7 button "Nike" (100 346)', "Nike", (1280, 2856)))
+
+    def test_one_outline_holds_the_center_and_has_the_element_size(self):
+        size = (414, 354)
+        self.assertTrue(e2e.mark_matches(11904, (446, 809, 867, 1170), (657, 988), size))
+        # Clipped at the screen edge after scrolling, but still one outline.
+        self.assertTrue(e2e.mark_matches(11594, (866, 1396, 1268, 1757), (1076, 1577), size))
+        self.assertFalse(e2e.mark_matches(0, None, (657, 988), size))
+        self.assertFalse(e2e.mark_matches(11904, (446, 809, 867, 1170), (206, 988), size), "stale place")
+        self.assertFalse(e2e.mark_matches(23808, (11, 809, 867, 1170), (206, 988), size), "two outlines")
+        self.assertFalse(e2e.mark_matches(30, (446, 809, 867, 1170), (657, 988), size), "a stray speck")
+
+    def test_pointer_is_one_small_blob_inside_the_card(self):
+        card = (881, 1443, 1271, 1773)
+        self.assertTrue(e2e.pointer_matches(1889, (1076, 1580, 1172, 1672), card, 180))
+        self.assertFalse(e2e.pointer_matches(0, None, card, 180))
+        self.assertFalse(e2e.pointer_matches(1889, (209, 993, 305, 1085), card, 180), "wrong card")
+        self.assertFalse(e2e.pointer_matches(3778, (209, 993, 1172, 1672), card, 180), "two pointers")
+        self.assertFalse(e2e.pointer_matches(1889, (1200, 1580, 1296, 1672), card, 180), "outside the card")
+
+
 class FocusedTest(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         def stub(name, **kwargs):

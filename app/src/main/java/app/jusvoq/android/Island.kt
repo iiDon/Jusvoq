@@ -21,6 +21,8 @@ import android.view.WindowManager
 import android.view.accessibility.AccessibilityManager
 import android.view.WindowManager.LayoutParams
 import androidx.core.graphics.PathParser
+import androidx.core.graphics.withClip
+import androidx.core.graphics.withTranslation
 import androidx.core.view.ViewCompat
 import kotlin.math.PI
 import kotlin.math.abs
@@ -306,23 +308,22 @@ class Island(context: Context, private val wm: WindowManager, private val onOuts
         }
 
         val loud = animate && wave(now, phase, quiet)
-        c.save()
-        c.clipRect(body)
-        val small = ((1 - o * 3).coerceIn(0f, 1f) * show)
-        if (small > 0) {
-            val indicatorX = if (english) body.left + 27 * d else body.right - 27 * d
-            if (state.muted) mutedIcon(c, indicatorX, camera, 17 * d, RED, Color.BLACK, (small * 255).toInt())
-            else paintBars(c, indicatorX, camera, 18 * d, small)
-            words.textSize = 14 * d
-            words.textAlign = Paint.Align.CENTER
-            words.color = tint
-            words.alpha = (small * 255).toInt()
-            val timerX = if (english) body.right - 30 * d else body.left + 30 * d
-            c.drawText(time(), timerX, camera - (words.ascent() + words.descent()) / 2, words)
+        c.withClip(body) {
+            val small = ((1 - o * 3).coerceIn(0f, 1f) * show)
+            if (small > 0) {
+                val indicatorX = if (english) body.left + 27 * d else body.right - 27 * d
+                if (state.muted) mutedIcon(this, indicatorX, camera, 17 * d, RED, Color.BLACK, (small * 255).toInt())
+                else paintBars(this, indicatorX, camera, 18 * d, small)
+                words.textSize = 14 * d
+                words.textAlign = Paint.Align.CENTER
+                words.color = tint
+                words.alpha = (small * 255).toInt()
+                val timerX = if (english) body.right - 30 * d else body.left + 30 * d
+                drawText(time(), timerX, camera - (words.ascent() + words.descent()) / 2, words)
+            }
+            val large = ((o - 0.45f) / 0.45f).coerceIn(0f, 1f) * show
+            if (large > 0) paintOpen(this, large)
         }
-        val large = ((o - 0.45f) / 0.45f).coerceIn(0f, 1f) * show
-        if (large > 0) paintOpen(c, large)
-        c.restore()
 
         removeCallbacks(later)
         if (animate && (!born.still || !open.still || loud || phase != Phase.Listening || glow > 0.02f || tint != color)) {
@@ -410,11 +411,10 @@ class Island(context: Context, private val wm: WindowManager, private val onOuts
     private fun icon(c: Canvas, path: android.graphics.Path, x: Float, y: Float, size: Float, color: Int, alpha: Int) {
         fill.color = color
         fill.alpha = alpha
-        c.save()
-        c.translate(x - size / 2, y - size / 2)
-        c.scale(size / 24, size / 24)
-        c.drawPath(path, fill)
-        c.restore()
+        c.withTranslation(x - size / 2, y - size / 2) {
+            scale(size / 24, size / 24)
+            drawPath(path, fill)
+        }
     }
 
     /** Moves the bars with the real sound: the user's while listening, the agent's while it talks. */

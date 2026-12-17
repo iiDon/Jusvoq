@@ -10,6 +10,13 @@ searches on SideTest. Times include the local WebSocket and fake HTTP server.
 Use --bench-launch on API 33+ with the notification shortcut off and again on.
 Use --bench-planner on API 37 to compare 30 pairs of direct and delegated requests.
 Use --bench-chain to repeat 30 Settings to Internet and back round trips.
+Use --check-targets with Pillow and numpy on the same fixture setup. It marks and
+taps one card in the English and the Arabic fixture row, swipes each row, rotates
+to landscape and back, and counts the pink outline and blue pointer pixels. Each
+card must hold exactly one outline and one pointer dot. A row that leaves the
+landscape screen is skipped. Add --drawing-off after picking a profile with drawing
+off: draw and find marks must leave zero pink pixels. The press pointer still shows.
+Set JUSVOQ_QA_AVD to run the mark checks on another disposable AVD name.
 Use --check-marks with Pillow and the portrait Jusvoq_QA fixture at 100% font
 scale and vision enabled. Check outline pixels and visual lookup across a
 fixture restart. With motion enabled, temporarily disable animator duration
@@ -45,8 +52,12 @@ def options(argv):
     mode.add_argument("--bench-planner", action="store_true", help="Compare direct and delegated Settings navigation")
     mode.add_argument("--bench-chain", action="store_true", help="Check 30 Settings to Internet round trips")
     mode.add_argument("--check-marks", action="store_true", help="Check marks after a fixture label changes")
+    mode.add_argument("--check-targets", action="store_true",
+                      help="Check one mark and one pointer per fixture row after scrolling and rotation")
     mode.add_argument("--confirm-only", action="store_true", help="Only test SideTest confirmations and takeover")
     parser.add_argument("--rtl", action="store_true", help="Use Arabic Jusvoq confirmation layout")
+    parser.add_argument("--drawing-off", action="store_true",
+                        help="With --check-targets: the profile has drawing off, so expect no marks")
     parser.add_argument("folder", nargs="?", type=pathlib.Path, default=pathlib.Path("build/emulator"))
     return parser.parse_args(argv)
 
@@ -281,6 +292,183 @@ async def check_marks(start, wait_for_screen):
                 adb("shell", "settings", "put", "global", key, original.decode())
             assert adb("shell", "settings", "get", "global", key).strip() == original
         await start("draw", lines=["clear"])
+
+
+PINK = (236, 72, 153)
+
+
+def mark_matches(count, bbox, center, size, tolerance=.2):
+    """One outline around one element: pink holds the center and has the element's size, not two."""
+    if count < 100 or not bbox:
+        return False
+    left, top, right, bottom = bbox
+    width, height = size
+    return (left <= center[0] <= right and top <= center[1] <= bottom
+            and abs((right - left) - width) <= width * tolerance
+            and abs((bottom - top) - height) <= height * tolerance)
+
+
+def pointer_matches(count, bbox, card, limit):
+    """The pointer's dot forms one small blob inside the tapped card, so no second pointer shows."""
+    if count < 50 or not bbox:
+        return False
+    left, top, right, bottom = bbox
+    return (right - left <= limit and bottom - top <= limit
+            and card[0] <= left and right <= card[2] and card[1] <= top and bottom <= card[3])
+
+
+def element_center(screen, label, size):
+    """Pixel center of the one clickable element named [label], from its 0-1000 screen line."""
+    found = re.findall(r'#\d+ button "' + re.escape(label) + r'"[^\n]*\((\d+) (\d+)\)', screen)
+    if len(found) != 1:
+        return None
+    x, y = map(int, found[0])
+    return round(x * size[0] / 1000), round(y * size[1] / 1000)
+
+
+def screen_pixels():
+    import io
+    import numpy
+    from PIL import Image
+    with Image.open(io.BytesIO(adb("exec-out", "screencap", "-p"))) as image:
+        return numpy.asarray(image.convert("RGB"), dtype=numpy.int16)
+
+
+def pink_pixels(rgb, top=0):
+    import numpy
+    mask = (abs(rgb[top:] - numpy.array(PINK, dtype=numpy.int16)) < 14).all(axis=2)
+    ys, xs = numpy.nonzero(mask)
+    if not len(xs):
+        return 0, None
+    return int(len(xs)), (int(xs.min()), int(ys.min()) + top, int(xs.max()), int(ys.max()) + top)
+
+
+def pointer_pixels(rgb, top=0):
+    """The pointer's blue dot and glow. SideTest, its cards and its text contain no saturated blue."""
+    import numpy
+    r, b = rgb[top:, :, 0], rgb[top:, :, 2]
+    ys, xs = numpy.nonzero((b > 180) & (r < 130) & (b - r > 90))
+    if not len(xs):
+        return 0, None
+    return int(len(xs)), (int(xs.min()), int(ys.min()) + top, int(xs.max()), int(ys.max()) + top)
+
+
+def set_rotation(quarter):
+    adb("shell", "settings", "put", "system", "accelerometer_rotation", "0")
+    adb("shell", "settings", "put", "system", "user_rotation", str(quarter))
+
+
+async def check_targets(start, wait_for_screen, drawing_off):
+    rotation = [adb("shell", "settings", "get", "system", k).strip() for k in ("accelerometer_rotation", "user_rotation")]
+    density = int(adb("shell", "wm", "density").split()[-1]) / 160
+    card = (round(130 * density), round(110 * density))
+    outline = (card[0] + round(8 * density), card[1] + round(8 * density))
+    # Each row's second card, so a swipe has room in both directions.
+    rows = [("Nike", -1), ("هرفي", 1)]
+
+    async def locate(label):
+        require_fixture()
+        rgb = screen_pixels()
+        size = rgb.shape[1], rgb.shape[0]
+        screen = (await start("screen")).get("screen", "")
+        return rgb, element_center(screen, label, size)
+
+    async def mark(label, where):
+        await start("draw", lines=["clear"])
+        await asyncio.sleep(.6)
+        rgb, center = await locate(label)
+        if center is None:
+            return None
+        top = round(100 * density)  # status bar and the result label stay out of the count
+        assert pink_pixels(rgb, top)[0] == 0, "unclean fixture"
+        drawn = await start("draw", lines=[f'box @"{label}" color=pink keep'])
+        await asyncio.sleep(1.4)
+        rgb, center = await locate(label)
+        count, bbox = pink_pixels(rgb, top)
+        if drawing_off:
+            report(drawn.get("ok") is False and count == 0, f"drawing off leaves no mark on {label} {where}",
+                   f"ok={drawn.get('ok')} pink={count}")
+            found = await start("find", target=label, exact=True, mark="box")
+            await asyncio.sleep(1.4)
+            count = pink_pixels(screen_pixels(), top)[0]
+            report(found.get("found") and not found.get("marked") and count == 0,
+                   f"drawing off find leaves no mark on {label} {where}", f"pink={count}")
+            return center
+        report(drawn.get("ok") and mark_matches(count, bbox, center, outline),
+               f"one outline on {label} {where}", f"pink={count} box={bbox} center={center}")
+        return center
+
+    async def swipe(label, center, direction):
+        # A short finger swipe inside the row; the outline must follow its card.
+        if center is None:
+            return
+        x, y = center
+        dx = round(150 * density) * direction
+        adb("shell", "input", "swipe", str(x), str(y), str(x + dx), str(y), "700")
+        await asyncio.sleep(1.4)
+        rgb, moved = await locate(label)
+        count, bbox = pink_pixels(rgb, round(100 * density))
+        if drawing_off:
+            report(count == 0, f"drawing off stays clean after scrolling {label}", f"pink={count}")
+        else:
+            report(moved is not None and moved != center and mark_matches(count, bbox, moved, outline),
+                   f"outline follows {label} after scrolling", f"pink={count} box={bbox} from={center} to={moved}")
+
+    async def point(label, where):
+        rgb, center = await locate(label)
+        if center is None:
+            return
+        await start("draw", lines=["clear"])
+        # Status bar notifications and the result label stay out of the count.
+        # A pointer left by an earlier tap must fly here, not stay behind.
+        top = round(160 * density)
+        tapped = await start("act", lines=[f'click @"{label}"'])
+        assert tapped.get("ok") and await wait_for_screen("Picked: " + label), f"{label} was not picked"
+        await asyncio.sleep(1)
+        # The result label can change height, so the card is located again.
+        rgb, center = await locate(label)
+        count, bbox = pointer_pixels(rgb, top)
+        box = (center[0] - card[0] // 2, center[1] - card[1] // 2, center[0] + card[0] // 2, center[1] + card[1] // 2)
+        report(pointer_matches(count, bbox, box, round(60 * density)),
+               f"pointer lands once on {label} {where}", f"blue={count} box={bbox} card={box}")
+
+    try:
+        set_rotation(0)
+        await open_fixture(wait_for_screen)
+        for label, direction in rows:
+            center = await mark(label, "in portrait")
+            await swipe(label, center, direction)
+            await point(label, "after scrolling")
+        await start("draw", lines=["clear"])
+        # Landscape recreates SideTest; only the rows that stay on screen are checked.
+        await open_fixture(wait_for_screen)
+        await mark("Nike", "before rotation")
+        set_rotation(1)
+        await asyncio.sleep(2.5)
+        rgb = screen_pixels()
+        stale = pink_pixels(rgb)[0]
+        _, center = await locate("Nike")
+        count, bbox = pink_pixels(screen_pixels())
+        report(rgb.shape[1] > rgb.shape[0] and (stale == 0 or mark_matches(count, bbox, center, outline)),
+               "rotation leaves no stray outline", f"pink={stale}")
+        for label, _ in rows:
+            if await mark(label, "in landscape") is None:
+                print("SKIP", label, "is off screen in landscape", flush=True)
+            else:
+                await point(label, "in landscape")
+        set_rotation(0)
+        await asyncio.sleep(2.5)
+        rgb = screen_pixels()
+        count, bbox = pink_pixels(rgb)
+        _, center = await locate("Nike")
+        report(rgb.shape[1] < rgb.shape[0] and (count == 0 or mark_matches(count, bbox, center, outline)),
+               "rotating back leaves no stray outline", f"pink={count}")
+        await mark("Nike", "after rotating back")
+        await point("Nike", "after rotating back")
+    finally:
+        await start("draw", lines=["clear"])
+        adb("shell", "settings", "put", "system", "accelerometer_rotation", rotation[0].decode() or "1")
+        adb("shell", "settings", "put", "system", "user_rotation", rotation[1].decode() or "0")
 
 
 async def confirmations(start, wait_for_screen, previous, rtl, *, include_timeout=True):
@@ -832,6 +1020,12 @@ async def session(ws):
         DONE.set()
 
     ok = lambda r: r.get("ok") is True
+    if CHECK_TARGETS:
+        if not first:
+            raise RuntimeError("Reconnect invalidated target checks")
+        await check_targets(start, wait_for_screen, DRAWING_OFF)
+        await finish_call()
+        return
     if CHECK_MARKS:
         if not first:
             raise RuntimeError("Reconnect invalidated mark checks")
@@ -1084,9 +1278,10 @@ async def main():
     global DONE
     if adb("shell", "getprop", "ro.hardware").strip() != b"ranchu":
         raise RuntimeError("Use a disposable emulator")
-    if CHECK_MARKS and (not __debug__ or adb("emu", "avd", "name").splitlines()[:1] != [b"Jusvoq_QA"]
+    qa = os.environ.get("JUSVOQ_QA_AVD", "Jusvoq_QA").encode()
+    if (CHECK_MARKS or CHECK_TARGETS) and (not __debug__ or adb("emu", "avd", "name").splitlines()[:1] != [qa]
                         or adb("shell", "settings", "get", "system", "font_scale").strip() not in (b"1", b"1.0")):
-        raise RuntimeError("Use Jusvoq_QA with assertions enabled and the default font scale")
+        raise RuntimeError(f"Use {qa.decode()} with assertions enabled and the default font scale")
     OUT.mkdir(parents=True, exist_ok=True)
     DONE = asyncio.Event()
     threading.Thread(target=ThreadingHTTPServer(("127.0.0.1", 28766), Rest).serve_forever, daemon=True).start()
@@ -1102,7 +1297,7 @@ async def main():
             start_call()
             await asyncio.wait_for(DONE.wait(), 130 if CONFIRM_ONLY else 650)
         finally:
-            if (CONFIRM_ONLY or BENCH_LAUNCH or BENCH_PLANNER or BENCH_CHAIN or CHECK_MARKS) and (not DONE.is_set() or not all(results)):
+            if (CONFIRM_ONLY or BENCH_LAUNCH or BENCH_PLANNER or BENCH_CHAIN or CHECK_MARKS or CHECK_TARGETS) and (not DONE.is_set() or not all(results)):
                 # Clear any pending prompt before another independent run.
                 adb("shell", "am", "force-stop", "app.jusvoq.android.debug")
             for p in ("8765", "8766"):
@@ -1127,5 +1322,7 @@ if __name__ == "__main__":
     BENCH_PLANNER = args.bench_planner
     BENCH_CHAIN = args.bench_chain
     CHECK_MARKS = args.check_marks
+    CHECK_TARGETS = args.check_targets
+    DRAWING_OFF = args.drawing_off
     OUT, RTL, CONFIRM_ONLY = args.folder, args.rtl, args.confirm_only
     asyncio.run(main())
