@@ -1,0 +1,49 @@
+package app.jusvoq.android
+
+import org.json.JSONArray
+import org.json.JSONObject
+
+/** The model transport a chat session talks to. [Brain] is the real one. */
+internal interface ChatModel {
+    suspend fun chat(system: String, turns: List<Turn>, tools: JSONArray, jpeg: String?, guard: ReadOnlyTurn?): Turn
+    suspend fun transcribe(wav: String): String
+}
+
+/** Everything a chat session may do to the phone. [Agent] is the real one. */
+internal interface ChatHands {
+    val readOnly: Boolean
+    fun readOnlyGuard(): ReadOnlyTurn?
+    fun systemPrompt(text: Boolean = false): String
+    fun tools(text: Boolean = false): JSONArray
+    suspend fun seen(): String
+    suspend fun picture(): String?
+    suspend fun run(call: ToolCall): JSONObject
+    suspend fun shortcut(attempt: ScrollContext.Attempt, beforeDispatch: () -> Unit): JSONObject
+    suspend fun write(answer: String)
+    fun stop()
+}
+
+/** The user choices a chat session reads. */
+internal interface ChatSettings {
+    val guide: Boolean
+    val english: Boolean
+    val quiet: Boolean
+    val silent: Boolean
+    val drawing: Boolean
+}
+
+internal fun Prefs.chatSettings() = object : ChatSettings {
+    override val guide get() = this@chatSettings.guide
+    override val english get() = this@chatSettings.english
+    override val quiet get() = this@chatSettings.quiet
+    override val silent get() = this@chatSettings.silent
+    override val drawing get() = this@chatSettings.drawing
+}
+
+/** What a finished exchange is kept in. Never called by a read-only session. */
+internal fun interface ChatMemory {
+    fun add(lines: List<Line>)
+}
+
+/** The only form of agent event that may reach the system log: a length, never the words. */
+internal fun agentEventLog(event: String) = "Agent event (${event.length} chars)"

@@ -23,10 +23,10 @@ class Turn(val content: JSONObject, val model: String?, val observation: String?
  */
 internal class Chat(
     private val scope: CoroutineScope,
-    private val brain: Brain,
-    private val agent: Agent,
-    private val memory: Memory,
-    private val prefs: Prefs,
+    private val brain: ChatModel,
+    private val agent: ChatHands,
+    private val memory: ChatMemory,
+    private val prefs: ChatSettings,
     private val speak: (String) -> Unit,
     private val trace: (String) -> Unit,
     private val pendingEnd: PendingEnd,
@@ -211,7 +211,8 @@ internal class Chat(
         val before = if (readOnly) emptyList() else history()
         for (step in 1..40) {
             val revision = pendingEnd.snapshot()
-            val out = brain.chat(system, before + now, tools, agent.picture(), guard)
+            // A private session never shares a picture, whatever the hands would offer.
+            val out = brain.chat(system, before + now, tools, if (readOnly) null else agent.picture(), guard)
             guard?.requireCurrent()
             // A correction during inference supersedes every pending tool, including hang-up.
             if (corrected()) {

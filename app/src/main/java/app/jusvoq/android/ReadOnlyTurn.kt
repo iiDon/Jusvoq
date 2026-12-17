@@ -31,3 +31,10 @@ internal class ReadOnlyTurn(
         else -> result
     }
 }
+
+/** Build the request, then confirm the window once more. Nothing is sent after a switch, a lock or a new session. */
+internal inline fun <T> sendIfCurrent(guard: ReadOnlyTurn?, build: () -> String, send: (String) -> T): T {
+    val payload = build()
+    guard?.requireCurrent()
+    return send(payload)
+}

@@ -17,7 +17,9 @@ import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 /** The two models besides the live one: a planner that streams command lines, and a fast yes/no judge. */
-class Brain(http: OkHttpClient, private val prefs: Prefs, private val base: String, private val trace: (String) -> Unit = {}) {
+internal class Brain(
+    http: OkHttpClient, private val prefs: Prefs, private val base: String, private val trace: (String) -> Unit = {},
+) : ChatModel {
     private val http = http.newBuilder().followRedirects(false).followSslRedirects(false)
         .pingInterval(0, TimeUnit.SECONDS).readTimeout(40, TimeUnit.SECONDS).build()
 
@@ -88,14 +90,15 @@ class Brain(http: OkHttpClient, private val prefs: Prefs, private val base: Stri
     }
 
     /** One step of a conversation with tools. Old screens are dropped; the newest one comes with its picture. */
-    internal suspend fun chat(
+    override suspend fun chat(
         system: String, turns: List<Turn>, tools: JSONArray, jpeg: String?, guard: ReadOnlyTurn?,
     ): Turn {
         if (adapter != null) {
             val frame = jpeg.takeIf { prefs.vision }
-            val payload = request(system, turns, tools, frame, adapter.model)
-            guard?.requireCurrent()
-            return Turn(adapter.complete(http, payload, prefs), adapter.model)
+            val reply = sendIfCurrent(guard, { request(system, turns, tools, frame, adapter.model) }) {
+                adapter.complete(http, it, prefs)
+            }
+            return Turn(reply, adapter.model)
         }
         var last: Busy? = null
         val rateLimited = mutableSetOf<String>()
@@ -110,9 +113,7 @@ class Brain(http: OkHttpClient, private val prefs: Prefs, private val base: Stri
                 val from = android.os.SystemClock.elapsedRealtime()
                 val content = try {
                     kotlinx.coroutines.withTimeoutOrNull(wait) {
-                        val payload = request(system, turns, tools, jpeg, model)
-                        guard?.requireCurrent()
-                        once(model, payload)
+                        sendIfCurrent(guard, { request(system, turns, tools, jpeg, model) }) { once(model, it) }
                     } ?: throw Busy("model $model took too long")
                 } catch (e: Busy) {
                     resting[model] = android.os.SystemClock.elapsedRealtime() + if (e.limit) 10 * 60_000 else 2 * 60_000
@@ -134,7 +135,7 @@ class Brain(http: OkHttpClient, private val prefs: Prefs, private val base: Stri
     }
 
     /** What the user said, in their own words. Empty for noise. */
-    suspend fun transcribe(wav: String): String {
+    override suspend fun transcribe(wav: String): String {
         if (adapter != null) return ""
         val system = "Write down exactly what the person close to the microphone says, in their own language and dialect (mostly Saudi Arabic, with English app names). " +
             "Do not answer, translate or tidy it. Noise, music, a TV or a cough gives an empty text. " + """Answer only JSON: {"text": "..."}"""
