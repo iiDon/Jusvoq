@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, Mock, call, patch
 
 import a11y_audit
 import e2e
+import talkback_traversal
 from speech_evidence import read_samples, verify_change
 
 
@@ -529,6 +530,107 @@ class TargetCheckTest(unittest.TestCase):
         self.assertFalse(e2e.pointer_matches(1889, (1200, 1580, 1296, 1672), card, 180), "outside the card")
 
 
+class InkCheckTest(unittest.TestCase):
+    def test_inks_come_from_palette_kt(self):
+        inks = e2e.ink_colors()
+        self.assertEqual((0xE9, 0x61, 0x00), inks["orange"])
+        self.assertEqual((0xAF, 0x85, 0x00), inks["yellow"])
+        self.assertEqual((0x25, 0x9E, 0x64), inks["green"])
+        self.assertEqual({"red", "orange", "yellow", "green", "blue", "purple", "pink", "white", "black"}, set(inks))
+        self.assertEqual({}, e2e.ink_colors("object Other { }"))
+
+    def test_white_and_black_are_only_drawn_on_their_own_screen(self):
+        self.assertTrue(e2e.ink_on_screen("white", dark=True))
+        self.assertFalse(e2e.ink_on_screen("white", dark=False))
+        self.assertTrue(e2e.ink_on_screen("black", dark=False))
+        self.assertFalse(e2e.ink_on_screen("black", dark=True))
+        self.assertTrue(e2e.ink_on_screen("yellow", dark=False) and e2e.ink_on_screen("yellow", dark=True))
+
+    def test_contrast_matches_wcag(self):
+        self.assertAlmostEqual(21, e2e.contrast_ratio((255, 255, 255), (0, 0, 0)), places=3)
+        self.assertAlmostEqual(1, e2e.contrast_ratio((10, 20, 30), (10, 20, 30)))
+        self.assertGreaterEqual(e2e.contrast_ratio((0xE9, 0x61, 0x00), (0xF3, 0xF6, 0xFC)), 3.1)
+
+    def test_measure_counts_ink_pixels_and_contrast_against_the_screen(self):
+        import numpy
+        band = numpy.full((20, 100, 3), 255, dtype=numpy.int16)
+        band[8:12, 10:90] = (0xE9, 0x61, 0x00)
+        count, ratio = e2e.ink_measure(band, (0xE9, 0x61, 0x00))
+        self.assertEqual(320, count)
+        self.assertTrue(e2e.ink_passes(count, ratio, minimum=300))
+        # The old yellow is 1.5:1 on white: a mark in the right colour that nobody can see.
+        band[8:12, 10:90] = (0xFF, 0xC3, 0x00)
+        count, ratio = e2e.ink_measure(band, (0xFF, 0xC3, 0x00))
+        self.assertEqual(320, count)
+        self.assertLess(ratio, 1.7)
+        self.assertFalse(e2e.ink_passes(count, ratio, minimum=300))
+        # Wrong colour, or no mark at all.
+        self.assertEqual((0, None), e2e.ink_measure(band, (0x25, 0x9E, 0x64)))
+        self.assertFalse(e2e.ink_passes(0, None))
+        self.assertFalse(e2e.ink_passes(30, 5.0), "a speck is not a mark")
+
+    def test_ink_option(self):
+        self.assertTrue(e2e.options(["--check-ink"]).check_ink)
+        with self.assertRaises(SystemExit):
+            e2e.options(["--check-ink", "--check-targets"])
+
+
+class TalkBackTraversalTest(unittest.TestCase):
+    def nodes(self):
+        root = dict(box=(0, 0, 1280, 2856), id=0)
+        title = dict(box=(60, 212, 812, 304), id=1, text="Jusvoq")
+        gear = dict(box=(1076, 186, 1220, 330), id=2, clickable="true", **{"content-desc": "Settings"})
+        wide = dict(box=(60, 1243, 1220, 1459), id=3, clickable="true", text="Connect a model")
+        return a11y_audit.parse(tree((root, [title, gear, wide])))
+
+    def ring(self, left, top, right, bottom):
+        import numpy
+        rgb = numpy.full((2856, 1280, 3), 240, dtype=numpy.int16)
+        rgb[top:bottom + 1, left:right + 1] = talkback_traversal.RING
+        rgb[top + 8:bottom - 7, left + 8:right - 7] = 240
+        return rgb
+
+    def test_ring_box_finds_talkbacks_green_ring_and_ignores_a_battery_icon(self):
+        self.assertEqual((1076, 186, 1219, 329), talkback_traversal.ring_box(self.ring(1076, 186, 1219, 329)))
+        rgb = self.ring(60, 212, 811, 303)
+        rgb[58:96, 774:824] = (24, 204, 71)  # the status bar battery
+        self.assertEqual((60, 212, 811, 303), talkback_traversal.ring_box(rgb))
+        self.assertIsNone(talkback_traversal.ring_box(self.ring(60, 212, 811, 303) * 0 + 240))
+
+    def test_ring_matches_the_node_it_surrounds(self):
+        nodes = self.nodes()
+        for box, label in (((1076, 186, 1219, 329), "Settings"), ((60, 212, 811, 303), "Jusvoq"),
+                           ((60, 1243, 1219, 1458), "Connect a model")):
+            self.assertEqual(label, talkback_traversal.focused_label(nodes, self.ring(*box)))
+        self.assertIsNone(talkback_traversal.focused_label(nodes, self.ring(300, 600, 700, 700)), "no node there")
+
+    def test_the_call_timer_does_not_make_two_reads_differ(self):
+        self.assertEqual("Listening <timer> Stop", talkback_traversal.squash("Listening  0:15\nStop"))
+        self.assertEqual(talkback_traversal.squash("Working 0:09"), talkback_traversal.squash("Working 12:30"))
+        self.assertEqual("Step 2 of 3", talkback_traversal.squash("Step 2 of 3"))
+
+    def test_compare_reports_order_and_missing_stops(self):
+        self.assertEqual([], talkback_traversal.compare(["a", "b", "c"], ["a", "b", "c"]))
+        self.assertEqual(1, len(talkback_traversal.compare(["a", "b", "c"], ["a", "c"])))
+        self.assertEqual(2, len(talkback_traversal.compare(["a", "b", "c"], ["b", "c", "a"])))
+
+    def test_one_cycle_starts_at_the_first_predicted_stop(self):
+        # TalkBack's first focus was the heading; the header was reached after wrapping.
+        seen = ["Set up", "Step", "Privacy", "Jusvoq", "Language", "Settings"]
+        self.assertEqual(["Jusvoq", "Language", "Settings", "Set up", "Step", "Privacy"],
+                         talkback_traversal.one_cycle(seen, "Jusvoq"))
+        self.assertEqual(seen, talkback_traversal.one_cycle(seen, "Missing"))
+
+    def test_swipe_is_one_finger_moving_right_through_console_events(self):
+        events = talkback_traversal.swipe_events()
+        xs = [int(e.rsplit(":", 1)[1]) for e in events if "POSITION_X" in e]
+        self.assertEqual(sorted(xs), xs)
+        self.assertGreater(xs[-1] - xs[0], 32767 * .4)
+        self.assertEqual("EV_ABS:ABS_MT_TRACKING_ID:-1", events[-2])
+        self.assertEqual("0:0:0", events[-1])
+        self.assertTrue(all(e.startswith(("EV_ABS", "0:0:0")) for e in events))
+
+
 class FocusedTest(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         def stub(name, **kwargs):
@@ -780,6 +882,17 @@ class AccessibilityAuditTest(unittest.TestCase):
         nodes = a11y_audit.parse(tree((root, [status, stop])))
         self.assertEqual([a11y_audit.label(nodes, i) for i in a11y_audit.focus_stops(nodes)], ["Working 0:09", "Stop task"])
         self.assertEqual(a11y_audit.audit(tree((root, [status, stop])), 3, rtl=False)["order"], [])
+
+    def test_view_not_important_for_accessibility_is_not_a_stop(self):
+        # The call island's root: a 1 px clickable view, important=false. TalkBack on API 37 skipped it.
+        root = dict(box=(0, 0, 1280, 2856), id=0)
+        island = dict(box=(639, 0, 640, 1), id=1, clickable="true", important="false", **{"content-desc": "Jusvoq call"})
+        status = dict(box=(228, 214, 501, 290), id=2, text="Listening", important="true")
+        nodes = a11y_audit.parse(tree((root, [island, status])))
+        self.assertFalse(nodes[1].important)
+        self.assertEqual([a11y_audit.label(nodes, i) for i in a11y_audit.focus_stops(nodes)], ["Listening"])
+        # A dump without the attribute (uiautomator) keeps every node.
+        self.assertTrue(a11y_audit.parse(tree((root, [dict(box=(0, 0, 10, 10), id=1, text="x")])))[1].important)
 
     def test_empty_field_is_labelled_by_its_hint(self):
         root = dict(box=(0, 0, 1280, 2856), id=0)
