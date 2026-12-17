@@ -482,8 +482,7 @@ private fun Session(s: CallState, p: Prefs) {
                     snapshotFlow {
                         Triple(list.isScrollInProgress, list.lastScrolledBackward, list.canScrollForward)
                     }.collect { (moving, backward, more) ->
-                        if (!more) reading = null
-                        else if (moving && backward && reading == null) reading = latest
+                        reading = readerSnapshot(reading, latest, moving, backward, more)
                     }
                 }
                 LaunchedEffect(following, displayed, this@BoxWithConstraints.constraints) {

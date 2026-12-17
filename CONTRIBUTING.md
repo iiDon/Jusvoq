@@ -33,7 +33,7 @@ Run `./gradlew :app:lintRelease` and inspect `app/build/reports/lint-results-rel
 | Alpha 7 finding | Count | Follow-up |
 | --- | --- | --- |
 | OldTargetApi | 1 | Validate foreground calls, permission flows and audio on the next target before changing targetSdk. |
-| GradleDependency | 1 | Upgrade the Compose BOM in isolation and recheck caption scrolling and RTL layout. core-ktx was upgraded to 1.20.0 in [#250](https://github.com/iiDon/Jusvoq/pull/250). |
+| GradleDependency | 1 | Resolved for [#263](https://github.com/iiDon/Jusvoq/issues/263): Compose BOM 2026.12.00 (Compose 1.13.1, which needs compileSdk 37.1; targetSdk is unchanged), after core-ktx 1.20.0 in [#250](https://github.com/iiDon/Jusvoq/pull/250). Caption scrolling is now checked by `CaptionReaderTest` and `tools/e2e.py --check-captions` (add `--rtl` for Arabic). Release lint now reports 0 errors and 2 warnings (OldTargetApi, ObsoleteSdkInt). |
 | DataExtractionRules | 1 | Resolved after Alpha 8 with legacy exclusions and [compiled policy checks](docs/release-verification.md). |
 | ObsoleteSdkInt | 1 | Consolidate the launcher resource qualifier after checking adaptive icon masks on API 30 and newer. |
 | UseKtx | 7 | Resolved for [#74](https://github.com/iiDon/Jusvoq/issues/74): KTX canvas and bitmap helpers with pixel-identical pointer, drawing and call overlay captures. Release lint now reports 0 errors and 3 warnings. |
