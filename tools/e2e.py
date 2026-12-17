@@ -17,6 +17,11 @@ card must hold exactly one outline and one pointer dot. A row that leaves the
 landscape screen is skipped. Add --drawing-off after picking a profile with drawing
 off: draw and find marks must leave zero pink pixels. The press pointer still shows.
 Set JUSVOQ_QA_AVD to run the mark checks on another disposable AVD name.
+Use --check-ink [folder] with Pillow and numpy to draw one line in every named ink (and the default)
+on a light screen (SideTest) and a dark screen (Android Settings in night mode). Each line must show
+at least 1,000 pixels in the colour Palette.kt defines, and keep 3:1 against the screen behind it,
+measured from the screenshot. White is only drawn on the dark screen and black on the light one.
+It saves two captures with every ink, ink-light.png and ink-dark.png, in the folder.
 Use --check-marks with Pillow and the portrait Jusvoq_QA fixture at 100% font
 scale and vision enabled. Check outline pixels and visual lookup across a
 fixture restart. With motion enabled, temporarily disable animator duration
@@ -69,6 +74,8 @@ def options(argv):
     mode.add_argument("--check-marks", action="store_true", help="Check marks after a fixture label changes")
     mode.add_argument("--check-targets", action="store_true",
                       help="Check one mark and one pointer per fixture row after scrolling and rotation")
+    mode.add_argument("--check-ink", action="store_true",
+                      help="Draw every named ink on a light and a dark screen and count its pixels")
     mode.add_argument("--confirm-only", action="store_true", help="Only test SideTest confirmations and takeover")
     parser.add_argument("--rtl", action="store_true", help="Use Arabic Jusvoq confirmation layout")
     parser.add_argument("--drawing-off", action="store_true",
@@ -105,6 +112,7 @@ planner_seen = []
 BENCH_PLANNER = False
 BENCH_CHAIN = False
 CHECK_MARKS = False
+CHECK_INK = False
 CHECK_LATE = None
 TRIALS = 5
 ONLY = ()
@@ -369,6 +377,118 @@ def pointer_pixels(rgb, top=0):
     if not len(xs):
         return 0, None
     return int(len(xs)), (int(xs.min()), int(ys.min()) + top, int(xs.max()), int(ys.max()) + top)
+
+
+PALETTE = pathlib.Path(__file__).resolve().parent.parent / "app/src/main/java/app/jusvoq/android/Palette.kt"
+
+
+def ink_colors(source=None):
+    """Every named ink from Palette.kt's InkColors, as lowercase name -> (r, g, b). The app's own values."""
+    text = (source if source is not None else PALETTE.read_text(encoding="utf-8"))
+    block = re.search(r"object InkColors \{(.*?)val named", text, re.S)
+    found = re.findall(r"const val (\w+) = 0xFF([0-9A-Fa-f]{6})\.toInt\(\)", block[1]) if block else []
+    return {name.lower(): tuple(int(code[i:i + 2], 16) for i in (0, 2, 4)) for name, code in found}
+
+
+def luminance(rgb):
+    """WCAG 2.x relative luminance of an 8-bit sRGB colour."""
+    def channel(value):
+        c = value / 255
+        return c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4
+    r, g, b = map(channel, rgb)
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+
+def contrast_ratio(a, b):
+    x, y = luminance(a), luminance(b)
+    return (max(x, y) + 0.05) / (min(x, y) + 0.05)
+
+
+def ink_measure(band, color, tolerance=14):
+    """From a screenshot strip: how many pixels hold [color], and the contrast of that ink against the
+    strip's most common other colour (the screen behind it). Contrast is None when no ink shows."""
+    import numpy
+    mask = (abs(band - numpy.array(color, dtype=numpy.int16)) < tolerance).all(axis=2)
+    count = int(mask.sum())
+    rest = band[~mask].reshape(-1, 3)
+    if not count or not len(rest):
+        return count, None
+    packed = (rest[:, 0].astype(numpy.int64) << 16) | (rest[:, 1].astype(numpy.int64) << 8) | rest[:, 2]
+    values, seen = numpy.unique(packed, return_counts=True)
+    top = int(values[seen.argmax()])
+    screen = (top >> 16 & 255, top >> 8 & 255, top & 255)
+    return count, contrast_ratio(color, screen)
+
+
+def ink_on_screen(name, dark):
+    """White is the explicit pick for a dark screen and black for a light one, so each is only drawn there."""
+    return not ((name == "white" and not dark) or (name == "black" and dark))
+
+
+def ink_passes(count, ratio, minimum=1000):
+    """The ink shows in its own colour and keeps WCAG's 3:1 for graphics against the screen behind it."""
+    return count >= minimum and ratio is not None and ratio >= 3
+
+
+async def check_ink(start, wait_for_screen):
+    import numpy
+    inks = ink_colors()
+    assert {"orange", "yellow", "green", "red", "blue", "purple", "pink", "white", "black"} <= set(inks), inks
+    OUT.mkdir(parents=True, exist_ok=True)
+    original = adb("shell", "cmd", "uimode", "night").decode().strip()
+    height = screen_pixels().shape[0]
+    density = int(adb("shell", "wm", "density").split()[-1]) / 160
+    # SideTest keeps its top 120 dp empty and Settings has a blank title band, so the line has a plain
+    # screen behind it. 1000 is the screen height.
+    line_y = 90
+
+    async def stripe(name, color, y):
+        """One horizontal line in [name] (or the default ink when name is None) and the pixels it leaves."""
+        await start("draw", lines=["clear"])
+        await asyncio.sleep(.6)
+        paint = f" color={name}" if name else ""
+        drawn = await start("draw", lines=[f"line 100 {y} 900 {y}{paint} keep"])
+        await asyncio.sleep(1.4)
+        rgb = screen_pixels()
+        pixel_y = round(y * rgb.shape[0] / 1000)
+        pad = round(14 * density)
+        band = rgb[pixel_y - pad:pixel_y + pad, round(.08 * rgb.shape[1]):round(.92 * rgb.shape[1])]
+        return drawn.get("ok"), *ink_measure(band, color)
+
+    async def theme(label, dark, shot_name):
+        adb("shell", "cmd", "uimode", "night", "yes" if dark else "no")
+        await asyncio.sleep(2)
+        if dark:
+            # SideTest is always white, so a dark screen is Android Settings.
+            adb("shell", "am", "start", "-W", "-a", "android.settings.SETTINGS")
+            assert await wait_for_screen(lambda s: "Network" in s or "Settings" in s), "Settings unavailable"
+            assert screen_pixels()[round(.5 * height), 5].max() < 90, "Settings is not dark"
+        else:
+            await open_fixture(wait_for_screen)
+            assert screen_pixels()[round(.5 * height), 5].min() > 200, "SideTest is not light"
+        for name in [None, *sorted(inks)]:
+            if name and not ink_on_screen(name, dark):
+                continue
+            expected = inks[name or "orange"]
+            ok, count, ratio = await stripe(name, expected, line_y)
+            report(ok and ink_passes(count, ratio),
+                   f"{name or 'default'} ink on the {label} screen",
+                   f"rgb={'#%02X%02X%02X' % expected} pixels={count} contrast={'-' if ratio is None else f'{ratio:.2f}'}")
+        # One capture with every ink, to look at.
+        await start("draw", lines=["clear"])
+        await asyncio.sleep(.6)
+        names = [n for n in inks if ink_on_screen(n, dark)]
+        lines = [f"line 100 {200 + 55 * i} 900 {200 + 55 * i} color={n} keep" for i, n in enumerate(names)]
+        await start("draw", lines=lines)
+        await asyncio.sleep(1.4)
+        shot(shot_name)
+        await start("draw", lines=["clear"])
+
+    try:
+        await theme("light", False, "ink-light")
+        await theme("dark", True, "ink-dark")
+    finally:
+        adb("shell", "cmd", "uimode", "night", "yes" if "yes" in original else "no")
 
 
 def set_rotation(quarter):
@@ -1428,6 +1548,12 @@ async def session(ws):
         DONE.set()
 
     ok = lambda r: r.get("ok") is True
+    if CHECK_INK:
+        if not first:
+            raise RuntimeError("Reconnect invalidated ink checks")
+        await check_ink(start, wait_for_screen)
+        await finish_call()
+        return
     if CHECK_TARGETS:
         if not first:
             raise RuntimeError("Reconnect invalidated target checks")
@@ -1692,7 +1818,7 @@ async def main():
     global DONE
     if adb("shell", "getprop", "ro.hardware").strip() != b"ranchu":
         raise RuntimeError("Use a disposable emulator")
-    if (CHECK_MARKS or CHECK_TARGETS) and (not __debug__ or not on_qa_avd()
+    if (CHECK_MARKS or CHECK_TARGETS or CHECK_INK) and (not __debug__ or not on_qa_avd()
                         or adb("shell", "settings", "get", "system", "font_scale").strip() not in (b"1", b"1.0")):
         raise RuntimeError(f"Use {qa_avd()} with assertions enabled and the default font scale")
     OUT.mkdir(parents=True, exist_ok=True)
@@ -1712,7 +1838,7 @@ async def main():
             start_call()
             await asyncio.wait_for(DONE.wait(), 130 if CONFIRM_ONLY else 650)
         finally:
-            if (CONFIRM_ONLY or CHECK_LATE or BENCH_LAUNCH or BENCH_PLANNER or BENCH_CHAIN or CHECK_MARKS or CHECK_TARGETS) and (not DONE.is_set() or not all(results)):
+            if (CONFIRM_ONLY or CHECK_LATE or BENCH_LAUNCH or BENCH_PLANNER or BENCH_CHAIN or CHECK_MARKS or CHECK_TARGETS or CHECK_INK) and (not DONE.is_set() or not all(results)):
                 # Clear any pending prompt before another independent run.
                 adb("shell", "am", "force-stop", "app.jusvoq.android.debug")
             for p in ("8765", "8766"):
@@ -1739,6 +1865,7 @@ if __name__ == "__main__":
     BENCH_CHAIN = args.bench_chain
     CHECK_MARKS = args.check_marks
     CHECK_TARGETS = args.check_targets
+    CHECK_INK = args.check_ink
     DRAWING_OFF = args.drawing_off
     OUT, RTL, CONFIRM_ONLY = args.folder, args.rtl, args.confirm_only
     asyncio.run(main())

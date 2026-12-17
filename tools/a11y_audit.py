@@ -77,6 +77,8 @@ class Node:
     after: str = ""
     merged: bool = False
     hint: str = ""
+    # False for a view marked not important for accessibility: TalkBack never stops on it.
+    important: bool = True
     children: list = field(default_factory=list)
 
     @property
@@ -104,7 +106,8 @@ def parse(xml, package=PKG):
                                   tuple(numbers), any(a.get(k) == "true" for k in ("clickable", "long-clickable", "checkable")),
                                   a.get("enabled") == "true", a.get("scrollable") == "true", parent, window,
                                   a.get("id", ""), a.get("before", ""), a.get("after", ""),
-                                  a.get("screen-reader-focusable") == "true", a.get("hint", "")))
+                                  a.get("screen-reader-focusable") == "true", a.get("hint", ""),
+                                  a.get("important") != "false"))
                 if parent is not None:
                     nodes[parent].children.append(index)
             walk(child, index if index is not None else parent, window)
@@ -183,7 +186,8 @@ def focus_stops(nodes):
     for i in traversal(nodes):
         n = nodes[i]
         inside = any(nodes[a].actionable or nodes[a].merged for a in ancestors(nodes, i))
-        if n.width <= 0 or n.height <= 0:
+        # The call island's 1 px root view is clickable but not important: real TalkBack skips it.
+        if n.width <= 0 or n.height <= 0 or not n.important:
             continue
         if n.actionable or (not inside and (n.merged or n.text or n.desc)):
             stops.append(i)
