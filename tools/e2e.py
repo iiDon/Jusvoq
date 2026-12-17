@@ -539,9 +539,18 @@ async def takeover(start, *, fixture=False):
     report("stopped" in (r.get("error") or ""), "a touch stops the agent", r.get("error"))
 
 
+def qa_avd():
+    """The disposable AVD name. Set JUSVOQ_QA_AVD when the local QA emulator has another name."""
+    return os.environ.get("JUSVOQ_QA_AVD", "Jusvoq_QA")
+
+
+def on_qa_avd():
+    return adb("emu", "avd", "name").splitlines()[:1] == [qa_avd().encode()]
+
+
 def launch_events():
     log = adb("logcat", "-d", "-v", "raw", "-s", "JusvoqLaunch:D")
-    return [(kind, int(t)) for kind, t in re.findall(rb"(?m)^(dispatch|commit|probe|ready|settled|checked|skipped) (\d+)\r?$", log)]
+    return [(kind, int(t)) for kind, t in re.findall(rb"(?m)^(dispatch|commit|probe|ready|settled|checked|skipped|returned|watched) (\d+)\r?$", log)]
 
 
 def frame_delay(events, after):
@@ -552,15 +561,62 @@ def frame_delay(events, after):
 
 
 def launch_timings(events, after, watch):
+    """Device-side launch intervals in ms from one attempt's events.
+
+    The launch returns once the screen settles. With handling on, a build that overlaps the
+    late-prompt watch logs ``watched`` when it ends, before or after ``returned``. An older,
+    inline build logs no ``watched``: its next action is allowed as soon as it returns.
+    """
     fresh = [(kind, t) for kind, t in events if t > after and kind != b"commit"]
-    probes = len(fresh) - 4
+    late = (b"returned", b"watched")
+    head = [(kind, t) for kind, t in fresh if kind not in late]
+    tail = fresh[len(head):]
+    allowed_tails = ([b"returned"], [b"returned", b"watched"]) if watch else ([b"returned"],)
+    probes = len(head) - 4
     expected = [b"dispatch"] + [b"probe"] * probes + [b"ready", b"settled", b"checked" if watch else b"skipped"]
-    if probes < 1 or [kind for kind, _ in fresh] != expected:
+    if (probes < 1 or fresh[:len(head)] != head or [kind for kind, _ in head] != expected
+            or sorted(kind for kind, _ in tail) not in allowed_tails):
         raise RuntimeError("Missing, ambiguous or mismatched launch observation")
-    times = [t for _, t in fresh]
-    if times != sorted(times) or times[0] >= times[-3] or times[-3] >= times[-2]:
+    times = [t for _, t in head]
+    at = dict(tail)
+    if (times != sorted(times) or times[0] >= times[-3] or times[-3] >= times[-2]
+            or at[b"returned"] < times[-1] or at.get(b"watched", times[-1]) < times[-1]):
         raise RuntimeError("Invalid launch event order")
-    return (times[-3] - times[0]) / 1e6, probes, (times[-1] - times[-2]) / 1e6
+    ready = times[-3]
+    allowed = max(0, at.get(b"watched", at[b"returned"]) - at[b"returned"])
+    return {
+        "verified": (ready - times[0]) / 1e6,
+        "probes": probes,
+        "observation": (times[-1] - times[-2]) / 1e6,
+        "ready_to_return": (at[b"returned"] - ready) / 1e6,
+        "return_to_allowed": allowed / 1e6,
+    }
+
+
+async def launch_settled(watch, after, overlapped, tries=30):
+    """Wait until this attempt's events are complete, so none spill into the next attempt.
+
+    Returns whether a ``watched`` event arrived. Polls for about three seconds at most.
+    """
+    kinds = []
+    for _ in range(tries):
+        kinds = [kind for kind, t in launch_events() if t > after]
+        if b"returned" in kinds and (not watch or not overlapped or b"watched" in kinds):
+            break
+        await asyncio.sleep(.1)
+    return b"watched" in kinds
+
+
+async def wait_for_launcher(tries=25):
+    """Home can take well over 0.6 s on a loaded emulator. Poll for about five seconds."""
+    await asyncio.sleep(.3)
+    for _ in range(tries):
+        if re.search(rb"mCurrentFocus=.*[Ll]auncher", adb("shell", "dumpsys", "window")):
+            # A short pause so the launcher's own transition is not charged to the launch.
+            await asyncio.sleep(.3)
+            return True
+        await asyncio.sleep(.2)
+    return False
 
 
 def fixture_notifications_denied():
@@ -632,14 +688,16 @@ async def benchmark_launch(start):
     pid = process()
     context = launch_context()
     times, frames, observations = [], [], []
-    ready, polls = [], []
+    ready, polls, returns, allowed = [], [], [], []
     last_event = 0
+    # Unknown until the warm-up: an older build answers the late prompt inline.
+    overlapped = True
     for i in range(31):
         adb("shell", "input", "keyevent", "KEYCODE_HOME")
-        await asyncio.sleep(.6)
+        launcher = await wait_for_launcher()
         if process() != pid:
             raise RuntimeError("Fixture process restarted")
-        if not re.search(rb"mCurrentFocus=.*[Ll]auncher", adb("shell", "dumpsys", "window")):
+        if not launcher:
             raise RuntimeError("Expected the emulator launcher before opening the fixture")
         # A previous attempt can still submit a frame while returning home.
         previous = max((t for _, t in launch_events()), default=0)
@@ -658,21 +716,25 @@ async def benchmark_launch(start):
         require_fixture()
         if process() != pid:
             raise RuntimeError("Cold start during measured launch")
+        seen = await launch_settled(watch, previous, overlapped)
+        if not i:
+            overlapped = seen
         if i:
             events = launch_events()
             frame = frame_delay(events, previous)
-            verified, probes, observation = launch_timings(events, previous, watch)
+            timing = launch_timings(events, previous, watch)
             last_event = max(t for _, t in events)
             times.append(elapsed)
             frames.append(frame)
-            observations.append(observation)
-            ready.append(verified)
-            polls.append(probes)
-    ready.sort()
-    polls.sort()
-    frames.sort()
-    observations.sort()
-    times.sort()
+            observations.append(timing["observation"])
+            ready.append(timing["verified"])
+            polls.append(timing["probes"])
+            returns.append(timing["ready_to_return"])
+            allowed.append(timing["return_to_allowed"])
+        else:
+            last_event = max((t for _, t in launch_events()), default=last_event)
+    for series in (ready, polls, frames, observations, times, returns, allowed):
+        series.sort()
     stats = f"API={sdk} build={version[1].decode()} watch={watch} n={len(times)} failures={30-len(times)}"
     if times:
         p95 = times[math.ceil(len(times)*.95)-1]
@@ -681,6 +743,10 @@ async def benchmark_launch(start):
                   f" dispatch_to_frame_p95={frames[math.ceil(len(frames)*.95)-1]:.1f}ms")
         stats += (f" observation_p50={observations[math.ceil(len(observations)*.5)-1]:.1f}ms"
                   f" observation_p95={observations[math.ceil(len(observations)*.95)-1]:.1f}ms")
+        stats += (f" ready_to_return_p50={returns[math.ceil(len(returns)*.5)-1]:.1f}ms"
+                  f" ready_to_return_p95={returns[math.ceil(len(returns)*.95)-1]:.1f}ms"
+                  f" return_to_allowed_p50={allowed[math.ceil(len(allowed)*.5)-1]:.1f}ms"
+                  f" return_to_allowed_p95={allowed[math.ceil(len(allowed)*.95)-1]:.1f}ms")
         for q in (50, 95):
             index = math.ceil(len(times) * q / 100) - 1
             stats += f" verified_p{q}={ready[index]:.1f}ms probes_p{q}={polls[index]}"
@@ -1278,10 +1344,9 @@ async def main():
     global DONE
     if adb("shell", "getprop", "ro.hardware").strip() != b"ranchu":
         raise RuntimeError("Use a disposable emulator")
-    qa = os.environ.get("JUSVOQ_QA_AVD", "Jusvoq_QA").encode()
-    if (CHECK_MARKS or CHECK_TARGETS) and (not __debug__ or adb("emu", "avd", "name").splitlines()[:1] != [qa]
+    if (CHECK_MARKS or CHECK_TARGETS) and (not __debug__ or not on_qa_avd()
                         or adb("shell", "settings", "get", "system", "font_scale").strip() not in (b"1", b"1.0")):
-        raise RuntimeError(f"Use {qa.decode()} with assertions enabled and the default font scale")
+        raise RuntimeError(f"Use {qa_avd()} with assertions enabled and the default font scale")
     OUT.mkdir(parents=True, exist_ok=True)
     DONE = asyncio.Event()
     threading.Thread(target=ThreadingHTTPServer(("127.0.0.1", 28766), Rest).serve_forever, daemon=True).start()

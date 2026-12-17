@@ -366,6 +366,7 @@ class PhoneControl : AccessibilityService() {
             ?: throw ActionFailed("$label cannot be opened")
         val benchmark = BuildConfig.DEBUG && Build.HARDWARE == "ranchu" && target == "app.jusvoq.fixture"
         if (benchmark) {
+            launchReturn = true
             android.util.Log.d("JusvoqLaunch", "dispatch ${SystemClock.elapsedRealtimeNanos()}")
         }
         startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
@@ -410,6 +411,15 @@ class PhoneControl : AccessibilityService() {
         if (rootInActiveWindow?.packageName != target && reader.read().app != target)
             throw ActionFailed("Started $label, but it did not come to the foreground. Inspect the screen.")
         return "opened $label"
+    }
+
+    // Debug benchmark only: set by a fixture launch, consumed when its tool response is ready.
+    @Volatile private var launchReturn = false
+
+    internal fun noteLaunchReturn() {
+        if (!launchReturn) return
+        launchReturn = false
+        android.util.Log.d("JusvoqLaunch", "returned ${SystemClock.elapsedRealtimeNanos()}")
     }
 
     private fun launcherEntries() = if (Call.active && Call.access.readOnly) emptyList() else packageManager

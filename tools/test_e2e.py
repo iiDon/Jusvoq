@@ -301,16 +301,47 @@ class LaunchBenchmarkTest(unittest.IsolatedAsyncioTestCase):
 
     def test_launch_requires_verified_content_and_the_requested_branch(self):
         events = [(b"dispatch", 100), (b"probe", 110), (b"commit", 120),
-                  (b"probe", 150), (b"ready", 2000100), (b"settled", 3000000), (b"checked", 15000000)]
-        self.assertEqual((2, 2, 12), e2e.launch_timings(events, 90, True))
-        self.assertEqual((2, 2, 0), e2e.launch_timings(events[:-1] + [(b"skipped", 3000000)], 90, False))
-        for bad in [events[:-1], events + events, events[:-1] + [(b"checked", 200)],
+                  (b"probe", 150), (b"ready", 2000100), (b"settled", 3000000), (b"checked", 15000000),
+                  (b"returned", 20000100)]
+        timing = e2e.launch_timings(events, 90, True)
+        self.assertEqual((2, 2, 12, 18, 0), (timing["verified"], timing["probes"], timing["observation"],
+                                             timing["ready_to_return"], timing["return_to_allowed"]))
+        skipped = events[:-2] + [(b"skipped", 3000000), events[-1]]
+        self.assertEqual(0, e2e.launch_timings(skipped, 90, False)["observation"])
+        for bad in [events[:-1], events[:-2] + events[-1:], events + events, events[:-2] + [(b"checked", 200)] + events[-1:],
                     events[:1] + events[4:], events[:4] + events[5:], events[:5] + events[4:],
-                    events[:4] + [(b"ready", 125)] + events[5:]]:
+                    events[:4] + [(b"ready", 125)] + events[5:], events + [(b"returned", 20000200)],
+                    events[:-2] + [events[-1], events[-2]], events[:-1] + [(b"returned", 14000000)]]:
             with self.assertRaises(RuntimeError):
                 e2e.launch_timings(bad, 90, True)
         with self.assertRaises(RuntimeError):
             e2e.launch_timings(events, 90, False)
+
+    def test_overlapped_watch_reports_the_wait_before_the_next_action(self):
+        head = [(b"dispatch", 100), (b"probe", 110), (b"ready", 2000100), (b"settled", 3000000),
+                (b"checked", 4000000)]
+        # The watch can end before or after the response with its screen read.
+        later = e2e.launch_timings(head + [(b"returned", 10000100), (b"watched", 500000100)], 90, True)
+        self.assertEqual((8, 490), (later["ready_to_return"], later["return_to_allowed"]))
+        earlier = e2e.launch_timings(head + [(b"watched", 6000100), (b"returned", 10000100)], 90, True)
+        self.assertEqual(0, earlier["return_to_allowed"])
+        for bad in [head + [(b"watched", 6000100)], head + [(b"returned", 10000100), (b"watched", 3500000)],
+                    head + [(b"returned", 10000100), (b"watched", 6000100), (b"watched", 7000100)]]:
+            with self.assertRaises(RuntimeError):
+                e2e.launch_timings(bad, 90, True)
+        with self.assertRaises(RuntimeError):
+            e2e.launch_timings(head[:-1] + [(b"skipped", 4000000), (b"returned", 10000100), (b"watched", 11000100)],
+                               90, False)
+
+    async def test_launcher_wait_polls_instead_of_a_fixed_pause(self):
+        focus = [b"mCurrentFocus=Window{1 u0 app.jusvoq.fixture/.Main}"] * 4 + [b"mCurrentFocus=Launcher"]
+        with patch.object(e2e, "adb", lambda *args: focus.pop(0)), \
+                patch.object(e2e.asyncio, "sleep", AsyncMock()):
+            self.assertTrue(await e2e.wait_for_launcher())
+        self.assertEqual([], focus)
+        with patch.object(e2e, "adb", lambda *args: b"mCurrentFocus=Other"), \
+                patch.object(e2e.asyncio, "sleep", AsyncMock()):
+            self.assertFalse(await e2e.wait_for_launcher(tries=3))
 
     def fixture(self, *args):
         command = " ".join(args)
@@ -340,29 +371,41 @@ class LaunchBenchmarkTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_excludes_warmup_and_counts_wrong_destinations(self):
         good = {"ok": True, "screen": "Stores"}
-        launch = AsyncMock(side_effect=[good, {"ok": True, "screen": "Home"}] + [good]*29)
-        old = [(b"commit", 90)]
-        current = old + [(b"dispatch", 100), (b"probe", 120), (b"ready", 3000100),
-                         (b"commit", 4000100), (b"settled", 5000000), (b"checked", 17000000)]
-        # A failed attempt submits a late frame. Every measured launch has a new timestamp range.
-        log = [[], []]
-        for i in range(29):
-            for snapshot in (old, current):
-                log.append([(kind, t + i * 20000000) for kind, t in snapshot])
-        with patch.object(e2e, "launch_events", side_effect=log), \
+        attempts = []
+
+        async def launch(*args, **kwargs):
+            attempts.append(len(attempts))
+            return {"ok": True, "screen": "Home"} if len(attempts) == 2 else good
+
+        def events():
+            # Each attempt has its own timestamp range. A failed attempt submits no timing evidence.
+            log = [(b"commit", 90)]
+            for i, _ in enumerate(attempts):
+                if i == 1:
+                    continue
+                base = i * 20000000
+                log += [(kind, t + base) for kind, t in [
+                    (b"dispatch", 100), (b"probe", 120), (b"ready", 3000100), (b"commit", 4000100),
+                    (b"settled", 5000000), (b"checked", 17000000), (b"returned", 18000100),
+                    (b"watched", 19000100)]]
+            return log
+
+        with patch.object(e2e, "launch_events", events), \
                 patch.object(e2e, "adb", self.fixture), \
                 patch.object(e2e, "require_fixture"), \
                 patch.object(e2e.asyncio, "sleep", AsyncMock()), patch.object(e2e, "report") as report:
             await e2e.benchmark_launch(launch)
-        self.assertEqual(31, launch.await_count)
+        self.assertEqual(31, len(attempts))
         self.assertFalse(report.call_args.args[0])
         self.assertIn("watch=True n=29 failures=1", report.call_args.args[2])
         self.assertIn("observation_p95=12.0ms", report.call_args.args[2])
+        self.assertIn("ready_to_return_p95=15.0ms return_to_allowed_p50=1.0ms", report.call_args.args[2])
         self.assertIn("verified_p95=3.0ms probes_p95=1", report.call_args.args[2])
 
     async def test_lost_launch_log_stops_before_dispatch(self):
         launch = AsyncMock(return_value={"ok": True, "screen": "Stores"})
-        with patch.object(e2e, "launch_events", side_effect=[[(b"commit", 90)], []]), \
+        logs = [[(b"commit", 90)]]
+        with patch.object(e2e, "launch_events", lambda: logs.pop() if logs else []), \
                 patch.object(e2e, "adb", self.fixture), patch.object(e2e, "require_fixture"), \
                 patch.object(e2e.asyncio, "sleep", AsyncMock()):
             with self.assertRaisesRegex(RuntimeError, "lost previous evidence"):
@@ -400,6 +443,36 @@ class LaunchBenchmarkTest(unittest.IsolatedAsyncioTestCase):
             with self.assertRaisesRegex(RuntimeError, "permission change"):
                 await e2e.benchmark_launch(launch)
         self.assertEqual(1, launch.await_count)
+
+
+class QaAvdTest(unittest.TestCase):
+    def test_every_emulator_script_honours_the_qa_avd_name(self):
+        import private_chat_e2e
+        import read_only_e2e
+        import speech_replay
+        for env, name, expected in [({}, b"Jusvoq_QA\r\nOK", True), ({}, b"Pixel_9_Pro\nOK", False),
+                                    ({"JUSVOQ_QA_AVD": "Pixel_9_Pro"}, b"Pixel_9_Pro\nOK", True),
+                                    ({"JUSVOQ_QA_AVD": "Pixel_9_Pro"}, b"Jusvoq_QA\nOK", False)]:
+            with patch.dict(e2e.os.environ, env, clear=False), patch.object(e2e, "adb", Mock(return_value=name)):
+                if not env:
+                    e2e.os.environ.pop("JUSVOQ_QA_AVD", None)
+                self.assertEqual(expected, e2e.on_qa_avd())
+                for module in (private_chat_e2e, read_only_e2e, speech_replay):
+                    self.assertIs(e2e.on_qa_avd, module.on_qa_avd)
+        for script in ("e2e.py", "private_chat_e2e.py", "read_only_e2e.py", "speech_replay.py"):
+            source = (Path(__file__).parent / script).read_text(encoding="utf-8")
+            self.assertNotIn('b"Jusvoq_QA"', source, script)
+
+    def test_replay_rejects_another_avd_by_its_configured_name(self):
+        import speech_replay
+
+        def device(*args):
+            return {"ro.hardware": b"ranchu", "name": b"Jusvoq_QA\nOK"}.get(args[-1], b"")
+
+        with patch.dict(e2e.os.environ, {"JUSVOQ_QA_AVD": "Pixel_9_Pro"}), \
+                patch.object(e2e, "adb", device), patch.object(speech_replay, "adb", device):
+            with self.assertRaisesRegex(RuntimeError, "Pixel_9_Pro API 37"):
+                speech_replay.require_emulator()
 
 
 class ConfirmationTest(unittest.TestCase):

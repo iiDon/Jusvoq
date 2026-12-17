@@ -227,6 +227,7 @@ internal class Agent(
 
     private suspend fun act(lines: List<String>): JSONObject =
         actionBatch(lines, screen = ::look) { execute(it) }
+            .also { if (BuildConfig.DEBUG) PhoneControl.instance?.noteLaunchReturn() }
 
     /** Every line is checked before the first one is drawn, so a drawing is never left half done. */
     private suspend fun draw(lines: List<String>): JSONObject {

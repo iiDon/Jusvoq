@@ -8,6 +8,7 @@
 For keyboard, restrict the session to Jusvoq fixture and enable the software
 keyboard on the dedicated Jusvoq_QA emulator. No typing is required. For split,
 restrict to Android Settings on Jusvoq_QA and install the matching SideTest build.
+Set JUSVOQ_QA_AVD to use another disposable AVD name.
 
 Uses the local Live fixture and the inert SideTest app described in tools/e2e.py.
 Never prints screen text or records microphone data.
@@ -16,7 +17,7 @@ import argparse
 import asyncio
 import json
 
-from e2e import adb, start_call
+from e2e import adb, on_qa_avd, qa_avd, start_call
 from websockets.asyncio.server import serve
 
 
@@ -234,8 +235,8 @@ async def main(mode):
         raise RuntimeError("Assertions must be enabled")
     if adb("shell", "getprop", "ro.hardware").strip() != b"ranchu":
         raise RuntimeError("Use a disposable emulator")
-    if mode in ("keyboard", "split") and adb("emu", "avd", "name").splitlines()[:1] != [b"Jusvoq_QA"]:
-        raise RuntimeError("Select the disposable Jusvoq_QA emulator")
+    if mode in ("keyboard", "split") and not on_qa_avd():
+        raise RuntimeError(f"Select the disposable {qa_avd()} emulator")
     if not adb("shell", "pm", "path", "app.jusvoq.fixture").strip():
         raise RuntimeError("Install SideTest first")
     before = memory_state()
