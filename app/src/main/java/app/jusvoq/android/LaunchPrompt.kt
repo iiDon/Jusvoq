@@ -36,39 +36,44 @@ internal class LaunchWindow(start: Long, firstContent: Long? = null) {
     fun pollDelay(now: Long) = (pollUntil - now).coerceIn(0L, 75L)
 }
 
-// Only called inline from openApp. No background listener or general permission-click tool.
-internal suspend fun PhoneControl.handleLaunchPrompt(label: String, target: String, window: LaunchWindow) {
-    val prefs = Prefs(this)
-    while (window.open(SystemClock.uptimeMillis()) && Call.active && !prefs.guide &&
-        prefs.autoAllowNotifications && !isLocked()) {
-        val root = rootInActiveWindow ?: return
-        val owner = root.packageName?.toString() ?: return
-        if (owner == target) {
-            val wait = window.pollDelay(SystemClock.uptimeMillis())
-            if (wait == 0L) return
-            delay(wait)
-            continue
-        }
-        if (!isController(owner)) return
-        if (verifiedButton(root, owner, label) == null) return
-        val behind = windows.filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
-            .sortedByDescending { it.layer }.mapNotNull { it.root?.packageName?.toString() }
-            .firstOrNull { it != owner }
-        if (behind != target || !notificationPending(target)) return
-        // The controller can reuse one window and button for successive permissions.
-        val fresh = rootInActiveWindow ?: return
-        if (fresh.windowId != root.windowId || fresh.packageName != owner || !fresh.refresh()) return
-        val button = verifiedButton(fresh, owner, label) ?: return
-        currentCoroutineContext().ensureActive()
-        if (!Call.active || prefs.guide || !prefs.autoAllowNotifications || isLocked() ||
-            !window.open(SystemClock.uptimeMillis()) || !notificationPending(target)) return
-        if (button.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
-            repeat(20) {
-                delay(60)
-                if (rootInActiveWindow?.packageName == target && !notificationPending(target)) return
+/** The Android side of the late-prompt watch, bound to the session that launched the app. */
+internal class PromptScreen(
+    private val control: PhoneControl, private val label: String, private val target: String,
+    private val session: SessionAccess,
+) : LaunchScreen {
+    private val prefs = Prefs(control)
+
+    override fun now() = SystemClock.uptimeMillis()
+    override suspend fun sleep(ms: Long) = delay(ms)
+    override fun live() = Call.active && Call.access === session && !control.isLocked()
+    override fun permitted() = live() && !prefs.guide && prefs.autoAllowNotifications
+    override fun front() = control.rootInActiveWindow?.packageName?.toString()
+
+    override suspend fun allow(window: LaunchWindow, touch: (() -> Boolean) -> Boolean) {
+        with(control) {
+            val root = rootInActiveWindow ?: return
+            val owner = root.packageName?.toString() ?: return
+            if (!isController(owner) || verifiedButton(root, owner, label) == null) return
+            val behind = windows.filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
+                .sortedByDescending { it.layer }.mapNotNull { it.root?.packageName?.toString() }
+                .firstOrNull { it != owner }
+            if (behind != target || !notificationPending(target)) return
+            // The controller can reuse one window and button for successive permissions.
+            val fresh = rootInActiveWindow ?: return
+            if (fresh.windowId != root.windowId || fresh.packageName != owner || !fresh.refresh()) return
+            val button = verifiedButton(fresh, owner, label) ?: return
+            currentCoroutineContext().ensureActive()
+            val clicked = touch {
+                permitted() && window.open(now()) && notificationPending(target) &&
+                    button.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            }
+            if (clicked) {
+                repeat(20) {
+                    delay(60)
+                    if (rootInActiveWindow?.packageName == target && !notificationPending(target)) return
+                }
             }
         }
-        return
     }
 }
 

@@ -279,6 +279,7 @@ class CallService : Service() {
         }
         if (m.userText.isNotEmpty()) {
             pendingEnd.correct()
+            LaunchWatch.cancelCurrent()
             Call.transcript(true, m.userText)
         }
         if (!Call.state.value.silent && m.agentText.isNotEmpty()) Call.transcript(false, m.agentText)
@@ -385,6 +386,7 @@ class CallService : Service() {
     }
 
     private fun stopActions() {
+        LaunchWatch.cancelCurrent()
         agent.stop()
         chat?.stop()
         jobs.values.forEach { it.cancel() }
@@ -392,6 +394,8 @@ class CallService : Service() {
 
     /** Your input wins: a touch on the screen while the agent acts stops it. */
     private fun takeover() {
+        // Before the early return: a watch can outlive the tool that started it.
+        LaunchWatch.cancelCurrent()
         pendingEnd.correct()
         speech?.interrupt()
         if (jobs.isEmpty() && !agent.planning && chat?.busy != true) return
@@ -452,6 +456,8 @@ class CallService : Service() {
     private fun phase(p: Phase) = Call.update { if (it.phase == Phase.Idle) it else it.copy(phase = p) }
 
     private fun finish(error: String) {
+        // Ending the call stops a late-prompt watch before anything else.
+        LaunchWatch.cancelCurrent()
         if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) {
             main.post { finish(error) }
             return
@@ -528,6 +534,7 @@ class CallService : Service() {
         fun ask(text: String) {
             if (!Call.active || text.isBlank()) return
             running?.pendingEnd?.correct()
+            LaunchWatch.cancelCurrent()
             running?.speech?.interrupt()
             val c = running?.chat
             if (c != null) c.ask(text) else if (running?.socket?.send(LiveProtocol.text(text)) == true) {
