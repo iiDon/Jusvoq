@@ -91,6 +91,7 @@ internal fun pickerDescription(name: String, value: String) =
 private fun Modifier.pickerButton(description: String, actionLabel: String, open: () -> Unit) = clearAndSetSemantics {
     role = Role.Button
     contentDescription = description
+    role = Role.Button
     onClick(label = actionLabel) { open(); true }
 }
 
