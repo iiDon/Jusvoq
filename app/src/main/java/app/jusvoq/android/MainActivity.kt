@@ -294,7 +294,7 @@ private fun Home(state: CallState, server: String?, resumes: Int, p: Prefs, lang
             }
             Spacer(Modifier.height(20.dp))
             Spacer(Modifier.weight(1.25f))
-            if (state.error.isNotBlank()) ErrorPanel(state.error)
+            if (state.error.isNotBlank()) ErrorPanel(tr(state.error.en, state.error.ar))
             Surface(onClick = { profiles = true }, modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(24.dp), color = colors.surface,
                 border = BorderStroke(1.dp, colors.onBackground.copy(alpha = .065f))) {
@@ -512,7 +512,7 @@ private fun Session(s: CallState, p: Prefs) {
                     }
                 }
             }
-            if (s.error.isNotBlank()) ErrorPanel(s.error)
+            if (s.error.isNotBlank()) ErrorPanel(tr(s.error.en, s.error.ar))
             TextField(draft, { draft = it }, Modifier.fillMaxWidth(), maxLines = if (compact) 1 else 3,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                 keyboardActions = KeyboardActions(onSend = { send() }),
