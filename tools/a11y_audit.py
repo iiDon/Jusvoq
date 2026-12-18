@@ -5,9 +5,11 @@
 
 Visits setup, the ready home screen, the profile picker, settings with advanced
 settings and the model picker, an active call (listening and working) and the
-call error panel, in English and Arabic. Each screen is checked in four
+call error panel, in English and Arabic. By default each screen is checked in four
 configurations: default, 200% font at 320 dp wide, 200% font in landscape at
-320 dp high, and dark mode with animator scales 0.
+320 dp high, and dark mode with animator scales 0. Pick others with --config:
+landscape, compact (320 dp wide) and large (200% font at full width) isolate
+one change each.
 
 From node bounds and the display density it counts:
   * actionable nodes smaller than 48 x 48 dp (nodes cut by a scroll edge are skipped),
@@ -16,7 +18,8 @@ From node bounds and the display density it counts:
     within a row, in node traversal order,
   * text that leaves its parent or the window, collapses to nothing, is squeezed
     to a few letters per line, or overlaps other text,
-  * Arabic text with a Latin model or host identifier outside a Unicode isolate.
+  * Arabic text with a Latin model or host identifier outside a Unicode isolate,
+  * Arabic app text on an English screen, such as a message kept from before a language switch.
 TalkBack speech is not checked. Content and keys are synthetic: the call uses a
 local mock server, as in e2e.py.
 
@@ -57,7 +60,12 @@ CONFIGS = {
     "large-compact": dict(font="2.0", compact=True, rotation=0, dark=False, motion="1"),
     "large-landscape": dict(font="2.0", compact=True, rotation=1, dark=False, motion="1"),
     "dark-still": dict(font="1.0", compact=False, rotation=0, dark=True, motion="0"),
+    # One change each, for --config: they are not in the default run.
+    "landscape": dict(font="1.0", compact=False, rotation=1, dark=False, motion="1"),
+    "compact": dict(font="1.0", compact=True, rotation=0, dark=False, motion="1"),
+    "large": dict(font="2.0", compact=False, rotation=0, dark=False, motion="1"),
 }
+DEFAULT_RUN = ("default", "large-compact", "large-landscape", "dark-still")
 
 
 @dataclass
@@ -255,6 +263,17 @@ def bidi_breaks(text, transcript=()):
     return IDENTIFIER.findall(bare)
 
 
+# The language switch names the other language on purpose.
+OTHER_LANGUAGE = {"العربية"}
+
+
+def language_breaks(texts, rtl, transcript=()):
+    """App text on an English screen must be English. The model transcript may be in any language."""
+    if rtl:
+        return []
+    return [t for t in texts if ARABIC.search(t) and t.strip() not in OTHER_LANGUAGE and t not in transcript]
+
+
 def audit(xml, density, rtl, transcript=()):
     nodes = parse(xml)
     if not nodes:
@@ -266,6 +285,7 @@ def audit(xml, density, rtl, transcript=()):
         "order": order_breaks(nodes, rtl, screen),
         "text": text_breaks(nodes, screen),
         "bidi": [(n.text, ids) for n in nodes if (ids := bidi_breaks(n.text, transcript))],
+        "language": language_breaks([n.text or n.desc for n in nodes], rtl, transcript),
         "stops": len(focus_stops(nodes)),
         "actionable": sum(n.actionable and n.enabled for n in nodes),
         "texts": [n.text for n in nodes if n.text],
@@ -285,15 +305,19 @@ def shell(*a):
 def dump():
     """Jusvoq's own windows from its debug accessibility service. uiautomator dump would unbind
     that service, which resets setup readiness and ends a running call."""
-    for _ in range(4):
+    seen = b""
+    # A service rebind after TalkBack is switched off, or an adb server restart, can take seconds.
+    for _ in range(12):
         out = adb("shell", "am", "broadcast", "-a", "app.jusvoq.android.ASK", "-p", PKG, "--ez", "tree", "true")
         found = re.search(rb'result=1, data="([A-Za-z0-9+/=]+)"', out)
+        seen = out[-120:]
         if found:
             xml = base64.b64decode(found[1]).decode("utf-8")
             if PKG in xml:
                 return xml
-        time.sleep(1)
-    raise RuntimeError("UI dump failed")
+            seen = " ".join(sorted(set(re.findall(r'package="([^"]+)"', xml)))).encode()
+        time.sleep(1 if out else 3)
+    raise RuntimeError("UI dump failed: " + (seen.decode("utf-8", "replace") or "no Jusvoq window"))
 
 
 def density():
@@ -322,17 +346,26 @@ def swipe(up=True):
     """Drag inside the largest scroll container, so a fixed header or footer never takes the gesture."""
     nodes = parse(dump())
     scrolls = [n for n in nodes if n.scrollable and n.width > 0 and n.height > 0]
+    # The whole screen, not nodes[0]: during a call that is the 1 px island at the top edge.
+    height = max(n.bounds[3] for n in nodes)
     if scrolls:
         l, t, r, b = max(scrolls, key=lambda n: n.width * n.height).bounds
     else:
-        l, t, r, b = 0, 0, *nodes[0].bounds[2:]
-    x, low, high = (l + r) // 2, t + (b - t) * 9 // 10, t + (b - t) // 10
+        l, t, r, b = 0, 0, max(n.bounds[2] for n in nodes), height
+    # A drag that starts near the top edge opens the notification shade instead of scrolling.
+    x, low, high = (l + r) // 2, t + (b - t) * 9 // 10, max(t + (b - t) // 10, height // 6)
     y = (low, high) if up else (high, low)
     adb("shell", "input", "swipe", str(x), str(y[0]), str(x), str(y[1]), "500")
     time.sleep(1)
 
 def tap_text(*names, wait=1.5, scroll=0, up=True):
     point = find(dump(), lambda s: s in names, whole=scroll > 0)
+    for _ in range(3):
+        # Just after a rotation or font change the activity is rebuilt and its tree is briefly empty.
+        if point is not None:
+            break
+        time.sleep(1)
+        point = find(dump(), lambda s: s in names, whole=scroll > 0)
     for _ in range(scroll):
         if point is not None:
             break
@@ -352,15 +385,22 @@ def ensure_service():
 
 
 def leave_settings():
-    for _ in range(3):
+    for _ in range(6):
         xml = dump()
         if 'content-desc="Settings"' in xml or 'content-desc="الإعدادات"' in xml:
             return
         point = find(xml, lambda s: s in ("Discard", "تجاهل", "Cancel", "إلغاء", "Close", "إغلاق"))
         if point:
             adb("shell", "input", "tap", *map(str, point))
-        else:
-            adb("shell", "input", "keyevent", "4")
+            time.sleep(1.2)
+            continue
+        if any(n.scrollable for n in parse(xml)):
+            # In landscape or at a large font the header with the Settings button scrolls away;
+            # Back there would close the app.
+            swipe(up=False)
+            if dump() != xml:
+                continue
+        adb("shell", "input", "keyevent", "4")
         time.sleep(1.2)
 
 
@@ -368,6 +408,12 @@ def launch(ws=None):
     extra = ["--es", "ws", ws] if ws else []
     adb("shell", "am", "start", "-W", "-n", ACTIVITY, *extra)
     time.sleep(2.5)
+    # During a call the 1 px island window is always there; wait for the activity's own window,
+    # which can lag after a rotation or font change.
+    for _ in range(10):
+        if any(n.width > 1 and n.height > 1 and (n.text or n.desc) for n in parse(dump())):
+            return
+        time.sleep(1)
 
 
 def set_language(lang):
@@ -476,10 +522,21 @@ def visit(lang, mock, record):
         if after == before:
             break
         record("advanced", after)
-    for _ in range(page + 1):
+    # Back to the very top, where the model row is: Advanced settings opened mid-page, so as many
+    # pages up as down stops short of it in landscape and at 200% font.
+    for _ in range(page + 40):
+        before = dump()
         swipe(up=False)
+        if dump() == before:
+            break
     # Mixed direction: English model IDs listed inside the Arabic picker.
     point = find(dump(), lambda s: "\u2066" in s, whole=True)
+    for _ in range(6):
+        # At 200% font in landscape the list shows about one row; the model row is below it.
+        if point:
+            break
+        swipe()
+        point = find(dump(), lambda s: "\u2066" in s, whole=True)
     if point:
         adb("shell", "input", "tap", *map(str, point))
         time.sleep(1.2)
@@ -515,14 +572,14 @@ def visit(lang, mock, record):
 
 
 def summarize(results):
-    keys = ("targets", "labels", "order", "text", "bidi")
-    print("config           lang screen        pages stops small unlabeled order text bidi")
+    keys = ("targets", "labels", "order", "text", "bidi", "language")
+    print("config           lang screen        pages stops small unlabeled order text bidi language")
     failed = 0
     for (config, lang, screen), pages in results.items():
         counts = {k: len({json.dumps(x, ensure_ascii=False) for p in pages for x in p[k]}) for k in keys}
         failed += sum(counts.values())
         print(f"{config:16} {lang:4} {screen:13} {len(pages):5} {max(p['stops'] for p in pages):5} "
-              + " ".join(f"{counts[k]:>{w}}" for k, w in zip(keys, (5, 9, 5, 4, 4))), flush=True)
+              + " ".join(f"{counts[k]:>{w}}" for k, w in zip(keys, (5, 9, 5, 4, 4, 8))), flush=True)
         for k in keys:
             for item in {json.dumps(x, ensure_ascii=False) for p in pages for x in p[k]}:
                 print("   ", k, item, flush=True)
@@ -545,7 +602,7 @@ def main(argv):
     stop = mock.serve()
     adb("reverse", "tcp:8765", "tcp:28765")
     try:
-        for config in args.config or list(CONFIGS):
+        for config in args.config or DEFAULT_RUN:
             configure(CONFIGS[config])
             for lang in args.lang or ["en", "ar"]:
                 scale = density()
