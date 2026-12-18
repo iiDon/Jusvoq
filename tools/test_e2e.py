@@ -973,6 +973,29 @@ class AccessibilityAuditTest(unittest.TestCase):
         # A dump without the attribute (uiautomator) keeps every node.
         self.assertTrue(a11y_audit.parse(tree((root, [dict(box=(0, 0, 10, 10), id=1, text="x")])))[1].important)
 
+    def test_header_button_cut_by_scroll_content_is_a_small_target(self):
+        # Settings at 200% font, 320 dp wide, 4x density: the Cancel button is 110 x 53 dp, but Compose
+        # cuts its reported bounds at the top of a half-scrolled card drawn over it (110 x 37 dp).
+        root = dict(box=(0, 0, 1280, 2856), id=0)
+        label = dict(box=(808, 272, 1152, 420), id=2, text="Cancel")
+
+        def settings(bottom):
+            cancel = (dict(box=(760, 240, 1200, bottom), id=1, clickable="true"), [label])
+            return a11y_audit.audit(tree((root, [cancel])), 4, rtl=False)["targets"]
+        self.assertEqual(settings(388), [("Cancel", 110, 37)])
+        self.assertEqual(settings(452), [])
+
+    def test_picker_row_with_its_text_scrolled_out_needs_its_own_label(self):
+        # The title is fully above the scroll edge, so Compose leaves it out and only an unnamed
+        # sliver of the row remains. A description on the row itself keeps the label.
+        scroll = dict(box=(80, 484, 1200, 2224), id=0, scrollable="true")
+        sliver = dict(box=(152, 388, 1128, 536), id=1, clickable="true", **{"class": "android.view.View"})
+        root = dict(box=(0, 0, 1280, 2856), id=9)
+        bare = a11y_audit.audit(tree((root, [(scroll, [sliver])])), 4, rtl=False)
+        self.assertEqual(bare["labels"], [(152, 388, 1128, 536)])
+        named = dict(sliver, **{"content-desc": "Planner model, Gemini 3.5 Flash Lite"})
+        self.assertEqual(a11y_audit.audit(tree((root, [(scroll, [named])])), 4, rtl=False)["labels"], [])
+
     def test_empty_field_is_labelled_by_its_hint(self):
         root = dict(box=(0, 0, 1280, 2856), id=0)
         field = dict(box=(100, 600, 1100, 824), id=1, clickable="true", **{"class": "android.widget.EditText"})
