@@ -24,11 +24,15 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.isTraversalGroup
+import androidx.compose.ui.semantics.traversalIndex
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
@@ -75,10 +79,20 @@ internal fun displayIdentifier(value: String) = "\u2066${value.withoutDirectionC
 // Unlike a model identifier, a saved profile name may start in either direction.
 internal fun Profile.deletionLabel() = "\u2068${name.withoutDirectionControls()}\u2069"
 
-private fun Modifier.pickerButton(actionLabel: String) = semantics {
+/** What a picker row says: its name, then its value. Blank parts are left out. */
+internal fun pickerDescription(name: String, value: String) =
+    listOf(name, value).filter { it.isNotBlank() }.joinToString(", ")
+
+/**
+ * One focus stop for a picker row, with its label set here instead of merged from the text inside.
+ * When a row is scrolled almost out of view Compose drops the hidden text, which left the sliver
+ * that was still on screen with no label.
+ */
+private fun Modifier.pickerButton(description: String, actionLabel: String, open: () -> Unit) = clearAndSetSemantics {
     role = Role.Button
-    // Surface supplies the click action and merges the visible name and value.
-    onClick(label = actionLabel, action = null)
+    contentDescription = description
+    role = Role.Button
+    onClick(label = actionLabel) { open(); true }
 }
 
 /**
@@ -108,6 +122,9 @@ private fun PickerRow(avatar: (@Composable () -> Unit)? = null, body: @Composabl
         }
     }
 }
+
+/** The smallest touch target for a button, at any font scale. */
+private val MIN_TARGET = 48.dp
 
 private val workspace = Regex("[a-zA-Z0-9][a-zA-Z0-9-]{0,61}[a-zA-Z0-9]")
 
@@ -292,14 +309,19 @@ internal fun PreferencesScreen(p: Prefs, close: () -> Unit) {
         confirmButton = { TextButton(close) { Text(tr("Discard", "تجاهل"), color = colors.error) } },
         dismissButton = { TextButton({ discard = false }) { Text(tr("Keep editing", "متابعة التعديل")) } })
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        // Above the scroll area in z-order: Compose cuts a node's reported bounds by whatever is drawn
+        // over it, and a half-scrolled card reports bounds that reach under this header. The traversal
+        // index keeps the header first in reading order.
+        Row(Modifier.zIndex(1f).semantics { isTraversalGroup = true; traversalIndex = -1f }
+            .fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(tr("Settings", "الإعدادات"), Modifier.weight(1f), fontWeight = FontWeight.Bold, fontSize = 25.sp)
-            TextButton({ back() }) { Text(tr("Cancel", "إلغاء")) }
+            TextButton({ back() }, Modifier.heightIn(min = MIN_TARGET)) { Text(tr("Cancel", "إلغاء")) }
         }
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Group(tr("Connection", "الاتصال")) {
                 Surface(onClick = { menu = true },
-                    modifier = Modifier.pickerButton(tr("Change provider", "تغيير المزوّد")),
+                    modifier = Modifier.pickerButton(pickerDescription(service.title(), service.detail()),
+                        tr("Change provider", "تغيير المزوّد")) { menu = true },
                     shape = RoundedCornerShape(18.dp), color = colors.background) {
                     PickerRow(avatar = {
                         Surface(shape = CircleShape, color = colors.secondaryContainer) {
@@ -646,17 +668,19 @@ private fun ModelPicker(service: ProviderPreset, role: ModelRole, profile: Profi
     var open by remember(service, role) { mutableStateOf(false) }
     var manual by remember(service, role) { mutableStateOf(false) }
     var draft by remember(service, role, current) { mutableStateOf(current) }
-    Surface(onClick = {
+    val model = selected?.label ?: current
+    val shown = if (model.isBlank()) tr("Enter model ID", "أدخل معرّف النموذج") else displayIdentifier(model)
+    val show = {
         draft = current
         manual = choices.isEmpty()
         open = true
-    }, modifier = Modifier.pickerButton(tr("Change model", "تغيير النموذج")),
+    }
+    Surface(onClick = show,
+        modifier = Modifier.pickerButton(pickerDescription(title, shown), tr("Change model", "تغيير النموذج"), show),
         shape = RoundedCornerShape(18.dp), color = colors.background) {
         PickerRow {
             Note(title)
-            val model = selected?.label ?: current
-            Text(if (model.isBlank()) tr("Enter model ID", "أدخل معرّف النموذج") else displayIdentifier(model),
-                fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis,
+            Text(shown, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.bodyLarge)
         }
     }
