@@ -670,6 +670,58 @@ class TalkBackTraversalTest(unittest.TestCase):
         self.assertTrue(all(e.startswith(("EV_ABS", "0:0:0")) for e in events))
 
 
+class TalkBackSizesTest(unittest.TestCase):
+    """Landscape, compact and large-font runs of the TalkBack walk. No screenshots, so no numpy."""
+
+    def positions(self, events, axis):
+        return [int(e.rsplit(":", 1)[1]) for e in events if f"POSITION_{axis}" in e]
+
+    def test_landscape_swipe_runs_along_the_panel_height(self):
+        # The touch panel keeps portrait axes: in rotation 1, rightward on screen is down the panel.
+        events = talkback_traversal.swipe_events(rotation=1)
+        xs, ys = self.positions(events, "X"), self.positions(events, "Y")
+        self.assertEqual(1, len(set(xs)))
+        self.assertEqual(sorted(ys), ys)
+        self.assertGreater(ys[-1] - ys[0], 32767 * .4)
+        portrait = talkback_traversal.swipe_events(rotation=0)
+        self.assertEqual(1, len(set(self.positions(portrait, "Y"))))
+
+    def test_panel_point_turns_back_for_each_rotation(self):
+        for rotation, expected in ((0, (.2, .75)), (1, (.25, .2)), (2, (.8, .25)), (3, (.75, .8))):
+            got = talkback_traversal.panel_point(.2, .75, rotation)
+            self.assertEqual(expected, tuple(round(v, 2) for v in got), rotation)
+
+    def test_pages_of_a_scrolled_screen_merge_in_order_without_repeats(self):
+        pages = [["Jusvoq", "Settings", "Connect"], ["Connect", "Microphone", "Screen"], ["Screen", "Privacy"]]
+        self.assertEqual(["Jusvoq", "Settings", "Connect", "Microphone", "Screen", "Privacy"],
+                         talkback_traversal.merge_pages(pages))
+
+    def test_a_scroll_drag_never_starts_in_the_status_bar(self):
+        # During a call the first node is the 1 px island at the top edge; a drag from there
+        # opens the notification shade.
+        island = dict(box=(1427, 0, 1428, 1), id=0, clickable="true", **{"content-desc": "Jusvoq call"})
+        screen = dict(box=(0, 0, 2856, 1280), id=1)
+        end = dict(box=(1633, 1040, 2346, 1184), id=2, clickable="true", **{"content-desc": "End call"})
+        xml = tree((island, []), (screen, [end]))
+        sent = []
+        with patch.object(a11y_audit, "dump", return_value=xml), \
+                patch.object(a11y_audit, "adb", side_effect=lambda *a, **k: sent.append(a)), \
+                patch.object(a11y_audit.time, "sleep"):
+            a11y_audit.swipe(up=False)
+        x0, y0, x1, y1 = map(int, sent[0][3:7])
+        self.assertGreaterEqual(y0, 1280 // 6)
+        self.assertGreater(y1, y0)
+        self.assertGreater(x0, 1000)
+
+    def test_single_change_configs_are_opt_in(self):
+        configs = a11y_audit.CONFIGS
+        self.assertEqual(1, configs["landscape"]["rotation"])
+        self.assertTrue(configs["compact"]["compact"])
+        self.assertEqual("2.0", configs["large"]["font"])
+        self.assertFalse({"landscape", "compact", "large"} & set(a11y_audit.DEFAULT_RUN))
+        self.assertTrue(set(a11y_audit.DEFAULT_RUN) <= set(configs))
+
+
 class FocusedTest(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         def stub(name, **kwargs):
@@ -892,6 +944,15 @@ class CaptionCheckTest(unittest.TestCase):
 
 
 class AccessibilityAuditTest(unittest.TestCase):
+    def test_arabic_text_left_on_an_english_screen_is_a_language_break(self):
+        # A call error kept from an Arabic session, shown after switching to English.
+        stale = "مفتاح Gemini غير صحيح أو ما له صلاحية"
+        texts = ["Jusvoq", "العربية", "Set up Jusvoq", stale]
+        self.assertEqual([stale], a11y_audit.language_breaks(texts, rtl=False))
+        self.assertEqual([], a11y_audit.language_breaks(texts, rtl=True))
+        transcript = ("أي نموذج يرد علي؟",)
+        self.assertEqual([], a11y_audit.language_breaks(["Listening", *transcript], rtl=False, transcript=transcript))
+
     def test_traversal_links_reorder_preorder(self):
         nodes = a11y_audit.parse(header(True, links=True))
         self.assertEqual([nodes[i].text or a11y_audit.label(nodes, i) for i in a11y_audit.focus_stops(nodes)],

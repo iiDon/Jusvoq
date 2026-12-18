@@ -93,7 +93,7 @@ internal class SystemSpeech(
         main.post {
             if (closed || !Call.active) return@post
             if (!ready) {
-                Call.update { it.copy(error = if (english) "Voice output unavailable. Showing captions." else "الصوت غير متاح. الرد يظهر كنص.") }
+                Call.update { it.copy(error = Said("Voice output unavailable. Showing captions.", "الصوت غير متاح. الرد يظهر كنص.")) }
                 return@post
             }
             speaking = true
@@ -123,7 +123,7 @@ internal class SystemSpeech(
     }
 
     private fun unavailable() {
-        if (!closed) Call.update { it.copy(error = if (english) "Speech input unavailable. Type your request." else "الإملاء غير متاح. اكتب طلبك.") }
+        if (!closed) Call.update { it.copy(error = Said("Speech input unavailable. Type your request.", "الإملاء غير متاح. اكتب طلبك.")) }
     }
 
     private fun first(bundle: Bundle?) =

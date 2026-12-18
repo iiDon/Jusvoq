@@ -40,7 +40,7 @@ import java.util.concurrent.TimeUnit
 class CallService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default +
         kotlinx.coroutines.CoroutineExceptionHandler { _, _ ->
-            finish(local("Session stopped after an unexpected error", "توقفت الجلسة بسبب خطأ غير متوقع"))
+            finish(Said("Session stopped after an unexpected error", "توقفت الجلسة بسبب خطأ غير متوقع"))
         })
     private var speech: SystemSpeech? = null
     private val main = android.os.Handler(android.os.Looper.getMainLooper())
@@ -67,7 +67,7 @@ class CallService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent == null || intent.action == STOP) { finish(""); return START_NOT_STICKY }
+        if (intent == null || intent.action == STOP) { finish(Said.NONE); return START_NOT_STICKY }
         if (Call.active || stopped) return START_NOT_STICKY
         prefs = Prefs(this)
         val test = intent.getStringExtra("ws")?.takeIf {
@@ -83,7 +83,7 @@ class CallService : Service() {
         try {
             ServiceCompat.startForeground(this, 1, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
         } catch (_: Exception) {
-            finish(local("Could not start the microphone", "ما قدرت أشغل المايك"))
+            finish(Said("Could not start the microphone", "ما قدرت أشغل المايك"))
             return START_NOT_STICKY
         }
         val rest = if (test != null) "http://127.0.0.1:8766" else Brain.URL
@@ -220,13 +220,13 @@ class CallService : Service() {
         }
     }
 
-    private fun explain(g: Event.Gone): String {
+    private fun explain(g: Event.Gone): Said {
         val r = g.reason.lowercase()
         return when {
-            "api key" in r || "api_key" in r || g.code == 401 || g.code == 403 -> local("Check your Gemini key and its permissions", "مفتاح Gemini غير صحيح أو ما له صلاحية")
-            "quota" in r || g.code == 429 -> local("Gemini quota reached", "انتهى الحد المسموح لمفتاح Gemini")
-            g.code == 0 -> local("Check your connection and try again", "تعذر الاتصال. تأكد من الإنترنت")
-            else -> local("Call disconnected (${g.code})", "انقطعت المكالمة (${g.code})")
+            "api key" in r || "api_key" in r || g.code == 401 || g.code == 403 -> Said("Check your Gemini key and its permissions", "مفتاح Gemini غير صحيح أو ما له صلاحية")
+            "quota" in r || g.code == 429 -> Said("Gemini quota reached", "انتهى الحد المسموح لمفتاح Gemini")
+            g.code == 0 -> Said("Check your connection and try again", "تعذر الاتصال. تأكد من الإنترنت")
+            else -> Said("Call disconnected (${g.code})", "انقطعت المكالمة (${g.code})")
         }
     }
 
@@ -251,7 +251,7 @@ class CallService : Service() {
             // If the network is stuck, drop sound instead of delivering it late.
             socket?.takeIf { it.queueSize() < 400_000 }?.send(LiveProtocol.audio(Base64.encodeToString(pcm, Base64.NO_WRAP)))
         }, onError = {
-            finish(local("Audio device disconnected", "انقطع الاتصال بجهاز الصوت"))
+            finish(Said("Audio device disconnected", "انقطع الاتصال بجهاز الصوت"))
         }, onSpeaking = { on ->
             phase(if (on) Phase.Speaking else if (jobs.isEmpty()) Phase.Listening else Phase.Acting)
         })
@@ -261,7 +261,7 @@ class CallService : Service() {
         session.start()
         true
     } catch (_: Exception) {
-        finish(local("Microphone unavailable. End other calls and try again.", "المايك غير متاح. سكّر أي مكالمة ثانية وجرب"))
+        finish(Said("Microphone unavailable. End other calls and try again.", "المايك غير متاح. سكّر أي مكالمة ثانية وجرب"))
         false
     }
 
@@ -346,7 +346,7 @@ class CallService : Service() {
             delay(if (origin == null) 300L else 400L)
             if (origin != null) withTimeoutOrNull(6000) { while (audio?.idle == false) delay(100) }
             main.post {
-                if (running === this@CallService && socket === origin && pendingEnd.consume(ticket)) finish("")
+                if (running === this@CallService && socket === origin && pendingEnd.consume(ticket)) finish(Said.NONE)
             }
         }
     }
@@ -455,7 +455,7 @@ class CallService : Service() {
 
     private fun phase(p: Phase) = Call.update { if (it.phase == Phase.Idle) it else it.copy(phase = p) }
 
-    private fun finish(error: String) {
+    private fun finish(error: Said) {
         // Ending the call stops a late-prompt watch before anything else.
         LaunchWatch.cancelCurrent()
         if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) {
@@ -483,7 +483,7 @@ class CallService : Service() {
     }
 
     override fun onDestroy() {
-        if (Call.active) finish("")
+        if (Call.active) finish(Said.NONE)
         scope.cancel()
         http.dispatcher.cancelAll()
         http.connectionPool.evictAll()
@@ -567,7 +567,7 @@ class CallService : Service() {
 
         internal fun overlayUnavailable() {
             running?.let {
-                it.finish(it.local("Cannot show call controls. Reconnect screen access and try again.",
+                it.finish(Said("Cannot show call controls. Reconnect screen access and try again.",
                     "تعذّر عرض أزرار المكالمة. أعد تفعيل الوصول للشاشة وحاول مرة أخرى."))
             }
         }

@@ -8,6 +8,15 @@ enum class Phase { Idle, Connecting, Listening, Speaking, Acting }
 
 data class Line(val fromUser: Boolean, val text: String, val closed: Boolean = false)
 
+/** A message kept in both app languages, so it follows a language switch made after it appeared. */
+data class Said(val en: String, val ar: String) {
+    fun isNotBlank() = en.isNotBlank() || ar.isNotBlank()
+
+    companion object {
+        val NONE = Said("", "")
+    }
+}
+
 /** A new session is required to change the data or action boundary. */
 internal data class SessionAccess(
     val preview: Boolean = false,
@@ -31,7 +40,7 @@ data class CallState(
     val startedAt: Long = 0,
     val lines: List<Line> = emptyList(),
     val caption: String = "",
-    val error: String = "",
+    val error: Said = Said.NONE,
 ) {
     internal fun withMute(value: Boolean) =
         if (muted == value) this else copy(muted = value, micGeneration = micGeneration + 1)
