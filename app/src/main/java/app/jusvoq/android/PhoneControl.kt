@@ -31,7 +31,10 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.resume
 
-class ActionFailed(message: String) : Exception(message)
+open class ActionFailed(message: String) : Exception(message)
+
+/** Stopped for a permission prompt that may be in front. The next action must check for it again. */
+internal class PromptStop(message: String) : ActionFailed(message)
 
 /** The hands and eyes: reads the screen, takes pictures of it, taps and types. Idle outside a call. */
 class PhoneControl : AccessibilityService() {
@@ -258,33 +261,37 @@ class PhoneControl : AccessibilityService() {
             throw ActionFailed("Jusvoq itself is in front: open another app first")
         }
         // The first action after a launch whose notification prompt may still be up.
-        val awaiting = launchedPrompt.also { launchedPrompt = null }?.takeIf { notificationPending(it.target) }
-        val probe = awaiting?.let { FocusProbe(it.target) }
+        // It stays set until an action gets through with no prompt in front, so an action that was
+        // stopped or cancelled leaves the next one guarded too.
+        val awaiting = launchedPrompt?.takeIf { notificationPending(it.target) }
+        if (awaiting == null) {
+            launchedPrompt = null
+            return act(c, confirmRisky, promptLeft, null)
+        }
+        val probe = FocusProbe(awaiting.target)
         // The window list trails the screen, so wait until a prompt that was on the screen by the
         // end of the launch's prompt window must show in it. Only while the permission is pending.
-        if (awaiting?.traced == true) android.util.Log.d("JusvoqLaunch", "hold ${SystemClock.elapsedRealtimeNanos()}")
-        val held = if (awaiting != null) holdFirstAction(probe!!, awaiting.until) else Guard.CLEAR
-        if (awaiting?.traced == true) android.util.Log.d("JusvoqLaunch", "held ${SystemClock.elapsedRealtimeNanos()}")
+        if (awaiting.traced) android.util.Log.d("JusvoqLaunch", "hold ${SystemClock.elapsedRealtimeNanos()}")
+        return guardFirstAction(
+            probe, awaiting.until,
+            stop = { guard, ran ->
+                promptStop(guard, if (ran == null) "" else "It came up as this action ran ($ran), so do not repeat it.")
+            },
+            // The action may have launched another app, which has its own guard.
+            release = { if (launchedPrompt === awaiting) launchedPrompt = null },
+        ) {
+            if (awaiting.traced) android.util.Log.d("JusvoqLaunch", "held ${SystemClock.elapsedRealtimeNanos()}")
+            act(c, confirmRisky, promptLeft, probe)
+        }
+    }
+
+    private suspend fun act(c: Command, confirmRisky: Boolean, promptLeft: Boolean, probe: FocusProbe?): String {
         currentCoroutineContext().ensureActive()
         if (!Call.active) throw ActionFailed("Call ended")
-        val controller = isController(rootInActiveWindow?.packageName)
-        if (held == Guard.CONTROLLER || promptStillInFront(promptLeft, controller, held == Guard.HIDDEN)) {
-            throw ActionFailed(if (held == Guard.HIDDEN) PROMPT_HIDDEN else PROMPT_PENDING)
-        }
+        if (promptStillInFront(promptLeft, isController(rootInActiveWindow?.packageName), false)) throw PromptStop(PROMPT_PENDING)
         touchCheck = probe
         try {
-            val done = runVerb(c, confirmRisky)
-            // The touch went to the app, but a prompt may have come up between the read and the touch.
-            if (probe != null) promptError(checkFocus(probe), "It came up as this action ran ($done), " +
-                "so do not repeat it.")?.let { throw ActionFailed(it) }
-            return done
-        } catch (e: ActionFailed) {
-            // The prompt can take the screen while the action runs, and then the action only sees
-            // an app that went away. Say what happened instead.
-            if (probe != null && e.message?.startsWith(PROMPT_START) != true) {
-                promptError(checkFocus(probe))?.let { throw ActionFailed(it) }
-            }
-            throw e
+            return runVerb(c, confirmRisky)
         } finally {
             touchCheck = null
         }
@@ -295,14 +302,16 @@ class PhoneControl : AccessibilityService() {
 
     private suspend fun beforeTouch() {
         val probe = touchCheck ?: return
-        promptError(checkFocus(probe))?.let { throw ActionFailed(it) }
+        val guard = checkFocus(probe)
+        if (guard != Guard.CLEAR) throw promptStop(guard)
     }
 
-    private fun promptError(guard: Guard, ran: String = "") = when (guard) {
-        Guard.CLEAR -> null
-        Guard.CONTROLLER -> if (ran.isEmpty()) PROMPT_PENDING else "$PROMPT_START $ran Ask the user to respond, then inspect the screen."
-        Guard.HIDDEN -> if (ran.isEmpty()) PROMPT_HIDDEN else "$PROMPT_START $ran $HIDDEN_ADVICE"
-    }
+    private fun promptStop(guard: Guard, ran: String = "") = PromptStop(when {
+        guard == Guard.CONTROLLER && ran.isEmpty() -> PROMPT_PENDING
+        guard == Guard.CONTROLLER -> "$PROMPT_START $ran Ask the user to respond, then inspect the screen."
+        ran.isEmpty() -> PROMPT_HIDDEN
+        else -> "$PROMPT_START $ran $HIDDEN_ADVICE"
+    })
 
     private inner class FocusProbe(val target: String) : FocusScreen {
         override fun now() = SystemClock.uptimeMillis()
@@ -552,22 +561,22 @@ class PhoneControl : AccessibilityService() {
             val mode = if (watch) "checked" else "skipped"
             android.util.Log.d("JusvoqLaunch", "$mode ${SystemClock.elapsedRealtimeNanos()}")
         }
-        if (isController(rootInActiveWindow?.packageName)) throw ActionFailed(PROMPT_PENDING)
+        if (isController(rootInActiveWindow?.packageName)) throw PromptStop(PROMPT_PENDING)
         if (rootInActiveWindow?.packageName != target && reader.read().app != target) {
             // A late prompt can take the screen while the launch finishes. Focus leaves the app
             // before the hidden prompt is listed, so give it time to settle, then give the same stop
             // as the next action would, instead of "did not come to the foreground".
             val prompt = launchedPrompt?.target == target && notificationPending(target)
             when (if (prompt) checkFocus(FocusProbe(target)) else Guard.CLEAR) {
-                Guard.HIDDEN -> { launchedPrompt = null; throw ActionFailed(PROMPT_HIDDEN) }
-                Guard.CONTROLLER -> throw ActionFailed(PROMPT_PENDING)
+                Guard.HIDDEN -> throw PromptStop(PROMPT_HIDDEN)
+                Guard.CONTROLLER -> throw PromptStop(PROMPT_PENDING)
                 Guard.CLEAR -> throw ActionFailed("Started $label, but it did not come to the foreground. Inspect the screen.")
             }
         }
         return "opened $label"
     }
 
-    /** The app just launched while its notification permission was still pending. Read once by the next action. */
+    /** The app just launched while its notification permission was still pending. Kept until an action gets through. */
     @Volatile private var launchedPrompt: LaunchedPrompt? = null
 
     /** [until]: when the first action may run. [traced]: a debug benchmark launch. */
