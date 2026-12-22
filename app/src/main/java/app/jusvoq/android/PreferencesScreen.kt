@@ -9,6 +9,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -24,6 +25,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -31,6 +33,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.traversalIndex
 import androidx.compose.ui.semantics.onClick
@@ -91,7 +94,6 @@ internal fun pickerDescription(name: String, value: String) =
 private fun Modifier.pickerButton(description: String, actionLabel: String, open: () -> Unit) = clearAndSetSemantics {
     role = Role.Button
     contentDescription = description
-    role = Role.Button
     onClick(label = actionLabel) { open(); true }
 }
 
@@ -122,6 +124,12 @@ private fun PickerRow(avatar: (@Composable () -> Unit)? = null, body: @Composabl
         }
     }
 }
+
+/** A text action inside a card, lined up with the text above it. */
+@Composable
+internal fun CardAction(click: () -> Unit, enabled: Boolean = true, label: @Composable RowScope.() -> Unit) =
+    TextButton(click, Modifier.heightIn(min = MIN_TARGET), enabled = enabled,
+        contentPadding = PaddingValues(vertical = 8.dp), content = label)
 
 /** The smallest touch target for a button, at any font scale. */
 private val MIN_TARGET = 48.dp
@@ -221,10 +229,12 @@ private fun Toggle(name: String, detail: String, on: Boolean, change: (Boolean) 
 
 @Composable
 private fun Group(title: String, body: @Composable ColumnScope.() -> Unit) {
-    Surface(Modifier.fillMaxWidth(), color = colors.surface, shape = RoundedCornerShape(24.dp)) {
-        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(title, color = colors.primary, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-            body()
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(title, Modifier.padding(horizontal = 6.dp).semantics { heading() }, color = colors.primary,
+            style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+        Surface(Modifier.fillMaxWidth(), color = colors.surface, shape = RoundedCornerShape(24.dp),
+            border = BorderStroke(1.dp, colors.outlineVariant)) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp), content = body)
         }
     }
 }
@@ -317,7 +327,7 @@ internal fun PreferencesScreen(p: Prefs, close: () -> Unit) {
             Text(tr("Settings", "الإعدادات"), Modifier.weight(1f), fontWeight = FontWeight.Bold, fontSize = 25.sp)
             TextButton({ back() }, Modifier.heightIn(min = MIN_TARGET)) { Text(tr("Cancel", "إلغاء")) }
         }
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(18.dp)) {
             Group(tr("Connection", "الاتصال")) {
                 Surface(onClick = { menu = true },
                     modifier = Modifier.pickerButton(pickerDescription(service.title(), service.detail()),
@@ -357,11 +367,11 @@ internal fun PreferencesScreen(p: Prefs, close: () -> Unit) {
                     val host = displayIdentifier(if (gemini) "Google Gemini" else url.toUri().host.orEmpty())
                     Note(tr("Your key stays encrypted on this device. Keys and screen content go to $host.",
                         "يُحفظ المفتاح مشفّرًا على جهازك. يُرسل المفتاح ومحتوى الشاشة إلى $host."))
-                    if (saved) TextButton({ key = ""; forgetKey = !forgetKey }) {
+                    if (saved) CardAction({ key = ""; forgetKey = !forgetKey }) {
                         Text(if (forgetKey) tr("Undo removal", "تراجع عن الإزالة") else tr("Remove key on save", "إزالة المفتاح عند الحفظ"))
                     }
                 }
-                if (gemini && !saved) TextButton({
+                if (gemini && !saved) CardAction({
                     runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, "https://aistudio.google.com/apikey".toUri())) }
                 }) { Text(tr("Get a Gemini key", "احصل على مفتاح Gemini")) }
                 if (!gemini) Note(tr("Android speech services may process audio.", "قد تعالج خدمات النطق في أندرويد الصوت."))
@@ -390,11 +400,17 @@ internal fun PreferencesScreen(p: Prefs, close: () -> Unit) {
                 if (!readOnly) Toggle(tr("Draw on screen", "الرسم على الشاشة"), tr("Point out where to tap.", "توضيح مكان الضغط تلقائيًا."), profile.drawing) { profile = profile.copy(drawing = it) }
                 if (profile.reply == Reply.Voice && !profile.text && gemini) Toggle(tr("Speaker", "مكبّر الصوت"), tr("Play replies aloud.", "تشغيل الردود بصوت مرتفع."), speaker) { speaker = it }
             }
-            OutlinedButton({ advanced = !advanced }, Modifier.fillMaxWidth()) {
-                Text(if (advanced) tr("Hide advanced settings", "إخفاء الإعدادات المتقدمة") else tr("Advanced settings", "الإعدادات المتقدمة"))
+            Surface({ advanced = !advanced }, Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp), color = colors.surface,
+                border = BorderStroke(1.dp, colors.outlineVariant)) {
+                Row(Modifier.heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(if (advanced) tr("Hide advanced settings", "إخفاء الإعدادات المتقدمة") else tr("Advanced settings", "الإعدادات المتقدمة"),
+                        Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
+                    Box(Modifier.rotate(if (advanced) 180f else 0f)) { SessionGlyph(Glyph.Down, 20.dp, colors.primary) }
+                }
             }
-            AnimatedVisibility(advanced) {
-                Group(tr("Advanced", "متقدّم")) {
+            AnimatedVisibility(advanced) { Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
+                Group(tr("Session", "الجلسة")) {
                     SessionModePicker(preview, restrictedPackage) { nextPreview, nextPackage ->
                         preview = nextPreview
                         restrictedPackage = nextPackage
@@ -409,12 +425,14 @@ internal fun PreferencesScreen(p: Prefs, close: () -> Unit) {
                             autoAllowNotifications
                         ) { autoAllowNotifications = it }
                     }
-                    if (gemini) {
-                        Toggle(tr("Planner mode", "استخدام المخطط"), tr("Use separate requests instead of Gemini Live.", "استخدام طلبات منفصلة بدل الاتصال المباشر."), profile.text) { profile = profile.copy(text = it) }
-                        if (!profile.text) ModelPicker(service, ModelRole.Planner, profile) { profile = it }
-                        ModelPicker(service, ModelRole.Fast, profile) { profile = it }
-                        if (!profile.text) Toggle(tr("Deep thinking", "تفكير أعمق"), tr("Can increase latency.", "قد يطيل وقت الاستجابة."), profile.deep) { profile = profile.copy(deep = it) }
-                    }
+                }
+                if (gemini) Group(tr("Model options", "خيارات النموذج")) {
+                    Toggle(tr("Planner mode", "استخدام المخطط"), tr("Use separate requests instead of Gemini Live.", "استخدام طلبات منفصلة بدل الاتصال المباشر."), profile.text) { profile = profile.copy(text = it) }
+                    if (!profile.text) ModelPicker(service, ModelRole.Planner, profile) { profile = it }
+                    ModelPicker(service, ModelRole.Fast, profile) { profile = it }
+                    if (!profile.text) Toggle(tr("Deep thinking", "تفكير أعمق"), tr("Can increase latency.", "قد يطيل وقت الاستجابة."), profile.deep) { profile = profile.copy(deep = it) }
+                }
+                Group(tr("Privacy and memory", "الخصوصية والذاكرة")) {
                     if (!readOnly) Toggle(tr("Send screenshots", "إرسال صور الشاشة"), tr("Turn off for text-only models. Screen text is still sent.", "أوقفه للنماذج النصية. سيستمر إرسال نص الشاشة."), profile.vision) { profile = profile.copy(vision = it) }
                     if (!readOnly) Toggle(
                         tr("Memory", "الذاكرة"),
@@ -429,13 +447,13 @@ internal fun PreferencesScreen(p: Prefs, close: () -> Unit) {
                     ) { rememberCalls = it }
                     if (clearFailed) Text(tr("Some memory could not be deleted. Try again.",
                         "تعذّر مسح بعض البيانات. حاول مرة أخرى."), color = colors.error)
-                    TextButton({ confirmClearMemory = true }, enabled = !memoryCleared) {
+                    CardAction({ confirmClearMemory = true }, enabled = !memoryCleared) {
                         Text(if (memoryCleared) tr("Memory cleared", "مُسحت الذاكرة") else tr("Clear memory", "مسح الذاكرة"))
                     }
                     if (!readOnly) ContactPermission()
-                    if (initial.custom) TextButton({ remove = true }) { Text(tr("Delete profile", "حذف الملف"), color = colors.error) }
                 }
-            }
+                if (initial.custom) TextButton({ remove = true }) { Text(tr("Delete profile", "حذف الملف"), color = colors.error) }
+            } }
         }
         if (key.any { it.code !in 33..126 }) Text(tr("Check your key for spaces.", "تأكد من خلو المفتاح من المسافات."), color = colors.error)
         if (failed) Text(tr("Could not save securely. Try again.", "تعذّر الحفظ الآمن. حاول مجددًا."), color = colors.error)
@@ -510,7 +528,8 @@ private fun ProfileActions(canCopy: Boolean, canSave: Boolean, onCopy: () -> Uni
         FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gap),
             verticalArrangement = Arrangement.spacedBy(4.dp)) {
             OutlinedButton(onCopy, if (stacked) Modifier.fillMaxWidth() else Modifier.weight(1.4f),
-                enabled = canCopy) { Text(copyLabel) }
+                enabled = canCopy, colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.primary),
+                border = BorderStroke(1.dp, if (canCopy) colors.outline else colors.outlineVariant)) { Text(copyLabel) }
             Button(onSave, if (stacked) Modifier.fillMaxWidth() else Modifier.weight(1f),
                 enabled = canSave) { Text(saveLabel) }
         }
@@ -546,14 +565,19 @@ private fun SessionModePicker(preview: Boolean, restrictedPackage: String?, choo
         "شارك طلبك والنص المقروء على الشاشة مع النموذج لمعاينة الخطوات.")
     val appHint = tr("Share your request and visible text from one app with the model.",
         "شارك طلبك والنص الظاهر في تطبيق واحد مع النموذج.")
-    Text(title, fontWeight = FontWeight.Medium)
-    OutlinedButton({ picking = true }, Modifier.fillMaxWidth()) {
-        Text(modeTitle(preview, restrictedPackage))
+    val mode = modeTitle(preview, restrictedPackage)
+    Surface(onClick = { picking = true },
+        modifier = Modifier.pickerButton(pickerDescription(title, mode), tr("Change session mode", "تغيير وضع الجلسة")) { picking = true },
+        shape = RoundedCornerShape(18.dp), color = colors.background) {
+        PickerRow {
+            Note(title)
+            Text(mode, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyLarge)
+        }
     }
     if (restrictedPackage != null) {
         Note(selectedAppLabel(restrictedPackage))
         Note(displayIdentifier(restrictedPackage))
-        TextButton({ apps = true }) { Text(tr("Change app", "تغيير التطبيق")) }
+        CardAction({ apps = true }) { Text(tr("Change app", "تغيير التطبيق")) }
     }
     if (preview || restrictedPackage != null) {
         Note(if (preview) previewHint else appHint)
@@ -624,7 +648,7 @@ private fun ContactPermission() {
     val ctx = LocalContext.current
     var granted by remember { mutableStateOf(ctx.checkSelfPermission(Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED) }
     val request = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted = it }
-    TextButton({ if (granted) ctx.appInfo() else request.launch(Manifest.permission.READ_CONTACTS) }) {
+    CardAction({ if (granted) ctx.appInfo() else request.launch(Manifest.permission.READ_CONTACTS) }) {
         Text(if (granted) tr("Manage contacts access", "إدارة إذن جهات الاتصال") else tr("Allow contacts lookup", "السماح بالبحث في جهات الاتصال"))
     }
 }

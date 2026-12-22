@@ -10,7 +10,6 @@ import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.platform.LocalContext
@@ -39,7 +38,7 @@ internal fun CallNotifications(resumes: Int) {
         ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED &&
         !needsPermissionSettings(false, unsuccessfulRequests,
             activity?.shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS))
-    TextButton(onClick = {
+    CardAction({
         if (canAsk) request.launch(Manifest.permission.POST_NOTIFICATIONS)
         else runCatching {
             ctx.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)

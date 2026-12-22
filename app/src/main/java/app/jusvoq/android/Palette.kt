@@ -12,17 +12,31 @@ import kotlin.math.pow
  * Colours are ARGB ints unless they are Compose colours.
  */
 
-/** The app's Material colour schemes. Colours that are not set here use the Material defaults. */
+/** The app's Material colour schemes. Neutrals are set too: the Material defaults are tinted lavender. */
 internal fun jusvoqScheme(dark: Boolean): ColorScheme = if (dark) darkColorScheme(
     background = Color(0xff0d111c), surface = Color(0xff171e2c),
     primary = Color(0xff9fc1ff), onPrimary = Color(0xff062355),
     secondaryContainer = Color(0xff20396a), onSecondaryContainer = Color(0xffdae8ff),
-    onSurfaceVariant = Color(0xffbdc8db)
+    onBackground = Color(0xffe7ecf6), onSurface = Color(0xffe7ecf6),
+    surfaceVariant = Color(0xff253046), onSurfaceVariant = Color(0xffbdc8db), surfaceTint = Color(0xff9fc1ff),
+    outline = Color(0xff8291ab), outlineVariant = Color(0xff2b364c),
+    surfaceContainerLowest = Color(0xff0a0e17), surfaceContainerLow = Color(0xff141a27),
+    surfaceContainer = Color(0xff1a2233), surfaceContainerHigh = Color(0xff1d2636),
+    surfaceContainerHighest = Color(0xff2a3549),
+    error = Color(0xffffb3ba), onError = Color(0xff5c0a18),
+    errorContainer = Color(0xff4a1822), onErrorContainer = Color(0xffffdade)
 ) else lightColorScheme(
     background = Color(0xfff3f6fc), surface = Color.White,
     primary = Color(0xff1455dc), onPrimary = Color.White,
     secondaryContainer = Color(0xffe1ebff), onSecondaryContainer = Color(0xff072968),
-    onSurfaceVariant = Color(0xff52617a)
+    onBackground = Color(0xff0f1728), onSurface = Color(0xff0f1728),
+    surfaceVariant = Color(0xffe6ecf7), onSurfaceVariant = Color(0xff52617a), surfaceTint = Color(0xff1455dc),
+    outline = Color(0xff6b7a93), outlineVariant = Color(0xffd8e0ed),
+    surfaceContainerLowest = Color.White, surfaceContainerLow = Color(0xfff7f9fd),
+    surfaceContainer = Color(0xfff0f4fb), surfaceContainerHigh = Color.White,
+    surfaceContainerHighest = Color(0xffe6ecf7),
+    error = Color(0xffb3203a), onError = Color.White,
+    errorContainer = Color(0xffffe6e8), onErrorContainer = Color(0xff6b0f1c)
 )
 
 /** The Start call button and the danger button, both with white text. */
