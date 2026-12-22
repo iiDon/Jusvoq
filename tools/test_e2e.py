@@ -973,6 +973,22 @@ class AccessibilityAuditTest(unittest.TestCase):
         merged = tree((root, [dict(box=(204, 160, 700, 270), id=1, text="Working 0:09"), stop]))
         self.assertEqual(a11y_audit.audit(merged, 3, rtl=False)["order"], [])
 
+    def test_a_second_column_is_one_move_up_and_only_forwards(self):
+        root = dict(box=(0, 0, 2856, 1280), id=0)
+        title = dict(box=(200, 900, 1000, 980), id=1, text="Title")
+        card = dict(box=(1300, 300, 2600, 420), id=2, clickable="true", text="Card")
+        button = dict(box=(1300, 900, 2600, 1080), id=3, clickable="true", text="Start")
+        columns = tree((root, [title, card, button]))
+        self.assertEqual(a11y_audit.audit(columns, 3, rtl=False)["order"], [])
+        # In Arabic the first column is on the right, so this one goes back.
+        self.assertEqual(a11y_audit.audit(columns, 3, rtl=True)["order"], [("Title", "Card")])
+        # A second jump up is a zigzag, and a stop above the text itself is never a new column.
+        low = dict(box=(200, 1100, 1000, 1180), id=4, text="Low")
+        late = dict(box=(1300, 100, 2600, 200), id=5, clickable="true", text="Late")
+        self.assertEqual(a11y_audit.audit(tree((root, [title, card, low, late])), 3, rtl=False)["order"], [("Low", "Late")])
+        above = dict(box=(200, 100, 2600, 200), id=6, clickable="true", text="Above")
+        self.assertEqual(a11y_audit.audit(tree((root, [title, above])), 3, rtl=False)["order"], [("Title", "Above")])
+
     def test_small_and_unlabeled_targets(self):
         root = dict(box=(0, 0, 1280, 2856), id=0)
         icon = dict(box=(100, 400, 220, 520), id=1, clickable="true", **{"class": "android.view.View"})  # 40 dp, no label

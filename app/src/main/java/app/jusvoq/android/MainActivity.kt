@@ -294,9 +294,11 @@ private fun Home(state: CallState, server: String?, resumes: Int, p: Prefs, lang
             }
         }
     }
+    val error = @Composable { modifier: Modifier ->
+        if (state.error.isNotBlank()) Box(modifier) { ErrorPanel(tr(state.error.en, state.error.ar)) }
+    }
     val details = @Composable {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            if (state.error.isNotBlank()) ErrorPanel(tr(state.error.en, state.error.ar))
             if (ready) {
                 ProfileCard(profile, preview, restrictedPackage) { profiles = true }
             } else {
@@ -350,6 +352,8 @@ private fun Home(state: CallState, server: String?, resumes: Int, p: Prefs, lang
         Column(Modifier.fillMaxSize()) {
             if (beside) {
                 header()
+                // Above both columns, so it is seen and read before anything else.
+                error(Modifier.padding(bottom = 8.dp))
                 Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(28.dp)) {
                     Centered(Modifier.weight(.85f).fillMaxHeight()) {
                         hero(minOf(width * .3f, (viewport * if (ready) .46f else .3f).coerceIn(84.dp, 300.dp)))
@@ -371,6 +375,7 @@ private fun Home(state: CallState, server: String?, resumes: Int, p: Prefs, lang
                         else (viewport * .15f).coerceIn(88.dp, 136.dp))
                     Spacer(Modifier.height(22.dp))
                     Spacer(Modifier.weight(1f))
+                    error(Modifier.padding(bottom = 14.dp))
                     details()
                     if (!pinned) actions()
                 }
