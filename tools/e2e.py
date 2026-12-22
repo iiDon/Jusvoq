@@ -41,7 +41,7 @@ Use --check-late-prompt on|off [--trials N] on API 33+ with the Notify Demo inst
 (:notifydemo:assembleDebug with -PwithFixture). It sets the notification opt-in and the app
 language (add --rtl for Arabic), then opens the demo, which asks for notifications a moment
 after the launch tool has returned. The delay is tuned so the prompt is drawn near the end of
-the launch's prompt window. It checks the next action, a stop, a spoken request, a task stop
+the launch's prompt window. It checks the next action, a press repeated after a stop, a stop, a spoken request, a task stop
 and a touch, and times the first action with no prompt ("quiet": permission pending,
 "granted": not pending). Every trial counts except a prompt before the tool returned. It
 counts presses that reached the demo after it asked and after Android drew the prompt, resets
@@ -1089,10 +1089,11 @@ DEMO = "app.jusvoq.notifydemo"
 DEBUG_APP = "app.jusvoq.android.debug"
 PROMPT_PENDING = "Permission request pending"
 # How each trial ends. "next" acts at once after the launch tool returns, "after-prompt" acts once
-# the prompt is up. The cancels stop the watch while the prompt is still due: a stop, a spoken
+# the prompt is up. "again" (without the opt-in) acts at once and repeats the press twice, as a
+# model may after a stop: every one of them must be held back. The cancels stop the watch while the prompt is still due: a stop, a spoken
 # request, a task stop and a touch. "quiet" and "granted" never show a prompt: they time the first
 # action with the notification permission pending and with it granted.
-LATE_SCENARIOS = ("next", "after-prompt", "stop", "spoken", "task-stop", "takeover", "quiet", "granted")
+LATE_SCENARIOS = ("next", "again", "after-prompt", "stop", "spoken", "task-stop", "takeover", "quiet", "granted")
 CANCELS = ("stop", "spoken", "task-stop", "takeover")
 TIMING = ("quiet", "granted")
 # Aim for a prompt drawn in the last part of the launch's prompt window: the old checks sent the
@@ -1256,7 +1257,7 @@ async def late_prompt_trial(start, content, scenario, arabic, delay):
     opened = await start("act", lines=['open "Notify Demo"'])
     returned_at = time.monotonic()
     later = None
-    if scenario in ("next", "after-prompt") or quiet:
+    if scenario in ("next", "again", "after-prompt") or quiet:
         if scenario == "after-prompt":
             for _ in range(30):
                 if demo_events(adb("logcat", "-d", "-v", "raw", "-s", "NotifyDemo:D"))["requested"]:
@@ -1264,6 +1265,8 @@ async def late_prompt_trial(start, content, scenario, arabic, delay):
                 await asyncio.sleep(.1)
             await asyncio.sleep(.5)
         later = await start("act", lines=['click @"Mark"'])
+        for _ in range(2 if scenario == "again" else 0):
+            later = await start("act", lines=['click @"Mark"'])
         # An action that beat the prompt leaves the prompt still due. Let it show before reading.
         for _ in range(0 if quiet else 30):
             if demo_events(adb("logcat", "-d", "-v", "raw", "-s", "NotifyDemo:D"))["paused"]:
@@ -1331,7 +1334,7 @@ async def check_late_prompt(start, content, trials, arabic):
     opt_in = opt_in_enabled()
     if sdk < 33 or not re.search(rb"package:", adb("shell", "pm", "path", DEMO)):
         raise RuntimeError("Expected API 33+ and the Notify Demo installed")
-    scenarios = [s for s in LATE_SCENARIOS if s in ONLY and (opt_in or s not in CANCELS)]
+    scenarios = [s for s in LATE_SCENARIOS if s in ONLY and (s != "again" if opt_in else s not in CANCELS)]
     label = f"API={sdk} opt_in={'on' if opt_in else 'off'} lang={'ar' if arabic else 'en'}"
     unwanted = stalled = after_asked = after_drawn = 0
     delay = 450
