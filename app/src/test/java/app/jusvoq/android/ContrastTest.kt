@@ -36,7 +36,7 @@ class ContrastTest {
         for (dark in listOf(true, false)) {
             val c = jusvoqScheme(dark)
             val theme = if (dark) "dark" else "light"
-            // AlertDialog and menus use surfaceContainerHigh, which the scheme leaves at the default.
+            // AlertDialog and menus use surfaceContainerHigh.
             val surfaces = mapOf(
                 "background" to c.background, "surface" to c.surface, "dialog" to c.surfaceContainerHigh,
             )
@@ -53,6 +53,8 @@ class ContrastTest {
             check("$theme onSurfaceVariant on secondaryContainer", c.onSurfaceVariant.toArgb(), c.secondaryContainer.toArgb(), 4.5)
             check("$theme primary on secondaryContainer", c.primary.toArgb(), c.secondaryContainer.toArgb(), 4.5)
             check("$theme onSecondaryContainer on secondaryContainer", c.onSecondaryContainer.toArgb(), c.secondaryContainer.toArgb(), 4.5)
+            // A call switch that is on swaps the container pair.
+            check("$theme secondaryContainer on onSecondaryContainer", c.secondaryContainer.toArgb(), c.onSecondaryContainer.toArgb(), 4.5)
             check("$theme onPrimary on primary", c.onPrimary.toArgb(), c.primary.toArgb(), 4.5)
             check("$theme onErrorContainer on errorContainer", c.onErrorContainer.toArgb(), c.errorContainer.toArgb(), 4.5)
             check("$theme onError on error", c.onError.toArgb(), c.error.toArgb(), 4.5)

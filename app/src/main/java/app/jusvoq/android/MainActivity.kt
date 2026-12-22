@@ -51,6 +51,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -135,6 +136,16 @@ internal fun unscaledSp(dp: Float, fontScale: Float) = dp / fontScale
  */
 internal fun crowded(width: Float, fixed: Float, text: Float, fontScale: Float) = width < fixed + text * fontScale
 
+/** A landscape phone or tablet: Home puts its artwork beside the controls, so the call button needs no scrolling. */
+internal fun sideBySide(width: Float, height: Float) = width >= 560f && width > height
+
+/**
+ * Whether the main button stays at the bottom while the rest scrolls. With large text or on a very
+ * short screen it would leave too little room to read, so it scrolls with the content instead.
+ */
+internal fun pinnedAction(height: Float, beside: Boolean, fontScale: Float) =
+    fontScale <= 1.3f && height >= (if (beside) 280f else 560f)
+
 @Composable
 internal fun tr(en: String, ar: String) =
     if (LocalLayoutDirection.current == LayoutDirection.Rtl) ar else en
@@ -153,8 +164,14 @@ private fun Jusvoq(server: String?, resumes: Int) {
             Surface(Modifier.fillMaxSize().then(readingOrder), color = colors.background,
                 contentColor = colors.onBackground) {
                 BackHandler(settings && !active) { settings = false }
-                Box(Modifier.safeDrawingPadding().imePadding().padding(horizontal = 20.dp), contentAlignment = Alignment.TopCenter) {
-                    Box(Modifier.widthIn(max = 560.dp).fillMaxSize()) {
+                BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding().imePadding().padding(horizontal = 20.dp),
+                    contentAlignment = Alignment.TopCenter) {
+                    val widest = when {
+                        !sideBySide(maxWidth.value, maxHeight.value) || settings && !active -> 560.dp
+                        active -> 720.dp
+                        else -> 900.dp
+                    }
+                    Box(Modifier.widthIn(max = widest).fillMaxSize()) {
                         when {
                             active -> Session(state, prefs)
                             settings -> PreferencesScreen(prefs) { settings = false }
@@ -227,37 +244,37 @@ private fun Home(state: CallState, server: String?, resumes: Int, p: Prefs, lang
         dismissButton = { TextButton({ ctx.appInfo() }) { Text(tr("App info", "معلومات التطبيق")) } },
         confirmButton = { TextButton({ privacy = false }) { Text(tr("Done", "تم")) } })
 
-    BoxWithConstraints(Modifier.fillMaxSize()) {
-        val viewport = maxHeight
-        val orbSize = if (ready) minOf(maxWidth * .91f, (viewport * .36f).coerceIn(148.dp, 312.dp))
-            else (viewport * .19f).coerceIn(98.dp, 182.dp)
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).heightIn(min = viewport),
-            horizontalAlignment = Alignment.CenterHorizontally) {
-            Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                // A logotype keeps its size (WCAG 1.4.4 exempts logos). Scaled to 200% at 320 dp it read "Jusvo".
-                val logoScale = LocalDensity.current.fontScale
-                Text("Jusvoq", Modifier.weight(1f), fontFamily = wordmark, fontWeight = FontWeight.Bold,
-                    fontSize = unscaledSp(25f, logoScale).sp, letterSpacing = unscaledSp(-1.2f, logoScale).sp, maxLines = 1)
-                TextButton(language, contentPadding = PaddingValues(horizontal = 12.dp)) {
-                    SessionGlyph(Glyph.Globe, 17.dp)
-                    Spacer(Modifier.width(6.dp))
-                    Text(tr("العربية", "English"), fontFamily = if (p.english) arabic else wordmark)
-                }
-                Surface(settings, shape = CircleShape, color = colors.surface,
-                    border = BorderStroke(1.dp, colors.onBackground.copy(alpha = .07f))) {
-                    Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
-                        SessionGlyph(Glyph.Settings, label = tr("Settings", "الإعدادات"))
-                    }
+    fun askForMic() {
+        if (micSettings) ctx.appInfo() else requestMic.launch(Manifest.permission.RECORD_AUDIO)
+    }
+    val header = @Composable {
+        Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            // A logotype keeps its size (WCAG 1.4.4 exempts logos). Scaled to 200% at 320 dp it read "Jusvo".
+            val logoScale = LocalDensity.current.fontScale
+            Text("Jusvoq", Modifier.weight(1f), fontFamily = wordmark, fontWeight = FontWeight.Bold,
+                fontSize = unscaledSp(25f, logoScale).sp, letterSpacing = unscaledSp(-1.2f, logoScale).sp, maxLines = 1)
+            TextButton(language, contentPadding = PaddingValues(horizontal = 12.dp)) {
+                SessionGlyph(Glyph.Globe, 17.dp)
+                Spacer(Modifier.width(6.dp))
+                Text(tr("العربية", "English"), fontFamily = if (p.english) arabic else wordmark)
+            }
+            Surface(settings, shape = CircleShape, color = colors.surface,
+                border = BorderStroke(1.dp, colors.outlineVariant)) {
+                Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                    SessionGlyph(Glyph.Settings, label = tr("Settings", "الإعدادات"))
                 }
             }
-            Spacer(Modifier.weight(.85f))
-            Beacon(orbSize)
-            Spacer(Modifier.height(if (ready) 18.dp else 8.dp))
+        }
+    }
+    val hero = @Composable { orb: Dp ->
+        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+            Beacon(orb)
+            Spacer(Modifier.height(if (ready) 18.dp else 10.dp))
             Text(if (ready) tr("How can I help?", "كيف أقدر أساعدك؟") else tr("Set up Jusvoq", "جهّز مساعدك"),
                 style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold,
                 fontSize = if (ready) 31.sp else 27.sp, textAlign = TextAlign.Center,
                 letterSpacing = if (p.english) (-1).sp else 0.sp)
-            Spacer(Modifier.height(9.dp))
+            Spacer(Modifier.height(8.dp))
             if (ready) {
                 Text(if (restrictedPackage != null) tr("Start the call, then open the selected app.", "ابدأ المكالمة ثم افتح التطبيق المحدّد.")
                     else if (preview) tr("Ask for a plan without taking action.", "اطلب خطة دون تنفيذ الخطوات.")
@@ -266,74 +283,104 @@ private fun Home(state: CallState, server: String?, resumes: Int, p: Prefs, lang
                     style = MaterialTheme.typography.bodyLarge, color = colors.onSurfaceVariant, textAlign = TextAlign.Center)
             } else {
                 val complete = listOf(key, mic, state.controlReady).count { it }
-                Text(tr("$complete of 3 steps complete", "اكتملت $complete من 3 خطوات"), color = colors.onSurfaceVariant)
-                Row(Modifier.padding(vertical = 14.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(tr("$complete of 3 steps complete", "اكتملت $complete من 3 خطوات"), color = colors.onSurfaceVariant,
+                    textAlign = TextAlign.Center)
+                Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     repeat(3) { step ->
-                        Spacer(Modifier.size(38.dp, 4.dp).background(
-                            if (step < complete) colors.primary else colors.onBackground.copy(alpha = .12f), CircleShape))
+                        Spacer(Modifier.size(38.dp, 5.dp).background(
+                            if (step < complete) colors.primary else colors.outlineVariant, CircleShape))
                     }
                 }
-                Surface(shape = RoundedCornerShape(28.dp), color = colors.surface) {
-                    Column(Modifier.padding(vertical = 4.dp)) {
-                        Step(Glyph.Key, tr("Connect a model", "ربط النموذج"), tr("Your key is encrypted here.", "مفتاحك مشفّر على جهازك."), key, click = settings)
+            }
+        }
+    }
+    val error = @Composable { modifier: Modifier ->
+        if (state.error.isNotBlank()) Box(modifier) { ErrorPanel(tr(state.error.en, state.error.ar)) }
+    }
+    val details = @Composable {
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            if (ready) {
+                ProfileCard(profile, preview, restrictedPackage) { profiles = true }
+            } else {
+                Surface(shape = RoundedCornerShape(28.dp), color = colors.surface,
+                    border = BorderStroke(1.dp, colors.outlineVariant)) {
+                    Column(Modifier.padding(vertical = 6.dp)) {
+                        Step(Glyph.Key, tr("Connect a model", "ربط النموذج"), tr("Your key is encrypted here.", "مفتاحك مشفّر على جهازك."),
+                            key, next = !key, click = settings)
+                        StepDivider()
                         Step(Glyph.Mic, tr("Microphone", "الميكروفون"),
                             if (micSettings) tr("Allow microphone access in App info → Permissions.",
                                 "فعّل الميكروفون من معلومات التطبيق ← الأذونات.")
-                            else tr("For voice requests.", "لسماع طلباتك أثناء المكالمة."), mic,
-                            action = if (micSettings) tr("Settings", "الإعدادات") else null) {
-                            if (micSettings) ctx.appInfo() else requestMic.launch(Manifest.permission.RECORD_AUDIO)
-                        }
-                        Step(Glyph.Screen, tr("Screen access", "الوصول للشاشة"), tr("Control via Accessibility.", "للتحكّم عبر إمكانية الوصول."), state.controlReady) {
-                            permissionDetails = true
-                        }
+                            else tr("For voice requests.", "لسماع طلباتك أثناء المكالمة."), mic, next = key,
+                            action = if (micSettings) tr("Settings", "الإعدادات") else null, click = ::askForMic)
+                        StepDivider()
+                        Step(Glyph.Screen, tr("Screen access", "الوصول للشاشة"), tr("Control via Accessibility.", "للتحكّم عبر إمكانية الوصول."),
+                            state.controlReady, next = key && mic) { permissionDetails = true }
                     }
                 }
-                Spacer(Modifier.height(14.dp))
-                Text(disclosure, color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium,
-                    textAlign = TextAlign.Center)
+                Text(disclosure, Modifier.padding(horizontal = 6.dp), color = colors.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodyMedium)
             }
-            Spacer(Modifier.height(20.dp))
-            Spacer(Modifier.weight(1.25f))
-            if (state.error.isNotBlank()) ErrorPanel(tr(state.error.en, state.error.ar))
-            Surface(onClick = { profiles = true }, modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(24.dp), color = colors.surface,
-                border = BorderStroke(1.dp, colors.onBackground.copy(alpha = .065f))) {
-                Row(Modifier.padding(horizontal = 18.dp, vertical = 15.dp),
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(13.dp)) {
-                    SessionGlyph(Glyph.Profile, 24.dp, colors.primary)
-                    Column(Modifier.weight(1f)) {
-                        Text(profile.title(), maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Bold)
-                        Text(if (readOnly) modeTitle(preview, restrictedPackage)
-                            else if (profile.guide) tr("Guide only", "إرشاد فقط") else tr("Phone control", "التحكّم بالجوال"),
-                            color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
-                    }
-                    Text(if (readOnly && profile.reply == Reply.Silent) Reply.Captions.title() else profile.reply.title(), color = colors.primary, style = MaterialTheme.typography.labelLarge)
-                    SessionGlyph(Glyph.Down, 18.dp, colors.onSurfaceVariant)
-                }
-            }
-            if (restrictedPackage != null) {
-                Text(selectedAppLabel(restrictedPackage), style = MaterialTheme.typography.bodySmall,
-                    color = colors.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp))
-            }
-            if (ready) {
-                Spacer(Modifier.height(14.dp))
-                Surface({
+        }
+    }
+    val actions = @Composable {
+        Column(Modifier.fillMaxWidth().padding(top = 14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            when {
+                ready -> MainButton(tr("Start call", "ابدأ المكالمة"), Glyph.Phone) {
                     if (ctx.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) refresh++
                     else if (!Call.active) CallService.start(ctx, server)
-                }, shape = CircleShape, color = CallButtonColors.START) {
-                    Row(Modifier.fillMaxWidth().background(Brush.linearGradient(listOf(CallButtonColors.START_TOP, CallButtonColors.START_BOTTOM)))
-                        .heightIn(min = 68.dp).padding(12.dp), verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally)) {
-                        SessionGlyph(Glyph.Phone, 23.dp, Color.White)
-                        Text(tr("Start call", "ابدأ المكالمة"), color = Color.White, fontSize = 19.sp, lineHeight = 30.sp, fontWeight = FontWeight.Bold)
-                    }
                 }
-            } else TextButton({ ctx.appInfo() }) { Text(tr("Review app permissions", "مراجعة أذونات التطبيق")) }
-            TextButton({ privacy = true }, Modifier.padding(vertical = 6.dp)) {
+                // The one thing to do next, in the place where Start call will be.
+                !key -> MainButton(tr("Connect your model", "اربط نموذجك"), Glyph.Key, settings)
+                !mic -> MainButton(if (micSettings) tr("Open app settings", "افتح إعدادات التطبيق")
+                    else tr("Allow microphone", "اسمح بالميكروفون"), Glyph.Mic, ::askForMic)
+                else -> MainButton(tr("Turn on screen access", "فعّل الوصول للشاشة"), Glyph.Screen) { permissionDetails = true }
+            }
+            TextButton({ privacy = true }, Modifier.padding(vertical = 4.dp).heightIn(min = 48.dp)) {
                 SessionGlyph(Glyph.Shield, 16.dp, colors.onSurfaceVariant)
                 Spacer(Modifier.width(6.dp))
                 Text(tr("Privacy & controls", "الخصوصية والتحكّم"), color = colors.onSurfaceVariant,
                     style = MaterialTheme.typography.bodySmall)
+            }
+        }
+    }
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val beside = sideBySide(maxWidth.value, maxHeight.value)
+        val pinned = pinnedAction(maxHeight.value, beside, LocalDensity.current.fontScale)
+        val viewport = maxHeight
+        val width = maxWidth
+        Column(Modifier.fillMaxSize()) {
+            if (beside) {
+                header()
+                // Above both columns, so it is seen and read before anything else.
+                error(Modifier.padding(bottom = 8.dp))
+                Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(28.dp)) {
+                    Centered(Modifier.weight(.85f).fillMaxHeight()) {
+                        hero(minOf(width * .3f, (viewport * if (ready) .46f else .3f).coerceIn(84.dp, 300.dp)))
+                    }
+                    Column(Modifier.weight(1f).fillMaxHeight()) {
+                        Centered(Modifier.weight(1f).fillMaxWidth()) {
+                            details()
+                            if (!pinned) actions()
+                        }
+                        if (pinned) actions()
+                    }
+                }
+            } else {
+                Column(Modifier.weight(1f).verticalScroll(rememberScrollState())
+                    .heightIn(min = if (pinned) viewport - PINNED_ACTIONS else viewport)) {
+                    header()
+                    Spacer(Modifier.weight(1f))
+                    // Large text needs the room, so that Start call still fits below it.
+                    hero(if (ready) minOf(width * .88f, (viewport * if (pinned) .36f else .19f).coerceIn(96.dp, 312.dp))
+                        else (viewport * .15f).coerceIn(88.dp, 136.dp))
+                    Spacer(Modifier.height(22.dp))
+                    Spacer(Modifier.weight(1f))
+                    error(Modifier.padding(bottom = 14.dp))
+                    details()
+                    if (!pinned) actions()
+                }
+                if (pinned) actions()
             }
         }
     }
@@ -357,24 +404,92 @@ private fun Home(state: CallState, server: String?, resumes: Int, p: Prefs, lang
     }
 }
 
+/** About the height of the pinned main button and the privacy link, to centre what is above them. */
+private val PINNED_ACTIONS = 138.dp
+
+/** Content centred in the space it has. It scrolls when it does not fit. */
+@Composable
+private fun Centered(modifier: Modifier, content: @Composable ColumnScope.() -> Unit) {
+    BoxWithConstraints(modifier) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).heightIn(min = maxHeight),
+            verticalArrangement = Arrangement.Center, content = content)
+    }
+}
+
+/** The one main action of a screen. */
+@Composable
+private fun MainButton(label: String, icon: Glyph, click: () -> Unit) {
+    Surface(click, shape = CircleShape, color = CallButtonColors.START) {
+        Row(Modifier.fillMaxWidth().background(Brush.linearGradient(listOf(CallButtonColors.START_TOP, CallButtonColors.START_BOTTOM)))
+            .heightIn(min = 64.dp).padding(horizontal = 20.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally)) {
+            SessionGlyph(icon, 23.dp, Color.White)
+            Text(label, Modifier.weight(1f, fill = false), color = Color.White, fontSize = 19.sp, lineHeight = 30.sp,
+                fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+        }
+    }
+}
+
+/** The active profile. Opens the profile picker. */
+@Composable
+private fun ProfileCard(profile: Profile, preview: Boolean, restrictedPackage: String?, open: () -> Unit) {
+    val readOnly = preview || restrictedPackage != null
+    Surface(onClick = open, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp), color = colors.surface,
+        border = BorderStroke(1.dp, colors.outlineVariant)) { BoxWithConstraints {
+        val stacked = crowded(maxWidth.value, 129f, 130f, LocalDensity.current.fontScale)
+        val reply = @Composable {
+            Text(if (readOnly && profile.reply == Reply.Silent) Reply.Captions.title() else profile.reply.title(),
+                color = colors.primary, style = MaterialTheme.typography.labelLarge)
+        }
+        Row(Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(13.dp)) {
+            Box(Modifier.size(40.dp).background(colors.secondaryContainer, CircleShape), contentAlignment = Alignment.Center) {
+                SessionGlyph(Glyph.Profile, 21.dp, colors.primary)
+            }
+            Column(Modifier.weight(1f)) {
+                Text(profile.title(), maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Bold)
+                Text(if (readOnly) modeTitle(preview, restrictedPackage)
+                    else if (profile.guide) tr("Guide only", "إرشاد فقط") else tr("Phone control", "التحكّم بالجوال"),
+                    color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                if (restrictedPackage != null) Text(selectedAppLabel(restrictedPackage),
+                    color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                if (stacked) reply()
+            }
+            if (!stacked) reply()
+            SessionGlyph(Glyph.Down, 18.dp, colors.onSurfaceVariant)
+        }
+    } }
+}
+
+@Composable
+private fun StepDivider() = HorizontalDivider(Modifier.padding(start = 67.dp, end = 16.dp), color = colors.outlineVariant)
+
 @Composable
 internal fun Note(label: String) {
     Text(label, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
 }
 
 @Composable
-private fun Step(icon: Glyph, name: String, why: String, done: Boolean, action: String? = null, click: () -> Unit) {
-    Surface(onClick = click, enabled = !done, modifier = Modifier.fillMaxWidth()) {
+private fun Step(
+    icon: Glyph, name: String, why: String, done: Boolean, next: Boolean, action: String? = null, click: () -> Unit,
+) {
+    // The next step stands out. The main button below does the same thing.
+    val current = next && !done
+    Surface(onClick = click, enabled = !done, modifier = Modifier.fillMaxWidth(), color = Color.Transparent,
+        contentColor = colors.onSurface) {
         BoxWithConstraints {
             val stacked = crowded(maxWidth.value, 92f, 155f, LocalDensity.current.fontScale)
             val status = @Composable {
-                if (done) SessionGlyph(Glyph.Check, tint = colors.primary, label = tr("Ready", "جاهز"))
+                if (done) Box(Modifier.size(26.dp).background(colors.primary, CircleShape), contentAlignment = Alignment.Center) {
+                    SessionGlyph(Glyph.Check, 15.dp, colors.onPrimary, tr("Ready", "جاهز"))
+                }
                 else Text(action ?: tr("Set up", "إعداد"), color = colors.primary, style = MaterialTheme.typography.labelLarge)
             }
             Row(Modifier.padding(horizontal = 15.dp, vertical = 14.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Box(Modifier.size(38.dp).background(colors.secondaryContainer, CircleShape), contentAlignment = Alignment.Center) {
-                    SessionGlyph(icon, 20.dp, colors.primary)
+                Box(Modifier.size(40.dp).background(if (current) colors.primary else colors.secondaryContainer, CircleShape),
+                    contentAlignment = Alignment.Center) {
+                    SessionGlyph(icon, 20.dp, if (current) colors.onPrimary else colors.primary)
                 }
                 Column(Modifier.weight(1f)) {
                     Text(name, fontWeight = FontWeight.SemiBold)
@@ -389,12 +504,31 @@ private fun Step(icon: Glyph, name: String, why: String, done: Boolean, action: 
 
 @Composable
 private fun ErrorPanel(message: String) {
-    Row(Modifier.fillMaxWidth().padding(bottom = 12.dp).background(colors.errorContainer, RoundedCornerShape(18.dp))
+    Row(Modifier.fillMaxWidth().background(colors.errorContainer, RoundedCornerShape(18.dp))
         .padding(15.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         SessionGlyph(Glyph.Alert, 20.dp, colors.onErrorContainer)
         Text(message, style = MaterialTheme.typography.bodyMedium, color = colors.onErrorContainer,
             modifier = Modifier.heightIn(max = 100.dp).verticalScroll(rememberScrollState())
                 .semantics { liveRegion = LiveRegionMode.Polite })
+    }
+}
+
+/** A call switch. Like the call island, it is filled while [on]. [name] is for sighted users; [label] says what a tap does. */
+@Composable
+private fun CallControl(
+    icon: Glyph, name: String?, label: String, state: String, on: Boolean, modifier: Modifier, click: () -> Unit,
+) {
+    FilledTonalButton(
+        onClick = click,
+        modifier = modifier.semantics { stateDescription = state },
+        contentPadding = PaddingValues(5.dp),
+        colors = if (on) ButtonDefaults.filledTonalButtonColors(colors.onSecondaryContainer, colors.secondaryContainer)
+            else ButtonDefaults.filledTonalButtonColors(),
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            SessionGlyph(icon, label = label)
+            if (name != null) Text(name, Modifier.clearAndSetSemantics {}, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+        }
     }
 }
 
@@ -494,8 +628,12 @@ private fun Session(s: CallState, p: Prefs) {
                 }
                 LazyColumn(Modifier.weight(1f).fillMaxWidth(), list, verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     items(displayed) { line ->
-                        Box(Modifier.fillMaxWidth(), contentAlignment = if (line.fromUser) Alignment.CenterEnd else Alignment.CenterStart) {
-                            Surface(shape = RoundedCornerShape(22.dp),
+                        // The square corner and the gap on the far side show who is talking.
+                        Box(Modifier.fillMaxWidth().padding(start = if (line.fromUser) 40.dp else 0.dp, end = if (line.fromUser) 0.dp else 40.dp),
+                            contentAlignment = if (line.fromUser) Alignment.CenterEnd else Alignment.CenterStart) {
+                            Surface(shape = if (line.fromUser) RoundedCornerShape(22.dp, 22.dp, 6.dp, 22.dp)
+                                else RoundedCornerShape(22.dp, 22.dp, 22.dp, 6.dp),
+                                border = if (line.fromUser) null else BorderStroke(1.dp, colors.outlineVariant),
                                 color = if (line.fromUser) colors.secondaryContainer else colors.surface) {
                                 // Bubble position alone cannot identify a speaker to a screen reader.
                                 val speaker = if (line.fromUser) tr("You", "أنت") else tr("Assistant", "المساعد")
@@ -523,40 +661,26 @@ private fun Session(s: CallState, p: Prefs) {
                 placeholder = { Text(tr("Type a request", "اكتب طلبك")) },
                 trailingIcon = {
                     IconButton(onClick = { send() }, enabled = canSend) {
-                        Box(Modifier.size(36.dp).background(colors.secondaryContainer, CircleShape), contentAlignment = Alignment.Center) {
-                            SessionGlyph(Glyph.Up, 20.dp, colors.primary, tr("Send", "إرسال"))
+                        Box(Modifier.size(38.dp).background(if (canSend) colors.primary else colors.secondaryContainer, CircleShape),
+                            contentAlignment = Alignment.Center) {
+                            SessionGlyph(Glyph.Up, 20.dp, if (canSend) colors.onPrimary else colors.onSurfaceVariant, tr("Send", "إرسال"))
                         }
                     }
                 })
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 val size = Modifier.weight(1f).heightIn(min = if (compact) 48.dp else 62.dp)
                 val pad = PaddingValues(5.dp)
-                val micState = if (s.muted) tr("Muted", "مكتوم") else tr("Not muted", "غير مكتوم")
-                FilledTonalButton(
-                    onClick = { CallService.mute() },
-                    modifier = size.semantics { stateDescription = micState },
-                    contentPadding = pad,
-                ) {
-                    SessionGlyph(
-                        if (s.muted) Glyph.Muted else Glyph.Mic,
-                        label = if (s.muted) tr("Unmute microphone", "إلغاء كتم الميكروفون")
-                            else tr("Mute microphone", "كتم الميكروفون"),
-                    )
-                }
-                if (!s.written) {
-                    val speakerState = if (s.speaker) tr("On", "مفعّل") else tr("Off", "متوقف")
-                    FilledTonalButton(
-                        onClick = { Call.flipSpeaker(ctx) },
-                        modifier = size.semantics { stateDescription = speakerState },
-                        contentPadding = pad,
-                    ) {
-                        SessionGlyph(
-                            if (s.speaker) Glyph.Speaker else Glyph.Phone,
-                            label = if (s.speaker) tr("Turn off speaker", "إيقاف مكبّر الصوت")
-                                else tr("Turn on speaker", "تشغيل مكبّر الصوت"),
-                        )
-                    }
-                }
+                val named = !compact && LocalDensity.current.fontScale <= 1.3f
+                CallControl(
+                    if (s.muted) Glyph.Muted else Glyph.Mic, tr("Mute", "كتم").takeIf { named },
+                    if (s.muted) tr("Unmute microphone", "إلغاء كتم الميكروفون") else tr("Mute microphone", "كتم الميكروفون"),
+                    if (s.muted) tr("Muted", "مكتوم") else tr("Not muted", "غير مكتوم"), s.muted, size,
+                ) { CallService.mute() }
+                if (!s.written) CallControl(
+                    if (s.speaker) Glyph.Speaker else Glyph.Phone, tr("Speaker", "المكبّر").takeIf { named },
+                    if (s.speaker) tr("Turn off speaker", "إيقاف مكبّر الصوت") else tr("Turn on speaker", "تشغيل مكبّر الصوت"),
+                    if (s.speaker) tr("On", "مفعّل") else tr("Off", "متوقف"), s.speaker, size,
+                ) { Call.flipSpeaker(ctx) }
                 val endCall = tr("End call", "إنهاء المكالمة")
                 Button(
                     onClick = { CallService.stop(ctx) },

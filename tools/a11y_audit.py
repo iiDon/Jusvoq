@@ -204,8 +204,9 @@ def focus_stops(nodes):
 
 def order_breaks(nodes, rtl, screen, slack=8):
     """Consecutive focus stops in one window must move down, or along the reading direction in a row.
+    A two-column screen may go up once, from the first column to a stop wholly past it.
     A stop half under a scroll edge keeps unclipped bounds, so its position proves nothing."""
-    breaks = []
+    breaks, next_column = [], set()
     stops = focus_stops(nodes)
     for a, b in zip(stops, stops[1:]):
         x, y = nodes[a], nodes[b]
@@ -218,6 +219,10 @@ def order_breaks(nodes, rtl, screen, slack=8):
             backwards = (y.bounds[0] > x.bounds[0] + slack) if rtl else (y.bounds[0] < x.bounds[0] - slack)
         else:
             backwards = y.bounds[3] <= x.bounds[1] + slack
+            past = y.bounds[2] <= x.bounds[0] if rtl else y.bounds[0] >= x.bounds[2]
+            if backwards and past and x.window not in next_column:
+                next_column.add(x.window)
+                backwards = False
         if backwards:
             breaks.append((label(nodes, a), label(nodes, b)))
     return breaks
