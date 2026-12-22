@@ -371,7 +371,8 @@ private fun Home(state: CallState, server: String?, resumes: Int, p: Prefs, lang
                     .heightIn(min = if (pinned) viewport - PINNED_ACTIONS else viewport)) {
                     header()
                     Spacer(Modifier.weight(1f))
-                    hero(if (ready) minOf(width * .88f, (viewport * .36f).coerceIn(148.dp, 312.dp))
+                    // Large text needs the room, so that Start call still fits below it.
+                    hero(if (ready) minOf(width * .88f, (viewport * if (pinned) .36f else .19f).coerceIn(96.dp, 312.dp))
                         else (viewport * .15f).coerceIn(88.dp, 136.dp))
                     Spacer(Modifier.height(22.dp))
                     Spacer(Modifier.weight(1f))
