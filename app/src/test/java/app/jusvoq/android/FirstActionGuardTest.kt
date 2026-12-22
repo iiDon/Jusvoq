@@ -1,8 +1,11 @@
 package app.jusvoq.android
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -117,5 +120,72 @@ class FirstActionGuardTest {
         val screen = FakeFocus(3000L, listOf(0L to Focus.NONE, 3300L to Focus.HIDDEN))
         assertEquals(Guard.HIDDEN, checkFocus(screen))
         assertEquals(3300L, screen.now)
+    }
+
+    // ---- the guard lasts until an action gets through ----
+
+    /** Runs one action the way PhoneControl does: guarded only while the launch is still remembered. */
+    private class Launch(val screen: FakeFocus, val until: Long) {
+        var guarded = true
+        var relaunched = false
+        val touched = mutableListOf<String>()
+        val stops = mutableListOf<Pair<Guard, String?>>()
+
+        suspend fun action(name: String, body: suspend () -> Unit = {}): String {
+            val act: suspend () -> String = { body(); touched += name; name }
+            if (!guarded) return act()
+            return guardFirstAction(screen, until, { guard, ran -> stops += guard to ran; PromptStop("prompt") },
+                { guarded = false }, { relaunched }, act)
+        }
+    }
+
+    @Test fun anActionRepeatedAfterAStopIsStoppedAgainWhileThePromptIsUp() = runBlocking {
+        val launch = Launch(FakeFocus(1250L, listOf(1500L to Focus.NONE, 5000L to Focus.HIDDEN)), until)
+        repeat(3) {
+            assertThrows(PromptStop::class.java) { runBlocking { launch.action("press") } }
+            launch.screen.now += 1000
+        }
+        assertEquals(emptyList<String>(), launch.touched)
+        // The person answered it, so the app has focus again.
+        val answered = Launch(FakeFocus(9000L), until)
+        assertEquals("press", answered.action("press"))
+        assertFalse(answered.guarded)
+    }
+
+    @Test fun aCorrectionDuringTheHoldLeavesTheNextActionGuarded() = runBlocking {
+        val launch = Launch(FakeFocus(1250L, listOf(1900L to Focus.NONE)), until)
+        val cancelled = object : FocusScreen by launch.screen {
+            override suspend fun sleep(ms: Long) = throw CancellationException("corrected")
+        }
+        assertThrows(CancellationException::class.java) {
+            runBlocking { guardFirstAction(cancelled, until, { _, _ -> PromptStop("prompt") }, { launch.guarded = false }, { false }) { "press" } }
+        }
+        assertTrue(launch.guarded)
+        assertThrows(PromptStop::class.java) { runBlocking { launch.action("press") } }
+        assertEquals(emptyList<String>(), launch.touched)
+    }
+
+    @Test fun aPromptThatCameUpAsTheActionRanKeepsTheGuard() = runBlocking {
+        val launch = Launch(FakeFocus(until, listOf(until + 1 to Focus.HIDDEN)), until)
+        assertThrows(PromptStop::class.java) { runBlocking { launch.action("press") { launch.screen.now += 100 } } }
+        assertEquals(listOf<Pair<Guard, String?>>(Guard.HIDDEN to "press"), launch.stops)
+        assertTrue(launch.guarded)
+    }
+
+    @Test fun openingAnAppLeavesItsPromptToItsOwnLaunch() = runBlocking {
+        // The old guard is still held when the next command opens an app that asks at once.
+        val launch = Launch(FakeFocus(until, listOf(until + 1 to Focus.HIDDEN)), until)
+        assertEquals("open", launch.action("open") { launch.relaunched = true; launch.screen.now += 100 })
+        assertEquals(emptyList<Pair<Guard, String?>>(), launch.stops)
+        assertTrue(launch.guarded)
+    }
+
+    @Test fun anOrdinaryFailureWithNoPromptEndsTheGuardAndKeepsItsOwnError() = runBlocking {
+        val launch = Launch(FakeFocus(until), until)
+        val error = assertThrows(ActionFailed::class.java) {
+            runBlocking { launch.action("press") { throw ActionFailed("not on screen") } }
+        }
+        assertEquals("not on screen", error.message)
+        assertFalse(launch.guarded)
     }
 }

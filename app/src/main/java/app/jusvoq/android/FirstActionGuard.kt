@@ -82,3 +82,38 @@ internal suspend fun checkFocus(screen: FocusScreen): Guard {
         screen.sleep(POLL_MS)
     }
 }
+
+/**
+ * Runs [act] as the first action after a pending launch. [release] ends the guard, and only an
+ * action that went through, or failed for another reason, with no prompt in front calls it. After
+ * a stop for a prompt or a cancellation the prompt may still be up, or not listed yet, so the next
+ * action must be guarded as well. [stop] gets what the action did, or null when it did not finish.
+ * [replaced] says that the action opened an app. That launch reports its own prompt and has its own
+ * guard, so this one no longer judges the screen.
+ */
+internal suspend fun guardFirstAction(
+    screen: FocusScreen, until: Long, stop: (Guard, ran: String?) -> PromptStop, release: () -> Unit,
+    replaced: () -> Boolean, act: suspend () -> String,
+): String {
+    val held = holdFirstAction(screen, until)
+    if (held != Guard.CLEAR) throw stop(held, null)
+    val done = try {
+        act()
+    } catch (e: PromptStop) {
+        throw e
+    } catch (e: ActionFailed) {
+        if (replaced()) throw e
+        // The prompt can take the screen while the action runs, and then the action only sees
+        // an app that went away. Say what happened instead.
+        val guard = checkFocus(screen)
+        if (guard != Guard.CLEAR) throw stop(guard, null)
+        release()
+        throw e
+    }
+    if (replaced()) return done
+    // The touch went to the app, but a prompt may have come up between the read and the touch.
+    val guard = checkFocus(screen)
+    if (guard != Guard.CLEAR) throw stop(guard, done)
+    release()
+    return done
+}
