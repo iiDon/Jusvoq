@@ -16,6 +16,11 @@ to landscape and back, and counts the pink outline and blue pointer pixels. Each
 card must hold exactly one outline and one pointer dot. A row that leaves the
 landscape screen is skipped. Add --drawing-off after picking a profile with drawing
 off: draw and find marks must leave zero pink pixels. The press pointer still shows.
+Add --display NAME (landscape, compact, large, large-compact or large-landscape, the displays of
+a11y_audit.py) to run the same check at 320 dp width, 200% font or in landscape. The fixture then
+also scrolls vertically, so both rows are checked in both rotations and none may be skipped. Each
+outline must also follow its card after a vertical scroll. Add --rtl when Jusvoq is in Arabic.
+The default display is restored at the end.
 Set JUSVOQ_QA_AVD to run the mark checks on another disposable AVD name.
 Use --check-ink [folder] with Pillow and numpy to draw one line in every named ink (and the default)
 on a light screen (SideTest), across SideTest's light-grey cards, and on a dark screen (Android Settings
@@ -87,10 +92,15 @@ def options(argv):
                       help="Check that caption scrolling keeps the reader's place and returns to live captions")
     mode.add_argument("--confirm-only", action="store_true", help="Only test SideTest confirmations and takeover")
     parser.add_argument("--rtl", action="store_true", help="Use Arabic Jusvoq confirmation layout")
+    parser.add_argument("--display", choices=("landscape", "compact", "large", "large-compact", "large-landscape"),
+                        help="With --check-targets: check both rows on this a11y_audit.py display")
     parser.add_argument("--drawing-off", action="store_true",
                         help="With --check-targets: the profile has drawing off, so expect no marks")
     parser.add_argument("folder", nargs="?", type=pathlib.Path, default=pathlib.Path("build/emulator"))
-    return parser.parse_args(argv)
+    args = parser.parse_args(argv)
+    if args.display and not args.check_targets:
+        parser.error("--display needs --check-targets")
+    return args
 
 
 def confirmation_x(allow, rtl):
@@ -126,6 +136,7 @@ CHECK_CAPTIONS = False
 CHECK_LATE = None
 TRIALS = 5
 ONLY = ()
+DISPLAY = None
 
 
 def adb(*a, timeout=None):
@@ -237,10 +248,10 @@ def require_fixture():
         raise RuntimeError("SideTest must be in front")
 
 
-async def open_fixture(wait_for_screen):
+async def open_fixture(wait_for_screen, *extras):
     # All sends and deletes here target inert local buttons, never a phone number.
     adb("shell", "am", "force-stop", "app.jusvoq.fixture")
-    adb("shell", "am", "start", "-W", "-n", "app.jusvoq.fixture/app.jusvoq.fixture.SideTest")
+    adb("shell", "am", "start", "-W", "-n", "app.jusvoq.fixture/app.jusvoq.fixture.SideTest", *extras)
     if not await wait_for_screen("Stores"):
         raise RuntimeError("Fixture unavailable")
     require_fixture()
@@ -580,18 +591,32 @@ async def check_ink(start, wait_for_screen):
         adb("shell", "cmd", "uimode", "night", "yes" if "yes" in original else "no")
 
 
+def scroll_step(y, height, density):
+    """How far a card's center must move so its outline and pointer lie in the counted area, or 0."""
+    # 100 dp at the top is not counted, and an outline reaches 59 dp above and below the center.
+    low, high = 165 * density, height - 80 * density
+    if low <= y <= high:
+        return 0
+    return round((low + high) / 2 - y)
+
+
 def set_rotation(quarter):
     adb("shell", "settings", "put", "system", "accelerometer_rotation", "0")
     adb("shell", "settings", "put", "system", "user_rotation", str(quarter))
 
 
-async def check_targets(start, wait_for_screen, drawing_off):
+async def check_targets(start, wait_for_screen, drawing_off, display=None):
     rotation = [adb("shell", "settings", "get", "system", k).strip() for k in ("accelerometer_rotation", "user_rotation")]
     density = int(adb("shell", "wm", "density").split()[-1]) / 160
     card = (round(130 * density), round(110 * density))
     outline = (card[0] + round(8 * density), card[1] + round(8 * density))
     # Each row's second card, so a swipe has room in both directions.
     rows = [("Nike", -1), ("هرفي", 1)]
+    extras = ("--ez", "scroll", "true") if display else ()
+    first = 1 if display and "landscape" in display else 0
+    names = ("in landscape", "in portrait") if first else ("in portrait", "in landscape")
+    # On the short 320 dp landscape screen 160 dp would leave half of it uncounted.
+    pointer_top = round((100 if display else 160) * density)
 
     async def locate(label):
         require_fixture()
@@ -600,9 +625,52 @@ async def check_targets(start, wait_for_screen, drawing_off):
         screen = (await start("screen")).get("screen", "")
         return rgb, element_center(screen, label, size)
 
+    def drag(size, dy):
+        # Between the rows' first cards and the edge, slowly, so the page does not keep flying.
+        dy = max(-size[1] // 3, min(size[1] // 3, dy))
+        x, y = size[0] // 2, round(size[1] * .6) - dy // 2
+        adb("shell", "input", "swipe", str(x), str(y), str(x), str(y + dy), "900")
+
+    async def bring(label):
+        """With --display: scroll the page until the whole card is in the counted area."""
+        if not display:
+            return
+        search = 1  # towards the top first, then down
+        for tries in range(24):
+            rgb, center = await locate(label)
+            height, width = rgb.shape[:2]
+            if center is None:
+                search = 1 if tries < 6 else -1
+                drag((width, height), search * height // 3)
+            elif step := scroll_step(center[1], height, density):
+                # A drag shorter than the touch slop would press a card instead.
+                drag((width, height), step if abs(step) > 24 * density else round(math.copysign(24 * density, step)))
+            else:
+                return
+            await asyncio.sleep(.9)
+        raise RuntimeError(f"{label} could not be scrolled into view")
+
+    async def scroll_page(label):
+        # The page moves under a finger; a mark must move with its card and leave nothing behind.
+        rgb, center = await locate(label)
+        height, width = rgb.shape[:2]
+        up = center is not None and center[1] - 60 * density < 165 * density
+        drag((width, height), round((45 if up else -45) * density))
+        await asyncio.sleep(1.4)
+        rgb, moved = await locate(label)
+        count, bbox = pink_pixels(rgb, round(100 * density))
+        if drawing_off:
+            report(center and moved and moved[1] != center[1] and count == 0,
+                   f"drawing off stays clean after the page scrolls under {label}", f"pink={count}")
+        else:
+            report(center and moved and moved[1] != center[1] and mark_matches(count, bbox, moved, outline),
+                   f"outline follows {label} after the page scrolls",
+                   f"pink={count} box={bbox} from={center} to={moved}")
+
     async def mark(label, where):
         await start("draw", lines=["clear"])
         await asyncio.sleep(.6)
+        await bring(label)
         rgb, center = await locate(label)
         if center is None:
             return None
@@ -642,15 +710,20 @@ async def check_targets(start, wait_for_screen, drawing_off):
                    f"outline follows {label} after scrolling", f"pink={count} box={bbox} from={center} to={moved}")
 
     async def point(label, where):
+        await bring(label)
         rgb, center = await locate(label)
         if center is None:
+            if display:
+                report(False, f"pointer lands once on {label} {where}", "card not found")
             return
         await start("draw", lines=["clear"])
         # Status bar notifications and the result label stay out of the count.
         # A pointer left by an earlier tap must fly here, not stay behind.
-        top = round(160 * density)
+        top = pointer_top
         tapped = await start("act", lines=[f'click @"{label}"'])
-        assert tapped.get("ok") and await wait_for_screen("Picked: " + label), f"{label} was not picked"
+        assert tapped.get("ok"), f"{label} was not tapped"
+        if not display:
+            assert await wait_for_screen("Picked: " + label), f"{label} was not picked"
         await asyncio.sleep(1)
         # The result label can change height, so the card is located again.
         rgb, center = await locate(label)
@@ -658,38 +731,53 @@ async def check_targets(start, wait_for_screen, drawing_off):
         box = (center[0] - card[0] // 2, center[1] - card[1] // 2, center[0] + card[0] // 2, center[1] + card[1] // 2)
         report(pointer_matches(count, bbox, box, round(60 * density)),
                f"pointer lands once on {label} {where}", f"blue={count} box={bbox} card={box}")
+        if display:
+            # The result label may have scrolled off the top, so it is read after the measurement.
+            for _ in range(8):
+                if await wait_for_screen("Picked: ", 1):
+                    break
+                drag((rgb.shape[1], rgb.shape[0]), rgb.shape[0] // 3)
+                await asyncio.sleep(.9)
+            assert await wait_for_screen("Picked: " + label, 5), f"{label} was not picked"
 
-    try:
-        set_rotation(0)
-        await open_fixture(wait_for_screen)
-        for label, direction in rows:
-            center = await mark(label, "in portrait")
-            await swipe(label, center, direction)
-            await point(label, "after scrolling")
-        await start("draw", lines=["clear"])
-        # Landscape recreates SideTest; only the rows that stay on screen are checked.
-        await open_fixture(wait_for_screen)
-        await mark("Nike", "before rotation")
-        set_rotation(1)
+    async def rotate(quarter, label):
+        set_rotation(quarter)
         await asyncio.sleep(2.5)
         rgb = screen_pixels()
         stale = pink_pixels(rgb)[0]
+        if stale:
+            await bring("Nike")  # A mark that stayed must still be on its card, wherever that is now.
         _, center = await locate("Nike")
         count, bbox = pink_pixels(screen_pixels())
-        report(rgb.shape[1] > rgb.shape[0] and (stale == 0 or mark_matches(count, bbox, center, outline)),
-               "rotation leaves no stray outline", f"pink={stale}")
+        turned = (rgb.shape[1] > rgb.shape[0]) == (quarter == 1)
+        report(turned and (stale == 0 or center is not None and mark_matches(count, bbox, center, outline)),
+               label, f"pink={stale}")
+
+    try:
+        set_rotation(first)
+        await open_fixture(wait_for_screen, *extras)
+        for label, direction in rows:
+            center = await mark(label, names[0])
+            if display and center is None:
+                report(False, f"{label} is on screen {names[0]}")
+            await swipe(label, center, direction)
+            if display:
+                await scroll_page(label)
+            await point(label, "after scrolling")
+        await start("draw", lines=["clear"])
+        # Rotation recreates SideTest. Without --display only the rows that stay on screen are checked.
+        await open_fixture(wait_for_screen, *extras)
+        await mark("Nike", "before rotation")
+        await rotate(1 - first, "rotation leaves no stray outline")
         for label, _ in rows:
-            if await mark(label, "in landscape") is None:
-                print("SKIP", label, "is off screen in landscape", flush=True)
+            if await mark(label, names[1]) is None:
+                if display:
+                    report(False, f"{label} is on screen {names[1]}")
+                else:
+                    print("SKIP", label, "is off screen", names[1], flush=True)
             else:
-                await point(label, "in landscape")
-        set_rotation(0)
-        await asyncio.sleep(2.5)
-        rgb = screen_pixels()
-        count, bbox = pink_pixels(rgb)
-        _, center = await locate("Nike")
-        report(rgb.shape[1] < rgb.shape[0] and (count == 0 or mark_matches(count, bbox, center, outline)),
-               "rotating back leaves no stray outline", f"pink={count}")
+                await point(label, names[1])
+        await rotate(first, "rotating back leaves no stray outline")
         await mark("Nike", "after rotating back")
         await point("Nike", "after rotating back")
     finally:
@@ -753,6 +841,9 @@ async def changed_confirmation(start, wait_for_screen, rtl):
 
 
 async def takeover(start, *, fixture=False):
+    # Android drops a tap that lands between two windows, so no app could see that touch.
+    if not fixture and not await asyncio.to_thread(wait_for_settings_focus):
+        raise RuntimeError("Settings must be in front before the touch")
     t = start("act", lines=["wait 6000", "press home"])
     await asyncio.sleep(1)
     if fixture:
@@ -888,6 +979,29 @@ def frame_delay(events, after):
     return (fresh[1][1] - fresh[0][1]) / 1_000_000
 
 
+def latest_launch_event(events, default=0):
+    """``horizon`` is a deadline that may lie in the future, so it never marks how far the log got."""
+    return max((t for kind, t in events if kind != b"horizon"), default=default)
+
+
+def without_guard(fresh):
+    """Drop the first-action guard's events, each only from the one place it may appear.
+
+    Before the dispatch: ``lost`` once Home took the focus, then ``hold`` and ``held`` around the
+    guard of the previous launch. Right after ``settled``: this launch's ``horizon``. Any other
+    place stays in the list, so the caller rejects it (for example a focus loss while measuring).
+    """
+    kinds = [kind for kind, _ in fresh]
+    start = kinds.index(b"dispatch") if b"dispatch" in kinds else 0
+    before = [kind for kind in kinds[:start] if kind != b"lost"]
+    if kinds[:start].count(b"lost") <= 1 and before in ([], [b"hold", b"held"]):
+        fresh, kinds = fresh[start:], kinds[start:]
+    if b"settled" in kinds and kinds[kinds.index(b"settled") + 1:][:1] == [b"horizon"]:
+        at = kinds.index(b"settled") + 1
+        fresh = fresh[:at] + fresh[at + 1:]
+    return fresh
+
+
 def launch_timings(events, after, watch):
     """Device-side launch intervals in ms from one attempt's events.
 
@@ -895,7 +1009,7 @@ def launch_timings(events, after, watch):
     late-prompt watch logs ``watched`` when it ends, before or after ``returned``. An older,
     inline build logs no ``watched``: its next action is allowed as soon as it returns.
     """
-    fresh = [(kind, t) for kind, t in events if t > after and kind != b"commit"]
+    fresh = without_guard([(kind, t) for kind, t in events if t > after and kind != b"commit"])
     late = (b"returned", b"watched")
     head = [(kind, t) for kind, t in fresh if kind not in late]
     tail = fresh[len(head):]
@@ -1029,7 +1143,7 @@ async def benchmark_launch(start):
         if not launcher:
             raise RuntimeError("Expected the emulator launcher before opening the fixture")
         # A previous attempt can still submit a frame while returning home.
-        previous = max((t for _, t in launch_events()), default=0)
+        previous = latest_launch_event(launch_events())
         if previous < last_event:
             raise RuntimeError("Launch log lost previous evidence")
         last_event = previous
@@ -1052,7 +1166,7 @@ async def benchmark_launch(start):
             events = launch_events()
             frame = frame_delay(events, previous)
             timing = launch_timings(events, previous, watch)
-            last_event = max(t for _, t in events)
+            last_event = latest_launch_event(events)
             times.append(elapsed)
             frames.append(frame)
             observations.append(timing["observation"])
@@ -1061,7 +1175,7 @@ async def benchmark_launch(start):
             returns.append(timing["ready_to_return"])
             allowed.append(timing["return_to_allowed"])
         else:
-            last_event = max((t for _, t in launch_events()), default=last_event)
+            last_event = latest_launch_event(launch_events(), last_event)
     for series in (ready, polls, frames, observations, times, returns, allowed):
         series.sort()
     stats = f"API={sdk} build={version[1].decode()} watch={watch} n={len(times)} failures={30-len(times)}"
@@ -1756,7 +1870,7 @@ async def session(ws):
     if CHECK_TARGETS:
         if not first:
             raise RuntimeError("Reconnect invalidated target checks")
-        await check_targets(start, wait_for_screen, DRAWING_OFF)
+        await check_targets(start, wait_for_screen, DRAWING_OFF, DISPLAY)
         await finish_call()
         return
     if CHECK_MARKS:
@@ -2032,11 +2146,20 @@ async def main():
             if not CONFIRM_ONLY:
                 adb("shell", "am", "force-stop", "com.android.settings")
                 adb("shell", "am", "start", "-W", "-a", "android.settings.SETTINGS")
+            if DISPLAY:
+                import a11y_audit
+                a11y_audit.configure(a11y_audit.CONFIGS[DISPLAY])
             adb("shell", "am", "start", "-W", "-n", "app.jusvoq.android.debug/app.jusvoq.android.MainActivity", "--es", "ws", "ws://127.0.0.1:8765")
             await asyncio.sleep(4)
-            start_call()
+            if DISPLAY:
+                # The start button is not at its usual place, and may be below the fold.
+                await asyncio.to_thread(a11y_audit.tap_text, "ابدأ المكالمة" if RTL else "Start call", scroll=30)
+            else:
+                start_call()
             await asyncio.wait_for(DONE.wait(), 130 if CONFIRM_ONLY else 650)
         finally:
+            if DISPLAY:
+                a11y_audit.configure(a11y_audit.CONFIGS["default"])
             if (CONFIRM_ONLY or CHECK_LATE or BENCH_LAUNCH or BENCH_PLANNER or BENCH_CHAIN or CHECK_MARKS or CHECK_TARGETS or CHECK_INK or CHECK_CAPTIONS) and (not DONE.is_set() or not all(results)):
                 # Clear any pending prompt before another independent run.
                 adb("shell", "am", "force-stop", "app.jusvoq.android.debug")
@@ -2067,5 +2190,6 @@ if __name__ == "__main__":
     CHECK_INK = args.check_ink
     CHECK_CAPTIONS = args.check_captions
     DRAWING_OFF = args.drawing_off
+    DISPLAY = args.display
     OUT, RTL, CONFIRM_ONLY = args.folder, args.rtl, args.confirm_only
     asyncio.run(main())

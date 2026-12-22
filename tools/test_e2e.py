@@ -340,6 +340,26 @@ class LaunchBenchmarkTest(unittest.IsolatedAsyncioTestCase):
             e2e.launch_timings(head[:-1] + [(b"skipped", 4000000), (b"returned", 10000100), (b"watched", 11000100)],
                                90, False)
 
+    def test_first_action_guard_events_are_accepted_only_in_their_place(self):
+        # The sequence the app logs while the fixture's notification permission is pending.
+        guard = [(b"lost", 91), (b"hold", 95), (b"held", 99)]
+        head = [(b"dispatch", 100), (b"probe", 110), (b"ready", 2000100), (b"settled", 3000000)]
+        horizon = (b"horizon", 900000000)
+        tail = [(b"skipped", 3000100), (b"returned", 10000100)]
+        plain = e2e.launch_timings(head + tail, 90, False)
+        self.assertEqual(plain, e2e.launch_timings(guard + head + [horizon] + tail, 90, False))
+        self.assertEqual(plain, e2e.launch_timings(guard[:1] + head + [horizon] + tail, 90, False))
+        self.assertEqual(plain, e2e.launch_timings(guard[1:] + head + [horizon] + tail, 90, False))
+        for bad in [guard[:2] + head + [horizon] + tail, guard[2:] + head + [horizon] + tail,
+                    guard[:1] * 2 + head + [horizon] + tail, guard * 2 + head + [horizon] + tail,
+                    head + [horizon, horizon] + tail, head[:-1] + [horizon] + head[-1:] + tail,
+                    head + [horizon, (b"lost", 3000050)] + tail, head + [horizon] + tail + [(b"lost", 10000200)],
+                    head[:2] + guard[1:] + head[2:] + [horizon] + tail]:
+            with self.assertRaises(RuntimeError, msg=bad):
+                e2e.launch_timings(bad, 90, False)
+        self.assertEqual(10000100, e2e.latest_launch_event(head + [horizon] + tail), "a deadline is not progress")
+        self.assertEqual(7, e2e.latest_launch_event([horizon], 7))
+
     async def test_launcher_wait_polls_instead_of_a_fixed_pause(self):
         focus = [b"mCurrentFocus=Window{1 u0 app.jusvoq.fixture/.Main}"] * 4 + [b"mCurrentFocus=Launcher"]
         with patch.object(e2e, "adb", lambda *args: focus.pop(0)), \
@@ -509,6 +529,32 @@ class TargetCheckTest(unittest.TestCase):
         self.assertTrue(e2e.options(["--check-targets", "--drawing-off"]).drawing_off)
         with self.assertRaises(SystemExit):
             e2e.options(["--check-targets", "--check-marks"])
+        self.assertIsNone(e2e.options(["--check-targets"]).display)
+        self.assertEqual("large-compact", e2e.options(["--check-targets", "--display", "large-compact"]).display)
+        with self.assertRaises(SystemExit):
+            e2e.options(["--check-captions", "--display", "compact"])
+
+    def test_every_target_display_is_an_audit_display(self):
+        for name in ("landscape", "compact", "large", "large-compact", "large-landscape"):
+            e2e.options(["--check-targets", "--display", name])
+            self.assertIn(name, a11y_audit.CONFIGS)
+
+    def test_scroll_step_moves_a_card_into_the_counted_area(self):
+        # 320 dp high landscape at density 4: a center from 165 to 240 dp needs no scroll.
+        self.assertEqual(0, e2e.scroll_step(700, 1280, 4))
+        self.assertLess(e2e.scroll_step(1200, 1280, 4), 0, "below: the page moves up")
+        self.assertGreater(e2e.scroll_step(300, 1280, 4), 0, "above: the page moves down")
+        for y in (300, 1200):
+            self.assertEqual(0, e2e.scroll_step(y + e2e.scroll_step(y, 1280, 4), 1280, 4))
+
+    @patch("e2e.report")
+    @patch("e2e.tap")
+    @patch("e2e.wait_for_settings_focus", return_value=False)
+    def test_takeover_never_taps_before_settings_is_in_front(self, _, tap, report):
+        with self.assertRaisesRegex(RuntimeError, "in front"):
+            asyncio.run(e2e.takeover(Mock()))
+        tap.assert_not_called()
+        report.assert_not_called()
 
     def test_element_center_needs_one_exact_button(self):
         screen = '#4 button "Nike" (514 346)\n#5 button "Nike Air" (700 346)\n#9 button "هرفي" (486 552)'
