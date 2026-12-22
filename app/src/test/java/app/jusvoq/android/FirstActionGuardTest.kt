@@ -127,13 +127,15 @@ class FirstActionGuardTest {
     /** Runs one action the way PhoneControl does: guarded only while the launch is still remembered. */
     private class Launch(val screen: FakeFocus, val until: Long) {
         var guarded = true
+        var relaunched = false
         val touched = mutableListOf<String>()
         val stops = mutableListOf<Pair<Guard, String?>>()
 
         suspend fun action(name: String, body: suspend () -> Unit = {}): String {
             val act: suspend () -> String = { body(); touched += name; name }
             if (!guarded) return act()
-            return guardFirstAction(screen, until, { guard, ran -> stops += guard to ran; PromptStop("prompt") }, { guarded = false }, act)
+            return guardFirstAction(screen, until, { guard, ran -> stops += guard to ran; PromptStop("prompt") },
+                { guarded = false }, { relaunched }, act)
         }
     }
 
@@ -156,7 +158,7 @@ class FirstActionGuardTest {
             override suspend fun sleep(ms: Long) = throw CancellationException("corrected")
         }
         assertThrows(CancellationException::class.java) {
-            runBlocking { guardFirstAction(cancelled, until, { _, _ -> PromptStop("prompt") }, { launch.guarded = false }) { "press" } }
+            runBlocking { guardFirstAction(cancelled, until, { _, _ -> PromptStop("prompt") }, { launch.guarded = false }, { false }) { "press" } }
         }
         assertTrue(launch.guarded)
         assertThrows(PromptStop::class.java) { runBlocking { launch.action("press") } }
@@ -167,6 +169,14 @@ class FirstActionGuardTest {
         val launch = Launch(FakeFocus(until, listOf(until + 1 to Focus.HIDDEN)), until)
         assertThrows(PromptStop::class.java) { runBlocking { launch.action("press") { launch.screen.now += 100 } } }
         assertEquals(listOf<Pair<Guard, String?>>(Guard.HIDDEN to "press"), launch.stops)
+        assertTrue(launch.guarded)
+    }
+
+    @Test fun openingAnAppLeavesItsPromptToItsOwnLaunch() = runBlocking {
+        // The old guard is still held when the next command opens an app that asks at once.
+        val launch = Launch(FakeFocus(until, listOf(until + 1 to Focus.HIDDEN)), until)
+        assertEquals("open", launch.action("open") { launch.relaunched = true; launch.screen.now += 100 })
+        assertEquals(emptyList<Pair<Guard, String?>>(), launch.stops)
         assertTrue(launch.guarded)
     }
 

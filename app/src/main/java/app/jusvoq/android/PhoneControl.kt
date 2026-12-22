@@ -275,10 +275,12 @@ class PhoneControl : AccessibilityService() {
         return guardFirstAction(
             probe, awaiting.until,
             stop = { guard, ran ->
+                if (awaiting.traced) android.util.Log.d("JusvoqLaunch", "held ${SystemClock.elapsedRealtimeNanos()}")
                 promptStop(guard, if (ran == null) "" else "It came up as this action ran ($ran), so do not repeat it.")
             },
-            // The action may have launched another app, which has its own guard.
-            release = { if (launchedPrompt === awaiting) launchedPrompt = null },
+            release = { launchedPrompt = null },
+            // Opening an app always replaces what the last launch left here.
+            replaced = { launchedPrompt !== awaiting },
         ) {
             if (awaiting.traced) android.util.Log.d("JusvoqLaunch", "held ${SystemClock.elapsedRealtimeNanos()}")
             act(c, confirmRisky, promptLeft, probe)
