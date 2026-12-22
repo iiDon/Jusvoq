@@ -435,7 +435,12 @@ private fun MainButton(label: String, icon: Glyph, click: () -> Unit) {
 private fun ProfileCard(profile: Profile, preview: Boolean, restrictedPackage: String?, open: () -> Unit) {
     val readOnly = preview || restrictedPackage != null
     Surface(onClick = open, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp), color = colors.surface,
-        border = BorderStroke(1.dp, colors.outlineVariant)) {
+        border = BorderStroke(1.dp, colors.outlineVariant)) { BoxWithConstraints {
+        val stacked = crowded(maxWidth.value, 129f, 130f, LocalDensity.current.fontScale)
+        val reply = @Composable {
+            Text(if (readOnly && profile.reply == Reply.Silent) Reply.Captions.title() else profile.reply.title(),
+                color = colors.primary, style = MaterialTheme.typography.labelLarge)
+        }
         Row(Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(13.dp)) {
             Box(Modifier.size(40.dp).background(colors.secondaryContainer, CircleShape), contentAlignment = Alignment.Center) {
@@ -448,12 +453,12 @@ private fun ProfileCard(profile: Profile, preview: Boolean, restrictedPackage: S
                     color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
                 if (restrictedPackage != null) Text(selectedAppLabel(restrictedPackage),
                     color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                if (stacked) reply()
             }
-            Text(if (readOnly && profile.reply == Reply.Silent) Reply.Captions.title() else profile.reply.title(),
-                color = colors.primary, style = MaterialTheme.typography.labelLarge)
+            if (!stacked) reply()
             SessionGlyph(Glyph.Down, 18.dp, colors.onSurfaceVariant)
         }
-    }
+    } }
 }
 
 @Composable
