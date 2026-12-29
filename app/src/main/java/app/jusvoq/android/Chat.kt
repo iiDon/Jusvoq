@@ -17,13 +17,13 @@ import org.json.JSONObject
 
 /**
  * One entry of the conversation, as the API wants it, and which model wrote it. [sources] are only for the screen.
- * [picture] is what was sent with it, kept only for a model that [ChatModel.keepsScreens]. [now] is the app's own line with the time.
+ * [pictured] says that a picture was sent with it, never which one. [now] is the app's own line with the time.
  */
 class Turn(
     val content: JSONObject, val model: String?, val observation: String? = null, val sources: List<Source> = emptyList(),
-    val picture: String? = null, val now: String? = null,
+    val pictured: Boolean = false, val now: String? = null,
 ) {
-    fun with(picture: String?) = Turn(content, model, observation, sources, picture, now)
+    fun pictured(sent: Boolean) = Turn(content, model, observation, sources, sent, now)
 }
 
 /**
@@ -321,8 +321,8 @@ internal class Chat(
             age < 10_000 && ready.key == EarlyCue.key(first.optJSONObject(0)?.optString("text").orEmpty()) &&
                 ready.lines == synchronized(log) { log.size } && !(it.isCompleted && (it.isCancelled || it.await()?.isSuccess != true))
         }
-        // An early answer continues from exactly what the model was sent: the same words, time and picture.
-        now += if (ready != null && reply != null) userTurn(JSONArray().put(words(ready.words)), screen, ready.now).with(look?.jpeg.takeIf { brain.keepsScreens })
+        // An early answer continues from exactly what the model was sent: the same words and time.
+        now += if (ready != null && reply != null) userTurn(JSONArray().put(words(ready.words)), screen, ready.now).pictured(look?.jpeg != null)
             else userTurn(first, screen, agent.now())
         val system = agent.systemPrompt(text = true)
         val tools = agent.tools(text = true)
@@ -338,7 +338,7 @@ internal class Chat(
             val prepared = if (step == 1) reply?.await() else null
             val out = prepared?.getOrThrow() ?: run {
                 val jpeg = if (readOnly) null else shot.takeIf { step == 1 } ?: agent.picture()
-                if (brain.keepsScreens) now[now.lastIndex] = now.last().with(jpeg)
+                now[now.lastIndex] = now.last().pictured(jpeg != null)
                 brain.chat(system, before + now, tools, jpeg, guard)
             }
             guard?.requireCurrent()

@@ -64,9 +64,14 @@ internal class Brain(
     /** A provider without Gemini's fallback model. */
     private suspend fun direct(model: String, body: String, guard: ReadOnlyTurn?, onText: (String) -> Unit = {},
         search: Boolean = false): JSONObject {
-        if (plan == null) return adapter!!.complete(http, body, prefs, onText)
+        if (plan == null) return adapter!!.complete(http, body, prefs, ::count, onText)
         if (prefs.provider != CHATGPT) throw ActionFailed("Model settings changed. Restart the session.")
-        return plan.complete(http, JSONObject(body), model, { guard?.requireCurrent() }, onText, search)
+        return plan.complete(http, JSONObject(body), model, { guard?.requireCurrent() }, onText, search, ::count)
+    }
+
+    /** Debug builds only, and numbers only: shows how much of a request the provider had already read. */
+    private fun count(usage: TokenUsage) {
+        if (BuildConfig.DEBUG) android.util.Log.d("JusvoqUsage", usage.toString())
     }
 
     private suspend fun once(model: String, body: String): JSONObject = geminiOnce(

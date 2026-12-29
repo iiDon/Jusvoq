@@ -108,33 +108,38 @@ The host timer measures tool request through tool response or matching task comp
 
 ## Repeat the request, then add to it
 
-The ChatGPT plan stores nothing between requests, so every step sends everything again. OpenAI can skip what it has already read, but only up to the first change. From GPT-5.6 on it looks for a match at the end of an earlier message, so in practice the next request must repeat the last one whole and add to its end. See the official [prompt caching guide](https://developers.openai.com/api/docs/guides/prompt-caching).
+The ChatGPT plan stores nothing between requests, so every step sends everything again. OpenAI can skip what it has already read, but only up to the first change. From GPT-5.6 on it saves a request at its cache breakpoints and at the end of its last message, and the next request must reach the same point unchanged. See the official [prompt caching guide](https://developers.openai.com/api/docs/guides/prompt-caching).
 
 On the Responses API (the ChatGPT plan, and GPT-6 with an API key) a chat request is ordered like this:
 
 1. Tools, then one developer message with the rules, the app list and memory. The top-level `instructions` field is not used, because from GPT-6.2 on it is read after the input and never cached.
 2. The conversation of this call.
 3. The time, as a developer message written by the app, once per user request. A user's request, a screen or a tool result never gets that role. Memory and app names stay framed as data, never instructions.
-4. The user's words with the screen and its picture, then each step's calls, results and new picture.
+4. The user's words with the screen, then each step's calls and results.
+5. The newest picture, in a message of its own after the line "[picture of the screen at this step]". Later requests keep that line and drop the picture, so only one picture is ever sent.
 
-Up to three screens stay in place, then all old ones are dropped together. The instructions say that only the newest shows the phone now, and the existing checks on element numbers still run before every press. Old labels are also dropped when the newest result has no screen of its own, and old pictures when a new screenshot is missing. Private sessions and all other providers still send only the newest screen. For them the time moved to the end of the instructions.
+Explicit breakpoints (`prompt_cache_breakpoint`) stand on the rules and on the last two picture lines. Everything before the newest picture can then be reused, and the first step of the next user request can reuse the rules. A step without a picture needs none, because OpenAI marks the end of the last message by itself. Only GPT-5.6 and later get the field. The plan's documentation does not mention it. If a request is refused with status 400 and names the field or names nothing, it is repeated once without it, and the model is remembered only when leaving it out is what helped.
+
+Old screens stay as text up to 24,000 characters, then all of them are dropped together. That is about ten ordinary screens, so most requests never drop any, and it is still a third of one picture's upload. The instructions say that only the newest shows the phone now, and the existing checks on element numbers still run before every press. Old labels are also dropped when the newest result has no screen of its own. Private sessions and all other providers still send only the newest screen. Outside private sessions, the time moved to the end of their instructions.
 
 `RequestPrefixBenchmark` runs the real chat, request builder and HTTP client against a local fake server. The screens and the 75 kB pictures are synthetic. One user request takes six model requests, and a second one takes two.
 
-| Request | Sent before | Sent after | Unchanged text before | Unchanged text after | Repeats the last request whole, before / after | Local time before / after |
-| --- | ---: | ---: | ---: | ---: | --- | ---: |
-| 1, step 2 | 116 kB | 218 kB | 3,315 of 15,225 | 15,242 of 17,893 | no / yes | 5.2 / 10.1 ms |
-| 1, step 3 | 116 kB | 321 kB | 3,563 of 15,610 | 17,893 of 20,580 | no / yes | 6.1 / 13.8 ms |
-| 1, step 4 (old screens dropped) | 116 kB | 117 kB | 3,912 of 15,967 | 13,111 of 16,506 | no / no | 6.2 / 6.5 ms |
-| 1, step 5 | 117 kB | 219 kB | 4,261 of 16,319 | 16,506 of 19,204 | no / yes | 6.3 / 10.4 ms |
-| 1, step 6 | 117 kB | 322 kB | 4,611 of 16,669 | 19,204 of 21,902 | no / yes | 6.1 / 14.1 ms |
-| Next user request | 115 kB | 116 kB | 3,319 of 15,176 | 12,884 of 15,695 | no / no | 6.2 / 6.8 ms |
+| Request | Sent before | Sent after | Reusable text before | Reusable text after | Local time before / after |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1, step 2 | 116 kB | 118 kB | 0 of 15,225 | 15,040 of 17,566 | 5.2 / 5.6 ms |
+| 1, step 3 | 116 kB | 121 kB | 0 of 15,610 | 17,548 of 20,111 | 6.1 / 5.2 ms |
+| 1, step 4 | 116 kB | 123 kB | 0 of 15,967 | 20,092 of 22,662 | 6.2 / 5.8 ms |
+| 1, step 5 | 117 kB | 126 kB | 0 of 16,319 | 22,645 of 25,217 | 6.3 / 5.8 ms |
+| 1, step 6 | 117 kB | 128 kB | 0 of 16,669 | 25,199 of 27,771 | 6.1 / 6.2 ms |
+| Next user request | 115 kB | 116 kB | 0 of 15,176 | 12,854 of 15,472 | 6.2 / 5.8 ms |
 
-These rows are for `gpt-6.2-sol`. Text is in characters, without pictures. For `gpt-6.1-terra` the unchanged text before was longer (12,612 of 15,225 at step 2), but no request repeated the last one whole either. Local time runs from the tool result to the request reaching the fake server, on a PC, with a picture that is already encoded.
+These rows are for `gpt-6.2-sol`. "Before" is commit 614f4cd. Text is in characters, without pictures. "Reusable" applies the guide's matching rules to the bytes that were sent. It was zero before because no request repeated an earlier one up to a point where that one was saved. Local time runs from the tool result to the request reaching the fake server, on a PC, with a picture that is already encoded.
 
-**Provider time was not measured.** The table shows what can be reused, not that it was or how much time it saves. The price is upload: a request carries up to two more pictures, about 200 kB here. On a slow uplink that can cost more than the reuse saves, so compare both on a phone. The first request after a drop and the first of a new user request share a long start with the one before, but on GPT-5.6 and later they may still be read in full. An explicit cache breakpoint could fix that, but the plan's documentation does not say that it is accepted, so none is sent.
+**Provider time was not measured.** The table shows what can be reused, not that it was or how much time it saves. A debug build writes `input`, `cached` and `output` token counts of each response to Android's log under `JusvoqUsage`, numbers only, so a real account can show it: `adb logcat -s JusvoqUsage`.
 
-Run it with `./gradlew testDebugUnitTest --tests '*RequestPrefixBenchmark' -i`. `RequestPrefixTest` fails if a step stops repeating the last request.
+From GPT-6.2 on, OpenAI also drops the model's earlier reasoning when something before it changed, and removing an old picture is such a change. That was already so when old screens were rewritten. It does not stop the reuse above, because every later request looks the same there. Keeping old pictures would avoid it, but each step would upload all of them again, and a tap by position could then aim at a screen that is gone.
+
+Run it with `./gradlew testDebugUnitTest --tests '*RequestPrefixBenchmark' -i`. `RequestPrefixTest` fails if a step stops reusing everything before its picture.
 
 ## Next measurements
 

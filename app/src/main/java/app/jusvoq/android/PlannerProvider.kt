@@ -58,19 +58,20 @@ internal class PlannerProvider(
     }
 
     /** [onText] gets the text as it arrives when the route streams, and otherwise once the whole reply is valid. */
-    suspend fun complete(http: OkHttpClient, payload: String, prefs: Prefs, onText: (String) -> Unit = {}): JSONObject {
+    suspend fun complete(http: OkHttpClient, payload: String, prefs: Prefs, onUsage: (TokenUsage) -> Unit = {},
+        onText: (String) -> Unit = {}): JSONObject {
         val key = prefs.keyFor(provider, endpoint)
         if (prefs.endpoint != endpoint || prefs.provider != provider || prefs.plannerModel != model ||
             prefs.vision != vision
         ) throw ActionFailed("Model settings changed. Restart the session.")
-        return exchange(http, JSONObject(payload), key, onText)
+        return exchange(http, JSONObject(payload), key, onUsage, onText)
     }
 
     internal suspend fun exchange(
-        http: OkHttpClient, payload: JSONObject, key: String, onText: (String) -> Unit = {},
+        http: OkHttpClient, payload: JSONObject, key: String, onUsage: (TokenUsage) -> Unit = {}, onText: (String) -> Unit = {},
     ): JSONObject {
         val req = request(payload, key)
-        if (responses) return responsesStream(http, req, ResponsesApi.declared(payload).isNotEmpty(), onText)
+        if (responses) return responsesStream(http, req, ResponsesApi.declared(payload).isNotEmpty(), onText, onUsage = onUsage)
         val result = suspendCancellableCoroutine<String> { continuation ->
             val call = http.newBuilder().followRedirects(false).followSslRedirects(false)
                 .retryOnConnectionFailure(false).callTimeout(40, TimeUnit.SECONDS).build().newCall(req)

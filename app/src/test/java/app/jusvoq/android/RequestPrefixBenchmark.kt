@@ -25,15 +25,15 @@ class RequestPrefixBenchmark {
         Call.update { CallState() }
     }
 
-    internal class Step(val bytes: Int, val pictures: Int, val text: Int, val kept: Int, val whole: Boolean, val buildMs: Double)
+    internal class Step(val bytes: Int, val pictures: Int, val text: Int, val reused: Int, val buildMs: Double)
 
     @Test fun report() {
         for (model in listOf("gpt-6.1-terra", "gpt-6.2-sol")) {
             val runs = (1..15).map { run(model) }.drop(5)
             runs.first().forEachIndexed { i, s ->
                 val ms = runs.map { it[i].buildMs }.sorted()[runs.size / 2]
-                println("PREFIX %s request %d step %d: %d bytes, %d pictures, text %d, unchanged %d, previous kept whole %s, local %.1f ms".format(
-                    model, if (i < 6) 1 else 2, if (i < 6) i + 1 else i - 5, s.bytes, s.pictures, s.text, s.kept, s.whole, ms))
+                println("PREFIX %s request %d step %d: %d bytes, %d pictures, text %d, reusable %d, local %.1f ms".format(
+                    model, if (i < 6) 1 else 2, if (i < 6) i + 1 else i - 5, s.bytes, s.pictures, s.text, s.reused, ms))
             }
         }
     }
@@ -56,11 +56,9 @@ class RequestPrefixBenchmark {
         } finally { scope.cancel() }
         val bodies = server.to(OpenAiAuth.RESPONSES).map { it.body }
         check(bodies.size == 8 && script.isEmpty())
-        val rendered = bodies.map { RenderedRequest.of(JSONObject(it), model) }
+        val rendered = bodies.map { RenderedRequest.of(JSONObject(it)) }
         bodies.indices.map { i ->
-            val before = rendered.getOrNull(i - 1)
-            Step(bodies[i].toByteArray().size, rendered[i].pictures, rendered[i].length,
-                before?.let { rendered[i].shared(it) } ?: 0, before != null && rendered[i].continues(before),
+            Step(bodies[i].toByteArray().size, rendered[i].pictures, rendered[i].length, rendered[i].reuses(rendered.take(i)),
                 (sentAt[i] - phone.readyAt[i]) / 1e6)
         }
     }
@@ -68,35 +66,47 @@ class RequestPrefixBenchmark {
     private fun act(n: Int) = FakeOpenAi.call("c$n", "act", """{"lines":["click #${n * 3}"]}""")
 }
 
-/** One request in the order the model reads it: tools, then instructions and input, with a hash for each picture. */
-internal class RenderedRequest(private val items: List<String>, private val reusable: Int, val pictures: Int) {
-    val length = items.sumOf { it.length }
+/**
+ * One request in the order the model reads it: tools, then every content block, with a hash for each picture.
+ * [marks] and [ends] count blocks: where an explicit breakpoint is, and where a message ends that the provider may look at.
+ */
+internal class RenderedRequest(private val blocks: List<String>, private val marks: List<Int>, private val ends: List<Int>, val pictures: Int) {
+    val length = blocks.sumOf { it.length }
+    val explicit = marks.size
+    /** Text up to the last explicit breakpoint. */
+    val marked = blocks.take(marks.lastOrNull() ?: 0).sumOf { it.length }
 
-    fun shared(before: RenderedRequest): Int {
-        var kept = 0
-        for (i in items.indices) {
-            val old = before.items.getOrNull(i) ?: return kept
-            if (old == items[i]) kept += old.length else return kept + old.commonPrefixWith(items[i]).length
-        }
-        return kept
-    }
-
-    /** Since GPT-5.6 an earlier request is only reused when this one repeats all of it and adds to the end. */
-    fun continues(before: RenderedRequest) =
-        items.size > before.reusable && items.take(before.reusable) == before.items.take(before.reusable)
+    /**
+     * Text the provider can skip when it has already read [before]. Since GPT-5.6 it saves a request only at its explicit
+     * breakpoints and at the end of its last message, and looks only at the explicit breakpoints and message ends of the
+     * next one (developers.openai.com/api/docs/guides/prompt-caching).
+     */
+    fun reuses(before: List<RenderedRequest>): Int = before.maxOfOrNull { old ->
+        (old.marks + old.ends.takeLast(1)).filter { it in marks || it in ends.takeLast(21) }
+            .filter { blocks.size >= it && blocks.take(it) == old.blocks.take(it) }
+            .maxOfOrNull { blocks.take(it).sumOf(String::length) } ?: 0
+    } ?: 0
 
     companion object {
-        private val picture = Regex("data:image.{1,2}jpeg;base64,[A-Za-z0-9+/=\\\\]+")
-
-        fun of(body: JSONObject, model: String): RenderedRequest {
+        fun of(body: JSONObject): RenderedRequest {
             var pictures = 0
-            val input = body.getJSONArray("input").let { a -> (0 until a.length()).map { a.getJSONObject(it).toString() } }
-                .map { item -> picture.replace(item) { pictures++; "picture ${it.value.hashCode()}" } }
-            val rules = listOfNotNull(body.optString("instructions").takeIf { it.isNotEmpty() })
-            // From GPT-6.2 on the top-level instructions come after the input and are never cached.
-            val late = Regex("gpt-6\\.[2-9].*").matches(model)
-            val front = listOf(body.optJSONArray("tools").toString(), body.optJSONObject("reasoning").toString()) + if (late) emptyList() else rules
-            return RenderedRequest(front + input + if (late) rules else emptyList(), front.size + input.size, pictures)
+            val marks = ArrayList<Int>()
+            val ends = ArrayList<Int>()
+            val blocks = arrayListOf(body.optJSONArray("tools").toString() + body.optJSONObject("reasoning") + body.optString("instructions"))
+            val input = body.getJSONArray("input")
+            for (i in 0 until input.length()) {
+                val item = input.getJSONObject(i)
+                val content = item.optJSONArray("content")
+                if (content == null) blocks += item.toString() else for (k in 0 until content.length()) {
+                    val block = JSONObject(content.getJSONObject(k).toString())
+                    val marked = block.remove("prompt_cache_breakpoint") != null
+                    val shown = if (block.optString("type") == "input_image") "picture ${block.toString().hashCode()}".also { pictures++ } else block.toString()
+                    blocks += (if (k == 0) item.getString("role") + " " else "") + shown
+                    if (marked) marks += blocks.size
+                }
+                if (item.optString("role") == "user" || item.getString("type") == "function_call_output") ends += blocks.size
+            }
+            return RenderedRequest(blocks, marks, ends, pictures)
         }
     }
 }
@@ -114,7 +124,7 @@ internal class PrefixPhone(private val server: FakeOpenAi, private val model: St
     private val plan = ChatGptPlan(object : PlanTokens {
         override suspend fun access(stale: String?) = "T"
         override fun report(problem: PlanProblem?, detail: String) = Unit
-    }, true, mutableSetOf()) { true }
+    }, true, mutableSetOf(), mutableSetOf()) { true }
     private val apps = (1..90).joinToString(", ") { "Example app $it" }
     private val earlier = (1..20).joinToString("\n") { "User: earlier request $it\nYou: earlier answer $it" }
     val chat = Chat(scope, this, this, ChatMemory {}, object : ChatSettings {
@@ -139,7 +149,7 @@ internal class PrefixPhone(private val server: FakeOpenAi, private val model: St
     override fun tools(text: Boolean): JSONArray = policy.declarations(Agent.toolCatalog(), text, true)
     override suspend fun seen() = "Example app page $page\n" + (1..45).joinToString("\n") { "#${page * 45 + it} button \"Item $it of page $page\" ${it * 7} ${it * 20}" }
     /** As many bytes as a real 720 px wide JPEG. */
-    override suspend fun picture(): String = java.util.Base64.getEncoder().encodeToString(ByteArray(PICTURE).also(random::nextBytes))
+    override suspend fun picture(): String? = if (!vision) null else java.util.Base64.getEncoder().encodeToString(ByteArray(PICTURE).also(random::nextBytes))
     override suspend fun run(call: ToolCall): JSONObject {
         page++
         return JSONObject().put("ok", true).put("done", JSONArray().put("pressed")).put("screen", seen()).also { readyAt += System.nanoTime() }
@@ -149,7 +159,7 @@ internal class PrefixPhone(private val server: FakeOpenAi, private val model: St
     override fun stop() {}
     override suspend fun transcribe(wav: String) = ""
     override suspend fun chat(system: String, turns: List<Turn>, tools: JSONArray, jpeg: String?, guard: ReadOnlyTurn?) =
-        Turn(plan.complete(server.client, JSONObject(geminiRequest(system, turns, tools, jpeg, model, vision, false, append = keepsScreens && guard == null)),
+        Turn(plan.complete(server.client, JSONObject(geminiRequest(system, turns, tools, jpeg, model, true, false, append = keepsScreens && guard == null)),
             model, search = true), model)
 
     private companion object { const val PICTURE = 75_000 }
