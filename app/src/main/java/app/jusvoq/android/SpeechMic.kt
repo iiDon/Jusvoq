@@ -5,6 +5,7 @@ import android.content.Intent
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import android.media.audiofx.AcousticEchoCanceler
 import android.os.Handler
 import android.os.Looper
 import android.os.ParcelFileDescriptor
@@ -16,21 +17,30 @@ import androidx.annotation.RequiresApi
 import java.io.IOException
 import kotlin.concurrent.thread
 
-/** Our own microphone for the speech recognizer. It stays open between sentences, so nothing turns off and on. */
-internal class SpeechMic(private val gate: VoiceGate, private val onLost: (SpeechMic) -> Unit) {
+/**
+ * Our own microphone for the speech recognizer. It stays open between sentences, so nothing turns off and on.
+ * With [cancelEcho] it takes the phone's own sound out of what it hears, and is lost at once if the phone cannot do that.
+ */
+internal class SpeechMic(private val gate: VoiceGate, val cancelEcho: Boolean, private val onLost: (SpeechMic) -> Unit) {
     @Volatile private var running = true
 
     @SuppressLint("MissingPermission") // checked before a call starts
     fun start() {
         thread(name = "speech-mic") {
             var recorder: AudioRecord? = null
+            var canceller: AcousticEchoCanceler? = null
             try {
                 val mono = AudioFormat.CHANNEL_IN_MONO
                 val pcm = AudioFormat.ENCODING_PCM_16BIT
-                val rec = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, RATE, mono, pcm,
+                val rec = AudioRecord(
+                    if (cancelEcho) MediaRecorder.AudioSource.VOICE_COMMUNICATION else MediaRecorder.AudioSource.VOICE_RECOGNITION, RATE, mono, pcm,
                     maxOf(AudioRecord.getMinBufferSize(RATE, mono, pcm), 6400))
                 recorder = rec
                 check(rec.state == AudioRecord.STATE_INITIALIZED)
+                if (cancelEcho) {
+                    canceller = AcousticEchoCanceler.create(rec.audioSessionId)?.apply { enabled = true }
+                    check(canceller?.enabled == true)
+                }
                 rec.startRecording()
                 check(rec.recordingState == AudioRecord.RECORDSTATE_RECORDING)
                 val buf = ByteArray(1280) // 40 ms
@@ -51,6 +61,7 @@ internal class SpeechMic(private val gate: VoiceGate, private val onLost: (Speec
             } catch (_: RuntimeException) {
                 if (running) onLost(this)
             } finally {
+                canceller?.release()
                 recorder?.release()
             }
         }

@@ -1,6 +1,5 @@
 package app.jusvoq.android
 
-import android.util.Base64
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
@@ -131,7 +130,7 @@ internal class Chat(
         pendingEnd.invalidate()
         LaunchWatch.cancelCurrent()
         scrolls.clear()
-        val sound = Base64.encodeToString(Ears.wav(pcm), Base64.NO_WRAP)
+        val sound = java.util.Base64.getEncoder().encodeToString(Ears.wav(pcm))
         val part = JSONObject().put("inline_data", JSONObject().put("mime_type", "audio/wav").put("data", sound))
         add(Said(JSONArray().put(part), scope.async {
             val t = try { brain.transcribe(sound) } catch (e: CancellationException) { throw e } catch (_: Exception) { "" }
@@ -384,6 +383,12 @@ internal class Chat(
         return if (prefs.english) "Stopped after 40 steps" else "وقفت بعد 40 خطوة وما اكتملت المهمة"
     }
 
+    /** The user stopped [spoken] before its end, so the model must not take all of it as heard. A private session keeps no log. */
+    fun cutShort(spoken: String): Unit = synchronized(log) {
+        val last = log.lastOrNull() ?: return
+        if (!last.fromUser && Call.plain(last.text).endsWith(spoken)) log[log.lastIndex] = last.copy(text = last.text + CUT)
+    }
+
     private fun history(): List<Turn> = synchronized(log) {
         log.takeLast(80).map {
             Turn(JSONObject().put("role", if (it.fromUser) "user" else "model").put("parts", JSONArray().put(words(it.text))), null)
@@ -410,22 +415,29 @@ internal class Chat(
 
     /** False when the guard dropped the request, so nothing was kept or shown. */
     private suspend fun keep(heard: List<Said>, done: List<String>, reply: String, guard: ReadOnlyTurn?): Boolean {
+        // Same check as below, before anything is said.
+        if (guard?.valid() == false) return false
+        val silent = reply.isBlank() || SILENT in reply
+        val aloud = !silent && !prefs.quiet && !prefs.silent && Call.active
+        // Speak first: a transcription can take seconds, and saving encrypts and writes a file.
+        if (aloud) speak(Call.plain(reply))
         val said = heard.mapNotNull { s -> runCatching { withTimeoutOrNull(4000) { s.text.await() } }.getOrNull() }
             .filter { it.isNotBlank() }.joinToString(" ")
         // Waiting for a transcription can outlive the protected window.
-        if (guard?.valid() == false) return false
-        val silent = reply.isBlank() || SILENT in reply
+        if (guard?.valid() == false) return aloud // what was already said was not dropped
         if (silent && (said.isEmpty() || done.isEmpty())) return true
         val did = if (done.isEmpty()) "" else "(what you did: " + done.takeLast(12).joinToString("; ") + ") "
         val mine = if (silent) "" else reply
         if (!readOnly) synchronized(log) { log += listOf(Line(true, said.ifEmpty { "(not clear)" }), Line(false, did + mine)) }
+        val shown = !silent && (readOnly || !prefs.silent) && Call.active
+        if (shown) {
+            trace("said: $reply")
+            Call.endLine()
+            Call.transcript(false, reply)
+            Call.endLine()
+        }
         if (!readOnly) memory.add(listOf(Line(true, said), Line(false, mine.ifEmpty { if (SILENT in reply) "(done)" else "(stopped)" })))
-        if (silent || (!readOnly && prefs.silent) || !Call.active) return true
-        if (!prefs.quiet && !prefs.silent) speak(Call.plain(reply))
-        trace("said: $reply")
-        Call.endLine()
-        Call.transcript(false, reply)
-        Call.endLine()
+        if (!shown) return true
         if (!readOnly && prefs.drawing && prefs.quiet && (reply.length > 110 || '\n' in reply)) runCatching { agent.write(reply) }
         return true
     }
@@ -433,6 +445,7 @@ internal class Chat(
     internal companion object {
         private const val SILENT = "[silent]"
         private const val MAX_EARLY = 2
+        const val CUT = " (the user stopped this reply before its end)"
         const val DROPPED_EN = "The screen changed, so I dropped that request. Ask again."
         const val DROPPED_AR = "تغيّرت الشاشة، فتركت طلبك. اطلبه مرة ثانية."
     }

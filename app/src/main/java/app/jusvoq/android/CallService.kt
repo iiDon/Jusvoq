@@ -121,7 +121,7 @@ class CallService : Service() {
         if (own) {
             val systemInput = prefs.provider != "gemini"
             speech = SystemSpeech(this, prefs.english, onEarly = { cycle, words -> chat?.prepare(cycle, words) },
-                onEarlyDrop = { chat?.dropEarly() }) { chat?.ask(it) }
+                onEarlyDrop = { chat?.dropEarly() }, onCut = { chat?.cutShort(it) }) { chat?.ask(it) }
             chat = Chat(scope, brain, agent, ChatMemory(memory::add), prefs.chatSettings(), { speech?.speak(it) }, ::trace, pendingEnd) {
                 deferEnd(it, null)
             }
@@ -596,6 +596,10 @@ class CallService : Service() {
 
         /** Android reads a reply aloud on the media stream, so it counts as playing media. */
         internal val readingAloud get() = running?.speech?.speaking == true
+
+        /** The user tapped the island. Stops a reply that is being read and listens. False when none is. */
+        @androidx.annotation.MainThread
+        internal fun stopReply() = running?.speech?.stopReply() == true
 
         /** A conflated state collector can skip a rapid mute followed by unmute. */
         @androidx.annotation.MainThread
