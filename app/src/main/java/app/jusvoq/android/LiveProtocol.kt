@@ -13,6 +13,8 @@ class ServerMessage(
     val agentText: String,
     val interrupted: Boolean,
     val turnDone: Boolean,
+    /** The interaction status: true for IDLE, false for IN_PROGRESS, null when the server sent none. */
+    val idle: Boolean?,
     val calls: List<ToolCall>,
     val cancelled: List<String>,
     val goAway: Boolean,
@@ -30,10 +32,12 @@ object LiveProtocol {
 
     fun setup(model: String, system: String, tools: JSONArray, thinking: String, handle: String?): String {
         val gen = obj("responseModalities" to JSONArray(listOf("AUDIO")), "mediaResolution" to "MEDIA_RESOLUTION_MEDIUM")
-        gen.put("thinkingConfig", obj("thinkingLevel" to thinking))
+        // Leaving the level out is the same quick mode, and models without thinking levels accept it too.
+        val quick = thinking == "MINIMAL"
+        if (!quick) gen.put("thinkingConfig", obj("thinkingLevel" to thinking))
         // The model must see what one step did before it decides the next. Only the quick mode can be told to
-        // wait; in the thinking modes CallService turns away a step that comes too early.
-        if (thinking == "MINIMAL") for (i in 0 until tools.length()) tools.getJSONObject(i).put("behavior", "BLOCKING")
+        // wait; in the thinking modes LiveSteps holds or turns away a step that comes too early.
+        for (i in 0 until tools.length()) tools.getJSONObject(i).put("behavior", if (quick) "BLOCKING" else "NON_BLOCKING")
         return obj(
             "setup" to obj(
                 "model" to "models/" + model.removePrefix("models/"),
@@ -95,6 +99,9 @@ object LiveProtocol {
             agentText = sc?.optJSONObject("outputTranscription")?.optString("text").orEmpty(),
             interrupted = interrupted,
             turnDone = sc?.optBoolean("turnComplete") == true,
+            idle = sc?.optString("interactionStatus").orEmpty().let {
+                if (it.endsWith("IDLE")) true else if (it.endsWith("IN_PROGRESS")) false else null
+            },
             calls = if (suppressCalls) emptyList() else
                 m.optJSONObject("toolCall")?.optJSONArray("functionCalls")?.validatedCalls().orEmpty(),
             cancelled = ids.indexes().mapNotNull { (ids!!.opt(it) as? String)?.takeIf(String::isNotBlank) },

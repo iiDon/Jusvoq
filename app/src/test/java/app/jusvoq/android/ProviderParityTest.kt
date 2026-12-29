@@ -316,6 +316,33 @@ class ProviderParityTest {
         }
     }
 
+    @Test fun truncatedPlannerReplyNeverRunsItsUnfinishedLine() {
+        // "scroll down" was complete. The next line was cut, even where the last piece looks finished.
+        for (text in listOf("", "home", "home\\n")) {
+            paths.clear()
+            fragments.clear()
+            val cut = """data: {"candidates":[{"content":{"parts":[{"text":"$text"}]},"finishReason":"MAX_TOKENS"}]}""" + "\n\n"
+            val commands = PlannerLines { fragments += it }
+            assertThrows(ActionFailed::class.java) {
+                runBlocking {
+                    stream(200 to first + second.replace("مرحبا", "press ") + cut, 200 to first + second + stop, emit = commands::append)
+                    commands.finish()
+                }
+            }
+            assertEquals(listOf("scroll down"), fragments)
+            assertEquals("no second attempt", listOf("/primary"), paths)
+        }
+    }
+
+    @Test fun signaturesStayUnchangedForTheirOwnModelOnly() {
+        val turn = Turn(JSONObject("""{"role":"model","parts":[{"thoughtSignature":"abc","functionCall":{"name":"act"}},{"functionCall":{"name":"screen"}}]}"""), "one")
+        fun parts(model: String) = JSONObject(geminiRequest("rules", listOf(turn, input), tools, null, model, false, false))
+            .getJSONArray("contents").getJSONObject(0).getJSONArray("parts")
+        assertEquals("abc", parts("one").getJSONObject(0).getString("thoughtSignature"))
+        assertEquals("skip_thought_signature_validator", parts("two").getJSONObject(0).getString("thoughtSignature"))
+        assertFalse(parts("two").getJSONObject(1).has("thoughtSignature"))
+    }
+
     @Test fun metadataBetweenFragmentsKeepsTheSameCandidate() = runBlocking {
         val metadata = """data: {"usageMetadata":{"totalTokenCount":7}}""" + "\n\n" +
             """data: {"candidates":[],"usageMetadata":{"totalTokenCount":8}}""" + "\n\n"

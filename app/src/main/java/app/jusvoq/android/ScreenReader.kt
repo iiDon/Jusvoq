@@ -57,6 +57,10 @@ class ScreenReader(private val service: PhoneControl) {
     @Synchronized
     fun element(id: Int): Element? = if (Call.access.readOnly) null else recent.firstNotNullOfOrNull { s -> s.elements.find { it.id == id } }
 
+    /** The last screens the model was given, newest first. */
+    @Synchronized
+    internal fun shown(): List<Snapshot> = if (Call.access.readOnly) emptyList() else recent.toList()
+
     /** [keep] only for snapshots shown to the model; internal looks must not push those out. */
     @Synchronized
     fun read(keep: Boolean = false, afterNavigation: Boolean = false): Snapshot {

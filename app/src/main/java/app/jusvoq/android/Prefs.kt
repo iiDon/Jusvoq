@@ -17,6 +17,15 @@ private const val PREVIEW = ":preview"
 class Prefs(context: Context) {
     private val p = context.applicationContext.getSharedPreferences("jusvoq", Context.MODE_PRIVATE)
 
+    init {
+        // Once: a built-in profile that still has the old default models gets the new ones.
+        if (!p.getBoolean("geminiDefaults", false)) p.edit {
+            oldDefaults(p.getString("model", null), p.getString("planner", null), provider, activeProfile, customProfiles())
+                .forEach { remove(it) }
+            putBoolean("geminiDefaults", true)
+        }
+    }
+
     // One value prevents mixed modes even when the process is killed during a save.
     private val sessionMode get() = p.getString("sessionMode", null)
     val preview get() = sessionMode == PREVIEW
@@ -147,8 +156,16 @@ class Prefs(context: Context) {
             "anthropic" -> "https://api.anthropic.com/v1"
             else -> ""
         }
-        const val DEFAULT_MODEL = "gemini-4-live"
-        const val DEFAULT_PLANNER = "gemini-3.8-flash"
+        const val DEFAULT_MODEL = "gemini-live-1"
+        internal const val OLD_MODEL = "gemini-4-live"
+        const val DEFAULT_PLANNER = "gemini-helium"
+        internal const val OLD_PLANNER = "gemini-3.8-flash"
+        /** The saved settings that only repeat an old default. */
+        internal fun oldDefaults(model: String?, planner: String?, provider: String, active: String, custom: List<Profile>) =
+            if (custom.any { it.id == active }) emptyList() else listOfNotNull(
+                "model".takeIf { model == OLD_MODEL },
+                "planner".takeIf { planner == OLD_PLANNER && provider == "gemini" },
+            )
         const val DEFAULT_FAST = "gemini-3.5-flash-lite"
         private const val ALIAS = "jusvoq-keystore"
         private const val AES = "AES/GCM/NoPadding"

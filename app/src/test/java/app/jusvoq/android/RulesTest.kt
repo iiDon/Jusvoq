@@ -94,8 +94,8 @@ class RulesTest {
         assertEquals("act", m.calls.single().name)
         assertTrue(LiveProtocol.parse("""{"serverContent":{"interrupted":true}}""").interrupted)
         assertNull(LiveProtocol.parse("""{"sessionResumptionUpdate":{"newHandle":"","resumable":false}}""").handle)
-        val s = JSONObject(LiveProtocol.setup("gemini-4-live", "hi", JSONArray("""[{"name":"act"}]"""), "MINIMAL", "h")).getJSONObject("setup")
-        assertEquals("models/gemini-4-live", s.getString("model"))
+        val s = JSONObject(LiveProtocol.setup(Prefs.DEFAULT_MODEL, "hi", JSONArray("""[{"name":"act"}]"""), "MINIMAL", "h")).getJSONObject("setup")
+        assertEquals("models/gemini-live-1", s.getString("model"))
         assertEquals("BLOCKING", s.getJSONArray("tools").getJSONObject(0).getJSONArray("functionDeclarations").getJSONObject(0).getString("behavior"))
         assertEquals("h", s.getJSONObject("sessionResumption").getString("handle"))
     }
