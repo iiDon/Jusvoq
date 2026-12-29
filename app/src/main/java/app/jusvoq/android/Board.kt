@@ -337,7 +337,7 @@ class Board(context: Context) : View(context) {
                 return stroke(c, m, smooth(pts), age)
             }
             "step" -> {
-                // Pinned to the element's left edge, like a margin number, with a small pop.
+                // The step badge sits on the left side of its target and pops in.
                 val k = if (m.animate) (age / 220f).coerceIn(0f, 1f) else 1f
                 val r = 14 * d * (if (k < 0.7f) 0.6f + 0.48f * k / 0.7f else 1.08f - 0.08f * (k - 0.7f) / 0.3f)
                 val x = (if (p.node != null) p.box.left - 4 * d else p.x).coerceIn(19 * d, width - 19 * d)

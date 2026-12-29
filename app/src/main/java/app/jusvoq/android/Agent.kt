@@ -374,7 +374,7 @@ internal class Agent(
                 if (planning) throw ActionFailed("another delegated task is still running")
                 val t = Task(tasks.size + 1, text, "running").also(tasks::add)
                 planner = scope.launch { delegate(t) }
-                ok.put("task_id", t.id).put("note", "the planner is working; you will get a note when it ends")
+                ok.put("task_id", t.id).put("note", "Task started. Its result arrives as a [note].")
             }
             "add" -> ok.put("task_id", Task(tasks.size + 1, text, "waiting").also(tasks::add).id)
             "stop" -> stop()
@@ -449,7 +449,7 @@ internal class Agent(
 {"name":"draw","description":"Draw and write on the user's screen to explain or show where. Never acts.",$LINES},
 {"name":"screen","description":"List the elements on the screen now."},
 {"name":"find","description":"Find something by its name or by how it looks (for example: gear icon). Looks at the picture with a sharper eye than yours, and scrolls down the page until it is found. Returns its #N, or found=false.","parameters":{"type":"object","required":["target"],"properties":{"target":{"type":"string","description":"Its name, or its look with the word icon, in English or the user's language."},"exact":{"type":"boolean","description":"Match a complete label locally, ignoring case and Arabic spelling variants. Skip visual lookup."},"mark":{"type":"string","enum":["circle","box","arrow"],"description":"Draw this on it at once. Always set it when the user wants to be shown the thing."},"label":{"type":"string","description":"Optional 1-4 words beside the mark."},"list":{"type":"string","description":"The #N of a sideways-list: search all of it, left and right, instead of going down the page."}}}},
-{"name":"check","description":"Ask a fast verifier a yes/no question about the current screen.","parameters":{"type":"object","required":["question"],"properties":{"question":{"type":"string"}}}},
+{"name":"check","description":"Verify one fact on the visible screen. Phrase it as a yes/no question.","parameters":{"type":"object","required":["question"],"properties":{"question":{"type":"string"}}}},
 {"name":"say","description":"Show a short message to the user on screen.","parameters":{"type":"object","required":["text"],"properties":{"text":{"type":"string"}}}},
 {"name":"task","description":"Task list and delegation.","parameters":{"type":"object","required":["op"],"properties":{"op":{"type":"string","enum":["delegate","add","status","stop"]},"text":{"type":"string"}}}},
 {"name":"find_contact","description":"Phone numbers saved under a name.","parameters":{"type":"object","required":["name"],"properties":{"name":{"type":"string"}}}},
