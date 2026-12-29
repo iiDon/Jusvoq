@@ -1,6 +1,6 @@
 # Speed and task accuracy
 
-[Freefall](https://github.com/walidboulanouar/freefall) separates fast decisions from planning and measures where time goes. On Android, try the least expensive route with enough evidence. All routes must respect the active session, cancellation and confirmation rules.
+Keep fast decisions separate from planning and measure where time goes. Try the least expensive route with enough evidence. All routes must respect the active session, cancellation and confirmation rules.
 
 | Evidence | Route | Check |
 | --- | --- | --- |

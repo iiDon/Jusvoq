@@ -25,7 +25,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * Freefall's live agent: the live model hears the user and watches the screen;
+ * The live agent: the live model hears the user and watches the screen;
  * its tool calls become command lines that run through one safety gate.
  *
  *   voice + pictures -> live model -> act / find / check / say / draw / task

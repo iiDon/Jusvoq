@@ -35,7 +35,7 @@ Package the release only after review and integration. Reopen a defect if the si
 2. [#7 Prepare context during speech](https://github.com/iiDon/Jusvoq/issues/7) after #6. A partial transcript may be revised. Run no phone actions until the request is final. Compare the same scenarios before and after this change.
 3. [#10 Check provider parity](https://github.com/iiDon/Jusvoq/issues/10). Exercise mixed languages, tool arguments, unsupported capabilities, streamed responses, interruptions and reconnects. Track fixture results separately from live accounts.
 
-Reject a latency improvement that introduces unintended actions, duplicate submissions or missed stops. [Freefall](https://github.com/walidboulanouar/freefall) is a reference for interaction patterns. Android results require their own measurements.
+Reject a latency improvement that introduces unintended actions, duplicate submissions or missed stops. Every result needs its own measurement on Android.
 
 ## 3 · Privacy and control
 

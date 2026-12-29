@@ -174,7 +174,7 @@ internal class Brain(
     }
 
     /**
-     * Freefall's planner loop. The model writes one command per line and each
+     * The planner loop. The model writes one command per line and each
      * line runs the moment it is complete, while the model is still writing.
      * A failed line ends the turn, and the next turn sees a fresh screen.
      */

@@ -1,7 +1,7 @@
 package app.jusvoq.android
 
 /**
- * Freefall's line language, adapted to a phone. One command per line, every
+ * The line language for the phone. One command per line, every
  * place is an element (#12), a visible text (@"Send") or X Y on a 0-1000 grid.
  */
 sealed interface Target {
