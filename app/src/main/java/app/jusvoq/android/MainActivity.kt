@@ -6,6 +6,7 @@ import android.view.animation.DecelerateInterpolator
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
@@ -91,17 +92,29 @@ class MainActivity : ComponentActivity() {
         // This single-task activity always shows Session during a call.
         internal var visible = false
             private set
+        /** Nothing but this app is on the screen. In split screen the agent may be working beside it. */
+        internal var alone = false
+            private set
+    }
+
+    private fun shown(now: Boolean, split: Boolean) {
+        visible = now
+        alone = now && !split
+        PhoneControl.instance?.overlay?.syncVisibility()
     }
 
     override fun onStart() {
         super.onStart()
-        visible = true
-        PhoneControl.instance?.overlay?.syncVisibility()
+        shown(true, isInMultiWindowMode)
+    }
+
+    override fun onMultiWindowModeChanged(isInMultiWindowMode: Boolean, newConfig: Configuration) {
+        super.onMultiWindowModeChanged(isInMultiWindowMode, newConfig)
+        if (visible) shown(true, isInMultiWindowMode)
     }
 
     override fun onStop() {
-        visible = false
-        PhoneControl.instance?.overlay?.syncVisibility()
+        shown(false, split = false)
         super.onStop()
     }
 

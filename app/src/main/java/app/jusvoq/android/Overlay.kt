@@ -69,6 +69,7 @@ class Overlay(private val context: PhoneControl) {
             stage = Board(context).also {
                 val flags = LayoutParams.FLAG_NOT_TOUCHABLE or LayoutParams.FLAG_KEEP_SCREEN_ON or LayoutParams.FLAG_LAYOUT_NO_LIMITS
                 wm.addView(it, params(-1, -1, flags))
+                it.pointerHidden = MainActivity.alone
             }
             val controls = Island(context, wm) { e ->
                 // The agent's own presses also arrive here, but not as a finger or a pen.
@@ -91,6 +92,7 @@ class Overlay(private val context: PhoneControl) {
 
     fun syncVisibility() {
         island?.setSessionVisible(MainActivity.visible)
+        stage?.pointerHidden = MainActivity.alone
         showCaption(Call.state.value)
     }
 
