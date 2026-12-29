@@ -32,7 +32,7 @@ internal class Brain(
         val parts = JSONArray()
         if (jpeg != null && prefs.vision) parts.put(JSONObject().put("inline_data", JSONObject().put("mime_type", "image/jpeg").put("data", jpeg)))
         parts.put(JSONObject().put("text", text))
-        val gen = JSONObject().put("maxOutputTokens", if (json) 200 else 1500)
+        val gen = JSONObject().put("maxOutputTokens", MAX_OUTPUT_TOKENS)
             .put("thinkingConfig", JSONObject().put("thinkingLevel", thinking))
         if (json) gen.put("responseMimeType", "application/json")
         return JSONObject()
@@ -121,7 +121,7 @@ internal class Brain(
         val b = JSONObject()
             .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", system))))
             .put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", parts)))
-            .put("generationConfig", JSONObject().put("maxOutputTokens", 800).put("responseMimeType", "application/json")
+            .put("generationConfig", JSONObject().put("maxOutputTokens", MAX_OUTPUT_TOKENS).put("responseMimeType", "application/json")
                 .put("thinkingConfig", JSONObject().put("thinkingLevel", "minimal"))).toString()
         val primary = prefs.fastModel
         val fallback = prefs.plannerModel

@@ -194,6 +194,12 @@ internal suspend fun geminiStream(
     }
 }
 
+/**
+ * Thinking counts inside this limit, so a small one can cut an answer short. It costs nothing unless used,
+ * and still ends a reply that never stops.
+ */
+internal const val MAX_OUTPUT_TOKENS = 16_384
+
 internal fun geminiRequest(
     system: String, turns: List<Turn>, tools: JSONArray, jpeg: String?, model: String, vision: Boolean, medium: Boolean,
 ): String {
@@ -225,7 +231,7 @@ internal fun geminiRequest(
         .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", system))))
         .put("contents", contents)
         .put("tools", JSONArray().put(JSONObject().put("functionDeclarations", tools)))
-        .put("generationConfig", JSONObject().put("maxOutputTokens", 4000)
+        .put("generationConfig", JSONObject().put("maxOutputTokens", MAX_OUTPUT_TOKENS)
             .put("thinkingConfig", JSONObject().put("thinkingLevel", if (medium) "medium" else "low")))
         .toString()
 }

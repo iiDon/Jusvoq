@@ -152,12 +152,16 @@ class LiveStepsTest {
         assertEquals(setOf("NON_BLOCKING"), behaviors(deep))
     }
 
-    @Test fun onlyAnUntouchedOldDefaultMoves() {
-        val mine = listOf(Profile("mine", "Mine", model = Prefs.OLD_MODEL))
-        assertTrue(Prefs.hasOldDefault(Prefs.OLD_MODEL, "everyday", mine))
-        assertFalse(Prefs.hasOldDefault(Prefs.OLD_MODEL, "mine", mine))
-        assertFalse(Prefs.hasOldDefault("gemini-3.8-live", "everyday", mine))
-        assertFalse(Prefs.hasOldDefault(null, "everyday", mine))
+    @Test fun onlyOldDefaultsOfABuiltInProfileMove() {
+        val mine = listOf(Profile("mine", "Mine"))
+        fun moved(model: String?, planner: String?, provider: String = "gemini", active: String = "everyday") =
+            Prefs.oldDefaults(model, planner, provider, active, mine)
+        assertEquals(listOf("model", "planner"), moved(Prefs.OLD_MODEL, Prefs.OLD_PLANNER))
+        assertEquals(listOf("model"), moved(Prefs.OLD_MODEL, "my-planner"))
+        assertEquals(listOf("planner"), moved("my-live", Prefs.OLD_PLANNER))
+        assertTrue(moved(null, null).isEmpty())
+        assertTrue(moved(Prefs.OLD_MODEL, Prefs.OLD_PLANNER, active = "mine").isEmpty())
+        assertTrue("another provider's model", moved(null, Prefs.OLD_PLANNER, provider = "openai").isEmpty())
     }
 
     @Test fun pictureComesFirstOnlyWhenTextCannotNameTheButtons() {
