@@ -124,6 +124,10 @@ class PhoneControl : AccessibilityService() {
 
     internal val privateEpoch get() = epochs.private
 
+    /** The same token means the phone stayed awake and unlocked. Null while it is off or locked. */
+    internal val awakeEpoch: Any?
+        get() = epochs.screen.takeIf { getSystemService(android.os.PowerManager::class.java).isInteractive && !isLocked() }
+
     internal fun scrollWindow(): ScrollWindow? {
         if (Call.access.readOnly) return null
         val epoch = epochs.window

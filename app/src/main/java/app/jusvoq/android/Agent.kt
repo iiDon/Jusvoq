@@ -57,6 +57,12 @@ internal class Agent(
         }
     }
 
+    override fun presence(): Any? = try {
+        if (Call.active && Call.access === access) PhoneControl.instance?.awakeEpoch else null
+    } catch (_: RuntimeException) {
+        null
+    }
+
     private class Task(val id: Int, val text: String, var state: String)
 
     private val hands = Mutex() // one thing at a time, like a person's finger

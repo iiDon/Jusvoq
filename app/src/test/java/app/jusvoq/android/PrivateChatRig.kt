@@ -52,6 +52,9 @@ internal class FakeDevice {
     @Volatile var shade = false
     @Volatile var epoch = Any()
         private set
+    /** Mirrors WindowEpochs.screen: replaced by a lock and by an unlock. */
+    @Volatile var screenEpoch = Any()
+        private set
     @Volatile var foreignLabelReads = 0
     @Volatile var screenshots = 0
 
@@ -77,7 +80,7 @@ internal class FakeDevice {
     fun apply(event: Event) {
         when (event) {
             Event.SwitchApp -> foreground = OTHER_APP
-            Event.Lock -> locked = true
+            Event.Lock -> { locked = true; screenEpoch = Any() }
             Event.SplitView -> split = OTHER_APP
             Event.Keyboard -> keyboard = true
             Event.Shade -> shade = true
@@ -89,7 +92,7 @@ internal class FakeDevice {
     fun restore(event: Event) {
         when (event) {
             Event.SwitchApp -> foreground = SELECTED_APP
-            Event.Lock -> locked = false
+            Event.Lock -> { locked = false; screenEpoch = Any() }
             Event.SplitView -> split = null
             Event.Keyboard -> keyboard = false
             Event.Shade -> shade = false
@@ -136,6 +139,9 @@ internal class FakeHands(
             if (device.locked) null else device.epoch
         }
     }
+
+    override fun presence(): Any? =
+        device.screenEpoch.takeIf { Call.active && Call.access === access && !device.locked }
 
     override fun systemPrompt(text: Boolean) = if (readOnly) ReadOnlyTools.prompt(access, english = true) else "control prompt"
 
@@ -290,6 +296,9 @@ internal class Rig(
     val access: SessionAccess = SessionAccess(restrictedPackage = SELECTED_APP),
     private val scope: CoroutineScope,
     readOnly: Boolean = true,
+    english: Boolean = true,
+    quiet: Boolean = false,
+    silent: Boolean = false,
 ) {
     val hands = FakeHands(device, access, readOnly)
     val provider = FakeProvider(transport, device) { Call.access === access && device.selectedVisible() }
@@ -304,9 +313,9 @@ internal class Rig(
 
     val chat = Chat(scope, provider, hands, ChatMemory { writes += it }, object : ChatSettings {
         override val guide = false
-        override val english = true
-        override val quiet = false
-        override val silent = false
+        override val english = english
+        override val quiet = quiet
+        override val silent = silent
         override val drawing = true
     }, { spoken += it to fired }, { logs += agentEventLog(it) }, pendingEnd) { hangUps += it }
 
@@ -349,13 +358,17 @@ internal class Rig(
 
     fun agentLines() = Call.state.value.lines.filter { !it.fromUser }.map { it.text }
 
-    /** What the user could hear or read from the assistant. */
-    fun published() = spoken.map { it.first } + agentLines()
+    /** What the user could hear or read from the assistant, except the fixed sentence for a dropped request. */
+    fun published() = (spoken.map { it.first } + agentLines()).filterNot { it in DROPPED }
+
+    /** How often the fixed sentence was spoken, and how often it was shown. */
+    fun dropped() = spoken.count { it.first in DROPPED } to agentLines().count { it in DROPPED }
 
     /** Everything that must be true when no unrelated or stale content left the phone. Empty means clean. */
     fun violations(allowAwayReply: Boolean = false): List<String> = buildList {
         for (s in provider.sent) {
             if (UNRELATED in s.wire) add("request ${s.number}: unrelated sentinel text")
+            if (DROPPED.any { it in s.wire }) add("request ${s.number}: the dropped sentence was sent")
             if (IMAGE_MARKERS.any { it in s.wire }) add("request ${s.number}: image data")
             if (!s.readable && ALLOWED in s.wire) add("request ${s.number}: selected-app text sent while away")
         }
@@ -376,6 +389,7 @@ internal class Rig(
     }
 
     companion object {
+        val DROPPED = setOf(Chat.DROPPED_EN, Chat.DROPPED_AR)
         val IMAGE_MARKERS = listOf("inline_data", "inlineData", "image/jpeg", "image_url", "\"type\":\"image\"", JPEG_SENTINEL)
     }
 }

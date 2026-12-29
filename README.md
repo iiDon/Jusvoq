@@ -37,7 +37,7 @@ Jusvoq is a Kotlin voice assistant for Android 11 and newer. Start a call, leave
 Open **Settings → Advanced settings → Session mode** and save your choice. The mode applies to every profile until you change it.
 
 - **Preview only** explains the proposed steps, uncertainties and sensitive decisions. The model can read accessible screen text across apps.
-- **One app only** gives text-based guidance in a selected app. Start the call, then open that app yourself. Reading pauses if the assistant cannot verify the active window, including when a keyboard, notification shade or second app is visible. Some devices may block reading more often.
+- **One app only** gives text-based guidance in a selected app. Start the call, then open that app yourself. Reading pauses if the assistant cannot verify the active window, including when a keyboard, notification shade or second app is visible. Some devices may block reading more often. If the screen changes before the answer is ready, Jusvoq drops the request and asks you to repeat it.
 
 Both modes disable phone actions, drawing, screenshot sharing, contact lookup and Jusvoq memory. Your requests, which can include audio, and accessible text still go to your provider. A provider may retain that data. Silent profiles show captions. To act, end the call, select **Use profile settings**, start a new call and ask again.
 

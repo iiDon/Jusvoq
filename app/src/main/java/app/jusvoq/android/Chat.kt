@@ -7,7 +7,9 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -39,6 +41,9 @@ internal class Chat(
         val command: ScrollContext.Attempt? = null,
         val speech: SpeechDraft.Final? = null,
         val early: Early? = null,
+        /** Where things stood when the user asked. Only [tellDropped] reads them. */
+        val presence: Any? = null,
+        val mic: Long = Call.state.value.micGeneration,
     )
 
     /** What was on the screen while the user was still speaking. */
@@ -132,7 +137,7 @@ internal class Chat(
             val t = try { brain.transcribe(sound) } catch (e: CancellationException) { throw e } catch (_: Exception) { "" }
             show(t)
             t
-        }))
+        }, presence = presence()))
     }
 
     fun ask(text: String) = accept(SpeechDraft.Prepared(text), null)
@@ -167,8 +172,10 @@ internal class Chat(
             clarify(busy)
             return
         }
-        add(Said(JSONArray().put(words(text)), scope.async { text }, command, speech, ready))
+        add(Said(JSONArray().put(words(text)), scope.async { text }, command, speech, ready, presence()))
     }
+
+    private fun presence() = if (readOnly) agent.presence() else null
 
     private fun clarify(interrupted: Boolean) {
         if (!Call.active) return
@@ -224,6 +231,7 @@ internal class Chat(
             val done = ArrayList<String>()
             val guard = agent.readOnlyGuard()
             var reply = ""
+            var dropped = false
             try {
                 phase(Phase.Listening, Phase.Acting)
                 reply = turn(heard, done, guard)
@@ -237,8 +245,9 @@ internal class Chat(
             } finally {
                 heard.forEach { it.early?.cancel() }
                 phase(Phase.Acting, Phase.Listening)
-                withContext(NonCancellable) { keep(heard, done, reply, guard) }
+                withContext(NonCancellable) { dropped = !keep(heard, done, reply, guard) }
             }
+            if (dropped) heard.lastOrNull()?.let { tellDropped(it, currentCoroutineContext().job) }
         } while (!rest())
     }
 
@@ -325,7 +334,7 @@ internal class Chat(
             val back = JSONArray()
             val accepted = toolScope.accepts(calls)
             if (accepted && calls.singleOrNull()?.optString("name") == "end_call") {
-                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                currentCoroutineContext().ensureActive()
                 pendingEnd.schedule(revision, null, guard)?.let(hangUp)
                 return text
             }
@@ -375,28 +384,50 @@ internal class Chat(
         }
     }
 
-    private suspend fun keep(heard: List<Said>, done: List<String>, reply: String, guard: ReadOnlyTurn?) {
+    /**
+     * The guard ended a private request, so say so in fixed words. They carry nothing from the screen, the app or
+     * the model, and private lines are never sent or saved. Silent when the user stopped, replaced or muted it,
+     * and when the phone was locked or the session ended at any time since the request.
+     * Same lock as [add] and [stop], so neither can slip in between the checks and the words.
+     */
+    @Synchronized
+    private fun tellDropped(request: Said, turn: Job) {
+        if (!turn.isActive || waiting.isNotEmpty() || !Call.active) return
+        if (request.mic != Call.state.value.micGeneration) return
+        if (request.presence == null || request.presence !== agent.presence()) return
+        val text = if (prefs.english) DROPPED_EN else DROPPED_AR
+        if (!prefs.quiet && !prefs.silent) speak(text)
+        Call.endLine()
+        Call.transcript(false, text)
+        Call.endLine()
+    }
+
+    /** False when the guard dropped the request, so nothing was kept or shown. */
+    private suspend fun keep(heard: List<Said>, done: List<String>, reply: String, guard: ReadOnlyTurn?): Boolean {
         val said = heard.mapNotNull { s -> runCatching { withTimeoutOrNull(4000) { s.text.await() } }.getOrNull() }
             .filter { it.isNotBlank() }.joinToString(" ")
         // Waiting for a transcription can outlive the protected window.
-        if (guard?.valid() == false) return
+        if (guard?.valid() == false) return false
         val silent = reply.isBlank() || SILENT in reply
-        if (silent && (said.isEmpty() || done.isEmpty())) return
+        if (silent && (said.isEmpty() || done.isEmpty())) return true
         val did = if (done.isEmpty()) "" else "(what you did: " + done.takeLast(12).joinToString("; ") + ") "
         val mine = if (silent) "" else reply
         if (!readOnly) synchronized(log) { log += listOf(Line(true, said.ifEmpty { "(not clear)" }), Line(false, did + mine)) }
         if (!readOnly) memory.add(listOf(Line(true, said), Line(false, mine.ifEmpty { "(stopped)" })))
-        if (silent || (!readOnly && prefs.silent) || !Call.active) return
+        if (silent || (!readOnly && prefs.silent) || !Call.active) return true
         if (!prefs.quiet && !prefs.silent) speak(Call.plain(reply))
         trace("said: $reply")
         Call.endLine()
         Call.transcript(false, reply)
         Call.endLine()
         if (!readOnly && prefs.drawing && prefs.quiet && (reply.length > 110 || '\n' in reply)) runCatching { agent.write(reply) }
+        return true
     }
 
-    private companion object {
-        const val SILENT = "[silent]"
-        const val MAX_EARLY = 2
+    internal companion object {
+        private const val SILENT = "[silent]"
+        private const val MAX_EARLY = 2
+        const val DROPPED_EN = "The screen changed, so I dropped that request. Ask again."
+        const val DROPPED_AR = "تغيّرت الشاشة، فتركت طلبك. اطلبه مرة ثانية."
     }
 }
