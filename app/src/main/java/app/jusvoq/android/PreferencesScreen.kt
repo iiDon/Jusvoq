@@ -2,12 +2,18 @@ package app.jusvoq.android
 
 import android.Manifest
 import android.app.Activity
+import android.app.StatusBarManager
+import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.drawable.Icon
+import android.os.Build
+import android.provider.Settings
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.RequiresApi
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
@@ -30,6 +36,7 @@ import androidx.compose.ui.zIndex
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -241,7 +248,7 @@ private fun Group(title: String, body: @Composable ColumnScope.() -> Unit) {
 }
 
 @Composable
-internal fun PreferencesScreen(p: Prefs, close: () -> Unit) {
+internal fun PreferencesScreen(p: Prefs, resumes: Int, close: () -> Unit) {
     val ctx = LocalContext.current
     DisposableEffect(ctx) {
         val window = (ctx as? Activity)?.window
@@ -418,6 +425,7 @@ internal fun PreferencesScreen(p: Prefs, close: () -> Unit) {
                 if (!readOnly) Toggle(tr("Draw on screen", "الرسم على الشاشة"), tr("Point out where to tap.", "توضيح مكان الضغط تلقائيًا."), profile.drawing) { profile = profile.copy(drawing = it) }
                 if (profile.reply == Reply.Voice && !profile.text && gemini) Toggle(tr("Speaker", "مكبّر الصوت"), tr("Play replies aloud.", "تشغيل الردود بصوت مرتفع."), speaker) { speaker = it }
             }
+            Group(tr("Start from anywhere", "ابدأ من أي مكان")) { StartAnywhere(resumes) }
             Surface({ advanced = !advanced }, Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp), color = colors.surface,
                 border = BorderStroke(1.dp, colors.outlineVariant)) {
                 Row(Modifier.heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 12.dp),
@@ -674,6 +682,46 @@ private fun ContactPermission() {
     val request = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted = it }
     CardAction({ if (granted) ctx.appInfo() else request.launch(Manifest.permission.READ_CONTACTS) }) {
         Text(if (granted) tr("Manage contacts access", "إدارة إذن جهات الاتصال") else tr("Allow contacts lookup", "السماح بالبحث في جهات الاتصال"))
+    }
+}
+
+/** The assistant key and the Quick Settings tile. They take effect at once, without Save. */
+@Composable
+private fun StartAnywhere(resumes: Int) {
+    val ctx = LocalContext.current
+    val assistant = remember(resumes) { isAssistant(ctx) }
+    Column {
+        Text(tr("Digital assistant", "المساعد الرقمي"), fontWeight = FontWeight.Medium)
+        Note(if (assistant) tr("Jusvoq is your assistant. Use your phone’s assistant key or gesture to start talking.",
+            "Jusvoq هو مساعدك. استخدم زر المساعد أو إيماءته في جوالك لبدء الكلام.")
+        else tr("Not selected. Choose Jusvoq to start talking with your phone’s assistant key or gesture.",
+            "غير محدّد. اختر Jusvoq لتبدأ الكلام بزر المساعد أو إيماءته."))
+        CardAction({
+            // Android has no request dialog for this role, so the user picks it in system settings.
+            listOf(Settings.ACTION_VOICE_INPUT_SETTINGS, Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS, Settings.ACTION_SETTINGS)
+                .any { page -> runCatching { ctx.startActivity(Intent(page)) }.isSuccess }
+        }) { Text(if (assistant) tr("Change assistant", "تغيير المساعد") else tr("Choose assistant", "اختيار المساعد")) }
+    }
+    if (Build.VERSION.SDK_INT >= 33) TileOffer()
+}
+
+@RequiresApi(33)
+@Composable
+private fun TileOffer() {
+    val ctx = LocalContext.current
+    val label = stringResource(R.string.app_name)
+    var result by remember { mutableStateOf<Int?>(null) }
+    val added = result == StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ADDED ||
+        result == StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ALREADY_ADDED
+    Column {
+        Text(tr("Quick Settings tile", "زر الإعدادات السريعة"), fontWeight = FontWeight.Medium)
+        Note(if (result == null || added) tr("Start or end a session from the top of the screen.", "ابدأ الجلسة أو أنهِها من أعلى الشاشة.")
+            else tr("Not added. You can add it when you edit Quick Settings.", "لم يُضف الزر. يمكنك إضافته عند تعديل الإعدادات السريعة."))
+        CardAction({
+            ctx.getSystemService(StatusBarManager::class.java).requestAddTileService(
+                ComponentName(ctx, SessionTile::class.java), label,
+                Icon.createWithResource(ctx, R.drawable.ic_dive), ctx.mainExecutor) { result = it }
+        }, enabled = !added) { Text(if (added) tr("Tile added", "أُضيف الزر") else tr("Add tile", "إضافة الزر")) }
     }
 }
 

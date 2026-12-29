@@ -14,6 +14,13 @@ PERMISSIONS = {
     "android.permission.POST_NOTIFICATIONS", "android.permission.READ_CONTACTS",
     PACKAGE + ".DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION",
 }
+# Any app can open the assistant screen. It starts a session only while Jusvoq is the default assistant.
+EXPORTS = {
+    ("activity", PACKAGE + ".MainActivity", None),
+    ("activity", PACKAGE + ".AssistActivity", None),
+    ("service", PACKAGE + ".SessionTile", "android.permission.BIND_QUICK_SETTINGS_TILE"),
+    ("receiver", "androidx.profileinstaller.ProfileInstallReceiver", "android.permission.DUMP"),
+}
 DOMAINS = {"root", "file", "database", "sharedpref", "external",
            "device_root", "device_file", "device_database", "device_sharedpref"}
 
@@ -60,10 +67,7 @@ def check_manifest(manifest):
         require(node.get("exported") in ("true", "false"), "Missing explicit export policy")
         if node.get("exported") == "true":
             exports.add((node.tag, node.get("name"), node.get("permission")))
-    require(exports == {
-        ("activity", PACKAGE + ".MainActivity", None),
-        ("receiver", "androidx.profileinstaller.ProfileInstallReceiver", "android.permission.DUMP"),
-    }, "Unexpected exported component or changed permission")
+    require(exports == EXPORTS, f"Unexpected exported component or changed permission: {exports ^ EXPORTS}")
     return app
 
 

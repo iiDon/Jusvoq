@@ -32,6 +32,16 @@ Jusvoq is a Kotlin voice assistant for Android 11 and newer. Start a call, leave
 
 **Optional on Android 13 and later** · In Advanced settings, “Automatically allow notifications” applies to all profiles and is off by default. It lets Jusvoq approve a verified notification prompt when opening another app. Android may still require your tap if the dialog is hidden. This is separate from Jusvoq’s own call notifications. Turning the option off leaves existing grants in place. Manage them in Android Settings.
 
+### Start from anywhere
+
+After setup, you can start a session without opening Jusvoq first:
+
+- **Assistant key or gesture** · In **Settings → Start from anywhere**, tap **Choose assistant** and select Jusvoq as the default digital assistant. On some phones you also need to set the side key to open the digital assistant.
+- **Quick Settings tile** · Starts a session, or ends the running one. On Android 13 and later you can add it from the same place in Settings. On older versions, edit Quick Settings and add it there.
+- **App icon** · Touch and hold the Jusvoq icon, then tap **Start talking**.
+
+If the phone is locked, you unlock it first. If a setup step is missing, Jusvoq opens and shows it.
+
 ### Read-only sessions
 
 Open **Settings → Advanced settings → Session mode** and save your choice. The mode applies to every profile until you change it.
