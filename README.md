@@ -63,7 +63,7 @@ OpenAI receives your requests as text, visible screen text, tool results and, un
 
 Select a provider and tap **Change** beside a model to see options for that role. Jusvoq stores the list on your phone. Opening it sends no request to the provider, except for ChatGPT, where it asks OpenAI for the models in your plan. Check which models your account and region support. If your model is missing, choose **Advanced · Enter model ID** and enter the exact ID from your provider. For a custom endpoint, enter the ID directly.
 
-Builds after Alpha 28 start with Gemini Live 1 for calls and Gemini Helium for planning. Built-in profiles that still use the earlier defaults move to them once. Custom profiles keep their models, and Gemini 4 Live and Gemini 3.8 Flash stay in the list.
+Alpha 29 and later start with Gemini Live 1 for calls and Gemini Helium for planning. Built-in profiles that still use the earlier defaults move to them once. Custom profiles keep their models, and Gemini 4 Live and Gemini 3.8 Flash stay in the list.
 
 ### Quick commands
 
