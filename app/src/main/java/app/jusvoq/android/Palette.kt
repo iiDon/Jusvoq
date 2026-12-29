@@ -93,6 +93,7 @@ internal fun haloFor(ink: Int) = if (readableOn(ink or (0xFF shl 24)) == InkColo
 /** Dark panels the board and overlay draw over other apps. Alpha is part of the value. */
 internal object PanelColors {
     const val CAPTION = 0xE6121826.toInt()
+    const val CAPTION_EDGE = 0x40FFFFFF
     const val CARD = 0xF2121826.toInt()
     const val ANSWER = 0xF7121826.toInt()
     const val QUESTION = 0xFF121826.toInt()

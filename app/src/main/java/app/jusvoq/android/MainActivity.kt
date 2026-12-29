@@ -107,6 +107,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        AccessSetup.returned()
         resumes++
     }
 
@@ -237,6 +238,10 @@ private fun Home(state: CallState, server: String?, resumes: Int, p: Prefs, lang
     val ready = key && mic && state.controlReady
     var profiles by remember { mutableStateOf(false) }
     var permissionDetails by remember { mutableStateOf(false) }
+    LaunchedEffect(state.controlReady) { if (state.controlReady) permissionDetails = false }
+    val stuck = accessStuck(state.controlReady, resumes)
+    val restart = tr("Screen access is on, but Android has not started it. Turn Jusvoq off, then on again.",
+        "الوصول للشاشة مفعّل، لكن أندرويد ما شغّله. أوقف Jusvoq ثم فعّله من جديد.")
     if (profiles) ProfilePicker(p, profile, { profiles = false }) {
         it.applyTo(p)
         profiles = false
@@ -249,10 +254,6 @@ private fun Home(state: CallState, server: String?, resumes: Int, p: Prefs, lang
         "أثناء المكالمات تُرسل طلباتك ومحتوى الشاشة وقد تشمل صوتك إلى مزوّد النموذج. قد تعالج خدمات النطق الصوت أيضًا."
     )
     val stop = tr("Press volume down three times quickly to end a call.", "لإنهاء المكالمة اضغط زر خفض الصوت ثلاث مرات بسرعة.")
-    val restricted = tr(
-        "If access is restricted, open App info and look for Allow restricted settings in the top menu. Only continue with a trusted app.",
-        "إذا كان الإعداد مقيّدًا، ابحث عن السماح بالإعدادات المقيّدة في القائمة العلوية لمعلومات التطبيق. تابع فقط إذا وثقت بالتطبيق."
-    )
     if (privacy) AlertDialog(onDismissRequest = { privacy = false }, modifier = readingOrder,
         title = { Text(tr("Privacy & controls", "الخصوصية والتحكّم")) },
         text = {
@@ -340,8 +341,8 @@ private fun Home(state: CallState, server: String?, resumes: Int, p: Prefs, lang
                             else tr("For voice requests.", "لسماع طلباتك أثناء المكالمة."), mic, next = key,
                             action = if (micSettings) tr("Settings", "الإعدادات") else null, click = ::askForMic)
                         StepDivider()
-                        Step(Glyph.Screen, tr("Screen access", "الوصول للشاشة"), tr("Control via Accessibility.", "للتحكّم عبر إمكانية الوصول."),
-                            state.controlReady, next = key && mic) { permissionDetails = true }
+                        Step(Glyph.Screen, tr("Screen access", "الوصول للشاشة"), if (stuck) restart else tr("Control via Accessibility.", "للتحكّم عبر إمكانية الوصول."),
+                            state.controlReady, next = key && mic, action = if (stuck) tr("Fix", "إصلاح") else null) { permissionDetails = true }
                     }
                 }
                 Text(disclosure, Modifier.padding(horizontal = 6.dp), color = colors.onSurfaceVariant,
@@ -360,7 +361,8 @@ private fun Home(state: CallState, server: String?, resumes: Int, p: Prefs, lang
                 !key -> MainButton(tr("Connect your model", "اربط نموذجك"), Glyph.Key, settings)
                 !mic -> MainButton(if (micSettings) tr("Open app settings", "افتح إعدادات التطبيق")
                     else tr("Allow microphone", "اسمح بالميكروفون"), Glyph.Mic, ::askForMic)
-                else -> MainButton(tr("Turn on screen access", "فعّل الوصول للشاشة"), Glyph.Screen) { permissionDetails = true }
+                else -> MainButton(if (stuck) tr("Restart screen access", "أعد تشغيل الوصول للشاشة")
+                    else tr("Turn on screen access", "فعّل الوصول للشاشة"), Glyph.Screen) { permissionDetails = true }
             }
             TextButton({ privacy = true }, Modifier.padding(vertical = 4.dp).heightIn(min = 48.dp)) {
                 SessionGlyph(Glyph.Shield, 16.dp, colors.onSurfaceVariant)
@@ -419,14 +421,32 @@ private fun Home(state: CallState, server: String?, resumes: Int, p: Prefs, lang
             else -> tr("Downloaded apps or Services", "التطبيقات التي تم تنزيلها أو الخدمات")
         }
         AlertDialog(onDismissRequest = { permissionDetails = false }, modifier = readingOrder, title = { Text(tr("Accessibility", "إمكانية الوصول")) },
-            text = { Column(Modifier.verticalScroll(rememberScrollState())) { Text(tr("Jusvoq uses Accessibility to read screen text, capture screenshots, tap, type and swipe for you. This may expose sensitive content to your model.\n\nOn $maker, look for Jusvoq under $menu. Names vary by device. Only grant access if you trust the app.",
-                "يستخدم Jusvoq إمكانية الوصول لقراءة الشاشة وتصويرها والنقر والكتابة والسحب نيابة عنك. قد يكشف ذلك محتوى حساسًا للنموذج.\n\nعلى $maker ابحث عن Jusvoq ضمن $menu. تختلف الأسماء حسب الجهاز. لا تمنح الإذن إلا إذا وثقت بالتطبيق.")); if (Build.VERSION.SDK_INT >= 33) { Spacer(Modifier.height(12.dp)); Note(restricted) } } },
+            text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (stuck) Text(restart, color = colors.onSurface, fontWeight = FontWeight.SemiBold)
+                Text(tr("Jusvoq uses Accessibility to read screen text, capture screenshots, tap, type and swipe for you. This may expose sensitive content to your model.\n\nOn $maker, look for Jusvoq under $menu. Names vary by device. Only grant access if you trust the app.",
+                "يستخدم Jusvoq إمكانية الوصول لقراءة الشاشة وتصويرها والنقر والكتابة والسحب نيابة عنك. قد يكشف ذلك محتوى حساسًا للنموذج.\n\nعلى $maker ابحث عن Jusvoq ضمن $menu. تختلف الأسماء حسب الجهاز. لا تمنح الإذن إلا إذا وثقت بالتطبيق."))
+                // A service that is already on has passed this check.
+                if (Build.VERSION.SDK_INT >= 33 && !stuck) RestrictedHelp()
+            } },
             confirmButton = { TextButton({
                 permissionDetails = false
-                runCatching { ctx.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
-                    .onFailure { ctx.startActivity(Intent(Settings.ACTION_SETTINGS)) }
+                AccessSetup.open(ctx)
             }) { Text(tr("Open settings", "فتح الإعدادات")) } },
             dismissButton = { TextButton({ permissionDetails = false }) { Text(tr("Cancel", "إلغاء")) } })
+    }
+}
+
+/** Android 13+ can block accessibility for an app installed from a file. */
+@Composable
+private fun RestrictedHelp() {
+    val ctx = LocalContext.current
+    Column(Modifier.fillMaxWidth().background(colors.secondaryContainer, RoundedCornerShape(18.dp)).padding(15.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(tr("Android blocked the switch?", "أندرويد منع التفعيل؟"), color = colors.onSecondaryContainer, fontWeight = FontWeight.SemiBold)
+        Text(tr("1. Try to turn Jusvoq on once.\n2. Open App info, then Allow restricted settings in the top menu.\n3. Turn Jusvoq on again.\n\nOnly continue if you trust the app.",
+            "1. جرّب تفعيل Jusvoq مرة.\n2. افتح معلومات التطبيق، ومن القائمة العلوية اختر السماح بالإعدادات المقيّدة.\n3. فعّل Jusvoq من جديد.\n\nتابع فقط إذا وثقت بالتطبيق."),
+            color = colors.onSecondaryContainer, style = MaterialTheme.typography.bodyMedium)
+        TextButton({ ctx.appInfo() }, Modifier.heightIn(min = 48.dp)) { Text(tr("App info", "معلومات التطبيق")) }
     }
 }
 

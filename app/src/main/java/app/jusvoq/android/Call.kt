@@ -39,6 +39,7 @@ data class CallState(
     val controlReady: Boolean = false,
     val startedAt: Long = 0,
     val lines: List<Line> = emptyList(),
+    /** What the assistant is saying, for the line over other apps. Never the user's words. */
     val caption: String = "",
     val error: Said = Said.NONE,
 ) {
@@ -77,7 +78,7 @@ object Call {
         val last = s.lines.lastOrNull()?.takeIf { it.fromUser == fromUser && !it.closed }
         val line = last?.copy(text = last.text + piece) ?: Line(fromUser, piece.trimStart())
         val before = if (last != null) s.lines.dropLast(1) else s.lines
-        s.copy(lines = (before + line).takeLast(60), caption = if (s.silent) "" else plain(line.text))
+        s.copy(lines = (before + line).takeLast(60), caption = if (s.silent || fromUser) "" else plain(line.text))
     }
 
     /** The speaker finished: what comes next is a new line. */

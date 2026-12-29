@@ -14,19 +14,27 @@ class NativeActionsTest {
 
     @Test fun scrollUsesOnlyListedActionsAndPrefersTheNamedSide() {
         val both = listOf(Node.ACTION_SCROLL_FORWARD, down, right)
-        assertEquals(down, NativeActions.scroll("down", false, both))
-        assertEquals(right, NativeActions.scroll("right", false, both))
-        assertEquals(Node.ACTION_SCROLL_FORWARD, NativeActions.scroll("down", true, listOf(Node.ACTION_SCROLL_FORWARD)))
-        assertNull("already at the top", NativeActions.scroll("up", false, both))
-        assertNull(NativeActions.scroll("down", false, emptyList()))
+        assertEquals(down, NativeActions.scroll("down", both))
+        assertEquals(right, NativeActions.scroll("right", both))
+        assertEquals(Node.ACTION_SCROLL_FORWARD, NativeActions.scroll("down", listOf(Node.ACTION_SCROLL_FORWARD)))
+        assertNull("already at the top", NativeActions.scroll("up", both))
+        assertNull(NativeActions.scroll("down", emptyList()))
     }
 
-    @Test fun forwardNeverStandsForASideInRightToLeftText() {
+    @Test fun forwardNeverStandsForASide() {
         val order = listOf(Node.ACTION_SCROLL_FORWARD, Node.ACTION_SCROLL_BACKWARD)
-        assertEquals(Node.ACTION_SCROLL_FORWARD, NativeActions.scroll("right", false, order))
-        assertEquals(Node.ACTION_SCROLL_BACKWARD, NativeActions.scroll("left", false, order))
-        for (side in listOf("left", "right")) assertNull(side, NativeActions.scroll(side, true, order))
-        assertEquals(left, NativeActions.scroll("left", true, order + left))
+        for (side in listOf("left", "right")) assertNull(side, NativeActions.scroll(side, order))
+        assertEquals(left, NativeActions.scroll("left", order + left))
+    }
+
+    @Test fun anArabicRowAtItsEndIsNotSentBack() {
+        // What such a row offers at its left end, whatever language the phone uses.
+        val atTheEnd = listOf(Node.ACTION_SCROLL_BACKWARD, right)
+        assertNull(NativeActions.scroll("left", atTheEnd))
+        assertEquals(right, NativeActions.scroll("right", atTheEnd))
+        val atTheStart = listOf(Node.ACTION_SCROLL_FORWARD, left)
+        assertNull(NativeActions.scroll("right", atTheStart))
+        assertEquals(left, NativeActions.scroll("left", atTheStart))
     }
 
     @Test fun onlyAReportedDistanceInTheRightDirectionProvesAScroll() {

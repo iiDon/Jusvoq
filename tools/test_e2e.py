@@ -1132,3 +1132,27 @@ class AccessibilityAuditTest(unittest.TestCase):
         self.assertEqual(a11y_audit.audit(tree((root, [field])), 3, rtl=False)["labels"], [(100, 600, 1100, 824)])
         field["hint"] = "Name"
         self.assertEqual(a11y_audit.audit(tree((root, [field])), 3, rtl=False)["labels"], [])
+
+
+class HangUpSwitchTest(unittest.TestCase):
+    def test_app_switch_starts_before_the_screen_reply(self):
+        import threading
+        import read_only_e2e
+        events, switched = [], threading.Event()
+
+        async def end():
+            events.append("end")
+
+        async def observe():
+            # Waiting for the reply first would leave the switch unstarted here.
+            started = await asyncio.to_thread(switched.wait, 5)
+            events.append("reply")
+            return {"screen": started}
+
+        def switch():
+            events.append("switch")
+            switched.set()
+
+        seen = asyncio.run(read_only_e2e.end_while_switching(end, observe, switch))
+        self.assertEqual({"screen": True}, seen)
+        self.assertEqual(["end", "switch", "reply"], events)

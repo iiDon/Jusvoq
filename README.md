@@ -27,7 +27,7 @@ Jusvoq is a Kotlin voice assistant for Android 11 and newer. Start a call, leave
 
 1. Install the signed APK from [Releases](https://github.com/iiDon/Jusvoq/releases). Check the download against the attached SHA256SUMS.txt.
 2. Choose **Continue with ChatGPT** to use your ChatGPT plan without an API key, or **Connect a model** to enter your own provider key. Start with Gemini Live for native streaming voice. Provider availability, quotas and charges apply.
-3. Allow microphone access and enable the Jusvoq accessibility service if you trust it to read and operate your screen. Allow notifications for ongoing call controls. Android may restrict accessibility for sideloaded apps.
+3. Allow microphone access and enable the Jusvoq accessibility service if you trust it to read and operate your screen. The setup button opens the closest accessibility page your phone offers. If Jusvoq says screen access is on but not started, turn it off and on again there. Android may block accessibility for sideloaded apps; the setup screen shows how to allow it. Allow notifications for ongoing call controls.
 4. Start a call and try “Show me where to change screen timeout, without changing it.” In Guide mode you tap each step. With phone control enabled, Jusvoq can navigate to the setting and highlight it for you. End the session when finished.
 
 **Optional on Android 13 and later** · In Advanced settings, “Automatically allow notifications” applies to all profiles and is off by default. It lets Jusvoq approve a verified notification prompt when opening another app. Android may still require your tap if the dialog is hidden. This is separate from Jusvoq’s own call notifications. Turning the option off leaves existing grants in place. Manage them in Android Settings.
@@ -43,7 +43,7 @@ Both modes disable phone actions, drawing, screenshot sharing, contact lookup an
 
 ### Make it yours
 
-- Choose spoken replies, captions or silent operation. Silent mode still listens during the call.
+- Choose spoken replies, captions or silent operation. Over other apps, the assistant’s reply appears at the top under the call island. Your own words appear only in the conversation inside Jusvoq. Silent mode still listens during the call.
 - Use guidance to follow along or allow the assistant to operate controls. Switch drawing and screenshots off independently. The pointer shows where Jusvoq presses, types and scrolls. For Back, Home or opening an app it only gives a soft ring.
 - Save a built-in profile as a new one. Update your copy or save another variant. Credentials stay separate from profiles.
 - Choose Gemini, ChatGPT, OpenAI, Claude, Kimi, Qwen or a compatible HTTPS endpoint. Check the model ID, region and tool-calling support. Image input requires a vision-capable model. Chat models rely on Android speech services for voice interaction.
@@ -63,7 +63,7 @@ OpenAI receives your requests as text, visible screen text, tool results and, un
 
 Select a provider and tap **Change** beside a model to see options for that role. Jusvoq stores the list on your phone. Opening it sends no request to the provider, except for ChatGPT, where it asks OpenAI for the models in your plan. Check which models your account and region support. If your model is missing, choose **Advanced · Enter model ID** and enter the exact ID from your provider. For a custom endpoint, enter the ID directly.
 
-Builds after Alpha 28 start with Gemini Live 1 for calls and Gemini Helium for planning. Built-in profiles that still use the earlier defaults move to them once. Custom profiles keep their models, and Gemini 4 Live and Gemini 3.8 Flash stay in the list.
+Alpha 29 and later start with Gemini Live 1 for calls and Gemini Helium for planning. Built-in profiles that still use the earlier defaults move to them once. Custom profiles keep their models, and Gemini 4 Live and Gemini 3.8 Flash stay in the list.
 
 ### Quick commands
 
@@ -77,7 +77,7 @@ While the assistant is working, select **Stop task** to interrupt the current op
 
 ### Privacy and limits
 
-Accessibility is powerful. During a session, requests can include microphone audio or transcripts, visible text and controls, installed app labels, tool results and screenshots. **Disabling screenshots still allows accessibility text to reach the provider.** With models other than Gemini Live, your unfinished words and the current screen can reach the provider before you finish speaking, even if you then change your mind. One app only and Preview only sessions never do this. Optional contact lookups can expose matching details. Android speech services may process speech remotely. With models other than Gemini Live, Jusvoq tries offline recognition first. If the phone can't do that in your language, it uses the phone's default speech service or Google's, which can send your voice over the internet. Check your providers’ retention policies.
+Accessibility is powerful. During a session, requests can include microphone audio or transcripts, visible text and controls, installed app labels, tool results and screenshots. **Disabling screenshots still allows accessibility text to reach the provider.** With models other than Gemini Live, your unfinished words and the current screen can reach the provider before you finish speaking, even if you then change your mind. One app only and Preview only sessions never do this. Optional contact lookups can expose matching details. Android speech services may process speech remotely. With models other than Gemini Live, Jusvoq tries offline recognition first. If the phone can't do that in your language, it uses the phone's default speech service or Google's, which can send your voice over the internet. On Android 13 and later, Jusvoq keeps its own microphone open while you are not muted and passes sound to the speech service only around the moments someone speaks, if the service supports it. This avoids the repeated start and stop tones. The sound is held in memory for a few seconds and never saved. Check your providers’ retention policies.
 
 Keys, your ChatGPT sign-in and optional saved memories are encrypted using Android Keystore. Use a trusted endpoint and a limited key. Keep private screens closed and handle login yourself. Review every confirmation. The assistant can misinterpret a screen or miss a sensitive action. Avoid financial, medical and other high-impact tasks. Secure windows, custom controls and manufacturer settings can limit access.
 

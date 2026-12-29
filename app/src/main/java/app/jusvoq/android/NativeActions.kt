@@ -16,17 +16,17 @@ internal object NativeActions {
 
     /**
      * The best listed way to scroll, or null when only a swipe is left. Left and right name a side of the
-     * screen. "Forward" follows the reading order in some apps and the screen in others, so with right-to-left
-     * text it proves nothing about the side.
+     * screen, and "forward" never proves one: an Arabic row inside an English page runs the other way, and a list
+     * at its end stops offering the named side but still offers the way back.
      */
-    fun scroll(direction: String, rtl: Boolean, listed: Collection<Int>): Int? {
+    fun scroll(direction: String, listed: Collection<Int>): Int? {
         val forward = AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
         val backward = AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
         val wanted = when (direction) {
             "down" -> listOf(android.R.id.accessibilityActionScrollDown, android.R.id.accessibilityActionPageDown, forward)
             "up" -> listOf(android.R.id.accessibilityActionScrollUp, android.R.id.accessibilityActionPageUp, backward)
-            "right" -> listOfNotNull(android.R.id.accessibilityActionScrollRight, android.R.id.accessibilityActionPageRight, forward.takeIf { !rtl })
-            "left" -> listOfNotNull(android.R.id.accessibilityActionScrollLeft, android.R.id.accessibilityActionPageLeft, backward.takeIf { !rtl })
+            "right" -> listOf(android.R.id.accessibilityActionScrollRight, android.R.id.accessibilityActionPageRight)
+            "left" -> listOf(android.R.id.accessibilityActionScrollLeft, android.R.id.accessibilityActionPageLeft)
             else -> emptyList()
         }
         return wanted.firstOrNull { it in listed }

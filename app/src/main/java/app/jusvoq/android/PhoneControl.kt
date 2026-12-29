@@ -62,6 +62,7 @@ class PhoneControl : AccessibilityService() {
         LaunchWatch.current = launchWatch
         Call.update { it.copy(controlReady = true) }
         if (Call.active && !overlay.show()) CallService.overlayUnavailable()
+        AccessSetup.connected(this)
         // A lock and unlock may deliver no window event, so the screen broadcasts end ownership too.
         epochs.invalidate()
         androidx.core.content.ContextCompat.registerReceiver(
@@ -1032,7 +1033,7 @@ class PhoneControl : AccessibilityService() {
     private suspend fun scrollNatively(area: ScrollArea, dir: String): Boolean {
         val node = area.node ?: return false
         if (!node.refresh() || !node.isVisibleToUser) return false
-        val action = NativeActions.scroll(dir, rtl, node.actionList.map { it.id }) ?: return false
+        val action = NativeActions.scroll(dir, node.actionList.map { it.id }) ?: return false
         // One page at most, never a fling: every item is in view before or after it. Where the list can
         // move by a part of its size, sideways keeps the overlap a swipe has.
         val args = if (Build.VERSION.SDK_INT >= 35 && (dir == "left" || dir == "right") && node.isGranularScrollingSupported) {
@@ -1077,7 +1078,7 @@ class PhoneControl : AccessibilityService() {
         val front = rootInActiveWindow?.windowId ?: return rest
         val list = now.elements.filter {
             it.node.isScrollable && it.node.windowId == front && it.box.contains(w / 2, h / 2) && !ScreenReader.sideways(it.node) &&
-                NativeActions.scroll(dir, rtl, it.node.actionList.map { a -> a.id }) != null
+                NativeActions.scroll(dir, it.node.actionList.map { a -> a.id }) != null
         }.minByOrNull { it.box.width().toLong() * it.box.height() } ?: return rest
         return ScrollArea(list.box, list.node, rest.box)
     }
