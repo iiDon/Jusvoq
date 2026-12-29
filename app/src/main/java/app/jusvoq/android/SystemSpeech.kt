@@ -1,5 +1,6 @@
 package app.jusvoq.android
 
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.os.Build
@@ -7,6 +8,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.speech.RecognitionListener
+import android.speech.RecognitionService
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
@@ -30,14 +32,27 @@ internal class SystemSpeech(
         val cancel: () -> Unit = { main.removeCallbacks(task) }
         cancel
     }, onEarly, onEarlyDrop)
+
+    /** [offline] asks for offline recognition only, which fails when the phone has no offline data for the language. */
+    private class Recognizer(val offline: Boolean, val create: () -> SpeechRecognizer)
+
+    /** Offline first, then the phone's default service, then Google's. Other apps' recognizers are never picked. */
+    private val recognizers: List<Recognizer> = buildList {
+        if (Build.VERSION.SDK_INT >= 31 && SpeechRecognizer.isOnDeviceRecognitionAvailable(context))
+            add(Recognizer(true) { SpeechRecognizer.createOnDeviceSpeechRecognizer(context) })
+        if (SpeechRecognizer.isRecognitionAvailable(context)) {
+            if (isEmpty()) add(Recognizer(true) { SpeechRecognizer.createSpeechRecognizer(context) })
+            add(Recognizer(false) { SpeechRecognizer.createSpeechRecognizer(context) })
+        }
+        val services = context.packageManager.queryIntentServices(Intent(RecognitionService.SERVICE_INTERFACE), 0).map { it.serviceInfo }
+        for (name in GOOGLE) services.firstOrNull { it.packageName == name && it.exported }?.let { service ->
+            add(Recognizer(false) { SpeechRecognizer.createSpeechRecognizer(context, ComponentName(service.packageName, service.name)) })
+        }
+    }
+    private val ladder = RecognizerLadder(recognizers.size)
+    private var gaveUp = false
     private val cycles = RecognitionCycles<SpeechRecognizer>(
-        create = {
-            if (Build.VERSION.SDK_INT >= 31 && SpeechRecognizer.isOnDeviceRecognitionAvailable(context))
-                SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
-            else if (SpeechRecognizer.isRecognitionAvailable(context))
-                SpeechRecognizer.createSpeechRecognizer(context)
-            else null
-        },
+        create = { recognizers.getOrNull(ladder.step)?.create?.invoke() },
         destroy = SpeechRecognizer::destroy,
         now = android.os.SystemClock::elapsedRealtime,
         // Some recognizers deliver a final or error without onEndOfSpeech.
@@ -47,7 +62,6 @@ internal class SystemSpeech(
     private var closed = false
     private var muted = false
     private var ready = false
-    private var failures = 0
     private var generation = 0
     @Volatile var speaking = false
         private set
@@ -80,10 +94,10 @@ internal class SystemSpeech(
                     putExtra(RecognizerIntent.EXTRA_LANGUAGE, language.toLanguageTag())
                     putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                     putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-                    putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+                    putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, recognizers[ladder.step].offline)
                 })
             }
-        }.onFailure { cycles.interrupt(); unavailable() }
+        }.onFailure { failed(RecognizerLadder.NOT_STARTED) }
     }
 
     private fun restart(delay: Long = 350) {
@@ -94,7 +108,8 @@ internal class SystemSpeech(
     fun mute(value: Boolean) {
         if (muted == value || closed) return
         muted = value
-        if (value) pauseInput() else restart()
+        // Unmuting is also how the user asks for another try after speech input stopped.
+        if (value) pauseInput() else { ladder.reset(); restart() }
     }
 
     fun speak(text: String) {
@@ -131,8 +146,18 @@ internal class SystemSpeech(
         voice = null
     }
 
-    private fun unavailable() {
-        if (!closed) Call.update { it.copy(error = Said("Speech input unavailable. Type your request.", "الإملاء غير متاح. اكتب طلبك.")) }
+    /** The code tells which of Android's speech errors it was. It holds nothing about the user. */
+    private fun unavailable(error: Int) {
+        if (closed) return
+        gaveUp = true
+        Call.update { it.copy(error = Said("Speech input unavailable (code $error). Type your request, or mute and unmute to try again.",
+            "الإملاء غير متاح (رمز $error). اكتب طلبك، أو اكتم الميكروفون وشغّله للمحاولة مرة ثانية.")) }
+    }
+
+    private fun understood() {
+        ladder.reset()
+        if (gaveUp) Call.update { it.copy(error = Said.NONE) }
+        gaveUp = false
     }
 
     private fun first(bundle: Bundle?) =
@@ -152,11 +177,19 @@ internal class SystemSpeech(
         restart()
     }
 
-    private fun handleError(error: Int) {
+    private fun failed(error: Int) {
         if (closed || muted || speaking) return
-        if (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) failures = 0
-        else failures++
-        if (failures >= 3) unavailable() else restart(400L shl failures)
+        when (val next = ladder.after(error)) {
+            is RecognizerLadder.Next.Again -> restart(next.delay)
+            RecognizerLadder.Next.Switch -> {
+                cycles.interrupt()
+                restart(0)
+            }
+            RecognizerLadder.Next.GiveUp -> {
+                cycles.interrupt()
+                unavailable(error)
+            }
+        }
     }
 
     private inner class Listener(private val cycle: SpeechDraft) : RecognitionListener {
@@ -172,14 +205,14 @@ internal class SystemSpeech(
             if (!route.result(first(results))) return
             // The final words have taken over a matching early request by now. Any other one is wrong.
             cue.discard()
-            failures = 0
+            understood()
             restart()
         }
 
         override fun onError(error: Int) {
             if (!route.error()) return
             cue.discard()
-            handleError(error)
+            failed(error)
         }
         override fun onReadyForSpeech(params: Bundle?) = Unit
         override fun onBeginningOfSpeech() = Unit
@@ -190,5 +223,8 @@ internal class SystemSpeech(
             if (route.hears()) cue.speechEnded()
         }
         override fun onEvent(eventType: Int, params: Bundle?) = Unit
+    }
+    private companion object {
+        val GOOGLE = listOf("com.google.android.googlequicksearchbox", "com.google.android.tts")
     }
 }
