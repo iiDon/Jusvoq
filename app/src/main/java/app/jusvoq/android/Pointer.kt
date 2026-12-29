@@ -25,6 +25,7 @@ import kotlin.math.sin
  * There is one pointer for the whole call: it waits where it stopped and goes on from there.
  */
 class Pointer(private val d: Float) {
+    private var home = false // resting where it first appeared
     private var x = -1f
     private var y = -1f
     private var sx = 0f
@@ -44,6 +45,7 @@ class Pointer(private val d: Float) {
     private var drawing = false
     private var shown = 0L // when it last became visible
     private var away = true // faded out, but still remembers its place
+    val visible get() = x >= 0 && !away
 
     // A short arrowhead with soft corners, tip at 0,0, in dp.
     private val shape = PathParser.createPathFromPathData("M27 42 Q20 20 42 27 L176 73 C200 81 189 116 164 109 L107 92 Q86 86 92 107 L109 164 C116 189 81 200 73 176 Z").apply {
@@ -77,6 +79,7 @@ class Pointer(private val d: Float) {
 
     /** Never fly from or ripple around a point in the previous display geometry. */
     internal fun reset() {
+        home = false
         x = -1f
         y = -1f
         time = 0L
@@ -91,13 +94,16 @@ class Pointer(private val d: Float) {
      * pointer where it already is. It never moves to an icon and never does the small push of a tap.
      */
     fun pulse(homeX: Float, homeY: Float) {
-        if (x < 0) { x = homeX; y = homeY }
+        if (x < 0) { x = homeX; y = homeY; home = true }
         val now = SystemClock.uptimeMillis()
         drawing = false
         wave.startFlight()
         wave.land(now)
         wake(now)
     }
+
+    /** The island opened or closed: a pointer that never had a target moves along, so it keeps clear of the reply. */
+    fun rest(homeX: Float, homeY: Float) { if (home) { x = homeX; y = homeY } }
 
     /** The first flight in this viewport comes out of the island at [fromX], [fromY]. */
     fun fly(tx: Float, ty: Float, fromX: Float, fromY: Float) {
@@ -131,6 +137,7 @@ class Pointer(private val d: Float) {
 
     /** Follows the tip of a line that is being drawn. */
     fun hold(tx: Float, ty: Float) {
+        home = false
         if (x < 0) { x = tx; y = ty }
         x += (tx - x) * 0.6f
         y += (ty - y) * 0.6f
@@ -146,6 +153,7 @@ class Pointer(private val d: Float) {
     }
 
     private fun begin(tx: Float, ty: Float, now: Long) {
+        home = false
         sx = x
         sy = y
         ex = tx
@@ -266,8 +274,8 @@ class Pointer(private val d: Float) {
     internal companion object {
         /** Given as both coordinates for an action that has no place on the screen. */
         const val NOWHERE = -1
-        /** Where it first appears without a target: below the island and a caption of three lines, to cover neither. */
-        const val HOME_DP = 190f
+        /** Where it first appears without a target, below the island: past a caption of three lines, to cover neither. */
+        const val HOME_DP = 135f
         private const val REST = 20_000L
         private const val DRAW_REST = 120L
         private const val JOIN = 0.35f
