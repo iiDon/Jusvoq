@@ -214,6 +214,7 @@ private fun Home(state: CallState, server: String?, resumes: Int, p: Prefs, lang
     val profile = remember(refresh) { Profile.current(p) }
     val plan by p.chatGpt.state.collectAsState()
     val onPlan = profile.provider == CHATGPT
+    val longTasks = !readOnly && profile.longTasksOnChatGpt
     val key = if (onPlan) server != null || plan.status == PlanStatus.Ready
         else remember(refresh, server) { server != null || p.providerKey.isNotEmpty() }
     fun usePlan() {
@@ -231,7 +232,7 @@ private fun Home(state: CallState, server: String?, resumes: Int, p: Prefs, lang
         }
     }
     var welcomed by remember { mutableStateOf(p.planWelcomed) }
-    if (onPlan && plan.status == PlanStatus.Ready && !welcomed) PlanWelcome {
+    if ((onPlan || longTasks) && plan.status == PlanStatus.Ready && !welcomed) PlanWelcome(longTasks) {
         welcomed = true
         p.planWelcomed = true
     }
@@ -325,6 +326,7 @@ private fun Home(state: CallState, server: String?, resumes: Int, p: Prefs, lang
             if (ready) {
                 ProfileCard(profile, preview, restrictedPackage) { profiles = true }
                 if (onPlan) plan.problem.let { if (it == null) PlanInUse() else PlanNotice(it, plan.detail) }
+                else if (longTasks) LongTasksPlan(plan)
             } else {
                 Surface(shape = RoundedCornerShape(28.dp), color = colors.surface,
                     border = BorderStroke(1.dp, colors.outlineVariant)) {
@@ -701,6 +703,9 @@ private fun Session(s: CallState, p: Prefs) {
                 val plan by p.chatGpt.state.collectAsState()
                 val problem = plan.problem
                 if (problem != null) PlanNotice(problem, plan.detail) else if (!compact) PlanInUse()
+            } else if (remember { p.longTasksOnChatGpt }) {
+                val plan by p.chatGpt.state.collectAsState()
+                LongTasksPlan(plan, compact)
             }
             TextField(draft, { draft = it }, Modifier.fillMaxWidth(), maxLines = if (compact) 1 else 3,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),

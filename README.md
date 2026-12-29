@@ -59,6 +59,12 @@ Jusvoq supports OpenAI’s [Sign in with ChatGPT](https://developers.openai.com/
 
 OpenAI receives your requests as text, visible screen text, tool results and, unless you turn them off, screenshots. No audio goes to OpenAI: Android speech services turn your voice into text. Jusvoq asks OpenAI not to store responses. It cannot read your ChatGPT conversations. Your sign-in is encrypted on your phone, left out of backups and sent only to OpenAI. Signing out also cancels it at OpenAI, and Jusvoq tells you if that could not be confirmed.
 
+#### Keep Gemini's voice and plan long tasks with ChatGPT
+
+This is optional and off by default. In a Gemini Live profile, open **Settings → Advanced settings → Long tasks** and choose **Your ChatGPT plan**, then a planner model from your account. Gemini stays the voice of the call and does short steps itself. It hands tasks of about three or more steps, or ones that need reading and comparing, to ChatGPT. You can keep talking while a task runs. Saying “stop”, starting a correction, talking over the assistant, touching the screen or hanging up stops the task.
+
+**With this on, both companies receive data.** Google receives the call as before. During each long task OpenAI also receives the task, up to four of your most recent requests in the call as text, installed app names, visible screen text and, unless you turn them off, screenshots. OpenAI gets no audio. If your plan is signed out, over its limit or offline, the assistant tells you and may do the task itself. Jusvoq shows the reason and does not switch planners by itself. **Preview only** and **One app only** sessions never hand over tasks.
+
 ### Choose a model
 
 Select a provider and tap **Change** beside a model to see options for that role. Jusvoq stores the list on your phone. Opening it sends no request to the provider, except for ChatGPT, where it asks OpenAI for the models in your plan. Check which models your account and region support. If your model is missing, choose **Advanced · Enter model ID** and enter the exact ID from your provider. For a custom endpoint, enter the ID directly.

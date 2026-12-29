@@ -51,12 +51,13 @@ internal fun ChatGptButton(label: String, click: () -> Unit) {
 
 /** Says that requests use the plan, with the way to manage it. Wraps under large text. */
 @Composable
-internal fun PlanInUse() {
+internal fun PlanInUse(longTasks: Boolean = false) {
     val ctx = LocalContext.current
     FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), itemVerticalAlignment = Alignment.CenterVertically) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             ChatGptLogo(18.dp, colors.onSurface)
-            Text(tr("Using ChatGPT plan", "يستخدم اشتراك ChatGPT"), style = MaterialTheme.typography.bodyMedium)
+            Text(if (longTasks) tr("Long tasks use your ChatGPT plan", "المهام الطويلة تستخدم اشتراكك في ChatGPT")
+                else tr("Using ChatGPT plan", "يستخدم اشتراك ChatGPT"), style = MaterialTheme.typography.bodyMedium)
         }
         CardAction({ ctx.openUsage() }) { Text(tr("Manage usage", "إدارة الاستخدام")) }
     }
@@ -81,9 +82,16 @@ internal fun PlanNotice(problem: PlanProblem, detail: String) {
     }
 }
 
+/** The plan during a Gemini call that hands long tasks to it: what is wrong with it, or that it is in use. */
+@Composable
+internal fun LongTasksPlan(state: PlanState, compact: Boolean = false) {
+    val problem = state.problem ?: PlanProblem.SignInAgain.takeIf { state.status == PlanStatus.SignedOut || state.status == PlanStatus.NotAllowed }
+    if (problem != null) PlanNotice(problem, state.detail) else if (!compact) PlanInUse(longTasks = true)
+}
+
 /** Connecting, using and leaving a ChatGPT plan. [use] is offered when signed in but not yet chosen for calls. */
 @Composable
-internal fun ChatGptConnection(p: Prefs, begin: () -> Unit = {}, use: (() -> Unit)? = null) {
+internal fun ChatGptConnection(p: Prefs, begin: () -> Unit = {}, longTasks: Boolean = false, use: (() -> Unit)? = null) {
     val ctx = LocalContext.current
     val session = p.chatGpt
     val state by session.state.collectAsState()
@@ -113,7 +121,7 @@ internal fun ChatGptConnection(p: Prefs, begin: () -> Unit = {}, use: (() -> Uni
                     Note(tr("You're signed in to ChatGPT.", "أنت مسجّل الدخول في ChatGPT."))
                     ChatGptButton(tr("Use your ChatGPT plan", "استخدم اشتراكك في ChatGPT"), use)
                 } else {
-                    PlanInUse()
+                    PlanInUse(longTasks)
                     if (state.email.isNotEmpty()) Note(displayIdentifier(state.email))
                     CardAction({ session.signOut() }) { Text(tr("Sign out of ChatGPT", "تسجيل الخروج من ChatGPT")) }
                 }
@@ -132,12 +140,14 @@ private fun Progress(label: String) = Row(Modifier.fillMaxWidth().padding(vertic
 
 /** Shown once, after the first sign-in that really uses the plan. */
 @Composable
-internal fun PlanWelcome(close: () -> Unit) {
+internal fun PlanWelcome(longTasks: Boolean, close: () -> Unit) {
     val ctx = LocalContext.current
     AlertDialog(onDismissRequest = close, modifier = readingOrder, icon = { ChatGptLogo(32.dp, colors.onSurface) },
         title = { Text(tr("You're using your ChatGPT plan", "أنت تستخدم اشتراكك في ChatGPT"), textAlign = TextAlign.Center) },
         text = {
-            Text(tr("Jusvoq's requests now use your ChatGPT plan. You can manage usage in ChatGPT settings.",
+            Text(if (longTasks) tr("Long tasks in your Gemini calls now use your ChatGPT plan. You can manage usage in ChatGPT settings.",
+                "تستخدم المهام الطويلة في مكالمات Gemini الآن اشتراكك في ChatGPT. تقدر تدير الاستخدام من إعدادات ChatGPT.")
+                else tr("Jusvoq's requests now use your ChatGPT plan. You can manage usage in ChatGPT settings.",
                 "تستخدم طلبات Jusvoq الآن اشتراكك في ChatGPT. تقدر تدير الاستخدام من إعدادات ChatGPT."),
                 Modifier.verticalScroll(rememberScrollState()))
         },

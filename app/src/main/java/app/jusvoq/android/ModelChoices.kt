@@ -29,18 +29,22 @@ internal fun Profile.service(): ProviderPreset = when {
 internal enum class ModelRole(val english: String, val arabic: String) {
     Live("Live model", "نموذج المكالمة المباشرة"),
     Planner("Planner model", "نموذج التخطيط"),
-    Fast("Fast model", "النموذج السريع");
+    Fast("Fast model", "النموذج السريع"),
+    /** The ChatGPT model that plans long tasks during a Gemini Live call. */
+    LongTasks("ChatGPT planner model", "نموذج التخطيط من ChatGPT");
 
     fun current(profile: Profile) = when (this) {
         Live -> profile.model
         Planner -> profile.planner
         Fast -> profile.fast
+        LongTasks -> profile.longTaskModel
     }
 
     fun select(profile: Profile, id: String) = when (this) {
         Live -> profile.copy(model = id)
         Planner -> profile.copy(planner = id)
         Fast -> profile.copy(fast = id)
+        LongTasks -> profile.copy(longTaskModel = id)
     }
 }
 
@@ -66,6 +70,7 @@ internal fun ProviderPreset.choices(role: ModelRole): List<ModelChoice> {
             ModelRole.Live -> live
             ModelRole.Planner -> listOf(helium, flash, lite)
             ModelRole.Fast -> listOf(lite, flash)
+            ModelRole.LongTasks -> emptyList()
         }
         ProviderPreset.OpenAI -> listOf(
             ModelChoice(planner, "GPT-6.1 Terra"),
@@ -94,10 +99,12 @@ internal fun ProviderPreset.choices(role: ModelRole): List<ModelChoice> {
  * The preferred order is speed first, because a person is waiting on the call.
  */
 internal fun Profile.withAvailableDefaults(models: List<ModelChoice>): Profile {
-    if (provider != CHATGPT || models.isEmpty()) return this
+    if ((provider != CHATGPT && !longTasksOnChatGpt) || models.isEmpty()) return this
     val ids = models.map { it.id }
     fun pick(vararg wanted: String) = wanted.firstOrNull { it in ids } ?: ids.first()
     val service = ProviderPreset.ChatGPT
+    if (provider != CHATGPT) return if (longTaskModel != service.planner) this
+        else copy(longTaskModel = pick(service.planner, "gpt-6.2-sol", "gpt-6.1-sol"))
     return copy(
         planner = if (planner == service.planner) pick(service.planner, "gpt-6.2-sol", "gpt-6.1-sol") else planner,
         fast = if (fast == service.fast) pick(service.fast, service.planner, "gpt-6.2-sol", "gpt-6.1-sol") else fast,

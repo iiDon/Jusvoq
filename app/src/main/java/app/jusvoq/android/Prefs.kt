@@ -99,6 +99,16 @@ class Prefs(context: Context) {
     var textMode: Boolean
         get() = p.getBoolean("text", false)
         set(v) = p.edit { putBoolean("text", v) }
+    /** Who plans long tasks during a Gemini Live call. */
+    var longTasks: LongTasks
+        get() = LongTasks.from(p.getString("longTasks", null))
+        set(v) = p.edit { putString("longTasks", v.saved) }
+    var longTaskModel: String
+        get() = p.getString("longTaskModel", null) ?: ProviderPreset.ChatGPT.planner
+        set(v) = p.edit { putString("longTaskModel", v.trim().ifEmpty { ProviderPreset.ChatGPT.planner }) }
+
+    /** Preview and one-app sessions never delegate, so they never reach OpenAI this way. */
+    internal val longTasksOnChatGpt get() = !preview && restrictedPackage == null && Profile.current(this).longTasksOnChatGpt
     var speaker: Boolean
         get() = p.getBoolean("speaker", true)
         set(v) = p.edit { putBoolean("speaker", v) }

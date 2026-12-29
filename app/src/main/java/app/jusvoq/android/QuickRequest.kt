@@ -70,6 +70,14 @@ internal object QuickRequest {
         }
     }
 
+    // While a delegated task runs, a sentence that starts like this ends it. The live model decides what comes next.
+    private val interruption = Regex(
+        """^(?:(?:please |لو سمحت )?(?:stop|cancel|توقف|وقف|اوقف|الغ|الغي|لا تكمل|خلاص وقف)|""" +
+            """(?:(?:no|actually|wait|لا|لحظة)$pauseSeparator)?(?:i meant?|قصدي|اقصد))(?=$|[ .…,،!?؟])|""" +
+            """^(?:no|لا) ?[,،]|^(?:wait|hold on|لحظة|اصبر|استنى|خلاص)[.…,،]*$"""
+    )
+    fun interrupts(text: String) = interruption.containsMatchIn(normalized(text))
+
     fun followUp(text: String) = Match.from(text).repeat
     fun stop(text: String) = Match.from(text).stop
     fun command(text: String, guide: Boolean): String? = if (guide) null else Match.from(text).command

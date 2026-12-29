@@ -19,8 +19,13 @@ data class Profile(
     val fast: String = Prefs.DEFAULT_FAST,
     val text: Boolean = false,
     val vision: Boolean = true,
+    val longTasks: LongTasks = LongTasks.Gemini,
+    val longTaskModel: String = ProviderPreset.ChatGPT.planner,
 ) {
     val custom get() = name.isNotEmpty()
+
+    /** Guide profiles have no tasks to hand over, and only Gemini Live hands them over. */
+    val longTasksOnChatGpt get() = provider == "gemini" && !text && !guide && longTasks == LongTasks.ChatGpt
 
     fun applyTo(prefs: Prefs) = with(prefs) {
         activeProfile = id
@@ -36,12 +41,15 @@ data class Profile(
         fastModel = fast
         vision = this@Profile.vision
         textMode = text || provider != "gemini"
+        longTasks = this@Profile.longTasks
+        longTaskModel = this@Profile.longTaskModel
     }
 
     fun toJson(): JSONObject = JSONObject().put("id", id).put("name", name)
         .put("guide", guide).put("drawing", drawing).put("reply", reply.name)
         .put("deep", deep).put("provider", provider).put("endpoint", endpoint)
         .put("model", model).put("planner", planner).put("fast", fast).put("text", text).put("vision", vision)
+        .put("longTasks", longTasks.saved).put("longTaskModel", longTaskModel)
 
     companion object {
         fun fromJson(json: JSONObject) = with(json) {
@@ -49,7 +57,8 @@ data class Profile(
                 getString("id"), getString("name"), getBoolean("guide"), getBoolean("drawing"),
                 Reply.valueOf(getString("reply")), getBoolean("deep"), getString("provider"),
                 getString("endpoint"), getString("model"), getString("planner"), getString("fast"),
-                getBoolean("text"), optBoolean("vision", true)
+                getBoolean("text"), optBoolean("vision", true),
+                LongTasks.from(optString("longTasks")), optString("longTaskModel").ifBlank { ProviderPreset.ChatGPT.planner }
             )
         }
 
@@ -60,7 +69,8 @@ data class Profile(
                     silent -> Reply.Silent
                     quiet -> Reply.Captions
                     else -> Reply.Voice
-                }, deepThinking, provider, endpoint, model, plannerModel, fastModel, textMode, vision
+                }, deepThinking, provider, endpoint, model, plannerModel, fastModel, textMode, vision,
+                longTasks, longTaskModel
             )
         }
     }

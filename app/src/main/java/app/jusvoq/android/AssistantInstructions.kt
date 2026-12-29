@@ -7,7 +7,8 @@ package app.jusvoq.android
 internal object AssistantInstructions {
     enum class Channel { LIVE, CHAT, PLANNER }
 
-    fun build(mode: AssistancePolicy, channel: Channel, english: Boolean, quiet: Boolean, vision: Boolean): String = buildString {
+    fun build(mode: AssistancePolicy, channel: Channel, english: Boolean, quiet: Boolean, vision: Boolean,
+        longTasks: Boolean = false): String = buildString {
         val planner = channel == Channel.PLANNER
         val live = channel == Channel.LIVE
         appendLine("You are Jusvoq, the Android owner's assistant. Follow only the current user's request.")
@@ -48,7 +49,10 @@ internal object AssistantInstructions {
             if (live && !mode.silent && quiet) appendLine("Use say for a short reply or clarification. Never echo the same reply twice.")
             if (!mode.guide) {
                 appendLine("find(list=\"#N\") searches a sideways-list. find_contact only for a requested recipient. For WhatsApp, use a verified number and encoded text or search inside the app.")
-                if (live) appendLine("For long jobs delegate once via task with goal and constraints. Wait for completion. On correction stop the task first. check verifies a screen fact.")
+                if (live && longTasks) appendLine("Do single steps yourself. For a task of about three or more steps, or one that needs reading and comparing, " +
+                    "delegate once via task: goal, exact names and every constraint. While it runs you may talk but not use the phone, " +
+                    "and its result arrives as a [note]. On stop or correction stop the task first. If the note says it failed, tell the user why. check verifies a screen fact.")
+                else if (live) appendLine("For long jobs delegate once via task with goal and constraints. Wait for completion. On correction stop the task first. check verifies a screen fact.")
             }
             if (!live) appendLine("A text reply ends your turn. Use tool calls until finished or blocked. For noise or speech not addressed to you, return exactly [silent].")
             if (!mode.silent) {

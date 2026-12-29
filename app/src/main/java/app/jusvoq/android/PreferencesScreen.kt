@@ -288,13 +288,14 @@ internal fun PreferencesScreen(p: Prefs, close: () -> Unit) {
     val plan by p.chatGpt.state.collectAsState()
     val planModels by p.chatGpt.models.collectAsState()
     // The account's list can arrive after ChatGPT was chosen.
-    LaunchedEffect(provider, planModels) { profile = profile.withAvailableDefaults(planModels) }
+    LaunchedEffect(provider, planModels, profile.longTasksOnChatGpt) { profile = profile.withAvailableDefaults(planModels) }
 
     fun save(next: Profile) {
         if (!valid || Call.active) return
         runCatching {
             if (forgetKey || key.isNotBlank()) p.setKeyFor(provider, url, key)
-            val clean = next.copy(endpoint = url, planner = next.planner.trim(), model = next.model.trim(), fast = next.fast.trim())
+            val clean = next.copy(endpoint = url, planner = next.planner.trim(), model = next.model.trim(), fast = next.fast.trim(),
+                longTaskModel = next.longTaskModel.trim())
             if (clean.custom) p.saveProfiles(p.customProfiles().filterNot { it.id == clean.id } + clean)
             clean.applyTo(p)
             p.remember = rememberCalls
@@ -451,6 +452,9 @@ internal fun PreferencesScreen(p: Prefs, close: () -> Unit) {
                     if (!profile.text) ModelPicker(p, service, ModelRole.Planner, profile) { profile = it }
                     ModelPicker(p, service, ModelRole.Fast, profile) { profile = it }
                     if (!profile.text) Toggle(tr("Deep thinking", "تفكير أعمق"), tr("Can increase latency.", "قد يطيل وقت الاستجابة."), profile.deep) { profile = profile.copy(deep = it) }
+                }
+                if (gemini && !profile.text && !profile.guide && !readOnly) Group(tr("Long tasks", "المهام الطويلة")) {
+                    LongTasksPicker(p, plan.status == PlanStatus.Ready, profile) { profile = it }
                 }
                 Group(tr("Privacy and memory", "الخصوصية والذاكرة")) {
                     if (!readOnly) Toggle(tr("Send screenshots", "إرسال صور الشاشة"), tr("Turn off for text-only models. Screen text is still sent.", "أوقفه للنماذج النصية. سيستمر إرسال نص الشاشة."), profile.vision) { profile = profile.copy(vision = it) }
@@ -701,6 +705,25 @@ private fun ReplyPicker(selected: Reply, choose: (Reply) -> Unit) {
             }
         }
     }
+}
+
+/** Who plans long tasks in a Gemini Live call. ChatGPT can be chosen only while signed in. */
+@Composable
+private fun LongTasksPicker(p: Prefs, signedIn: Boolean, profile: Profile, change: (Profile) -> Unit) {
+    val onPlan = profile.longTasks == LongTasks.ChatGpt
+    Note(tr("Gemini stays the voice of the call and does short steps itself. Choose who plans tasks with several steps.",
+        "يبقى Gemini صوت المكالمة وينفّذ الخطوات القصيرة بنفسه. اختر من يخطط للمهام متعددة الخطوات."))
+    // A saved choice stays visible after signing out, so it can be changed back.
+    if (signedIn || onPlan) Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Choice("Gemini", tr("Default", "الافتراضي"), !onPlan) { change(profile.copy(longTasks = LongTasks.Gemini)) }
+        Choice(tr("Your ChatGPT plan", "اشتراكك في ChatGPT"), tr("Counts toward your plan or credits.", "يُحسب من اشتراكك أو رصيدك."), onPlan) {
+            if (signedIn) change(profile.copy(longTasks = LongTasks.ChatGpt))
+        }
+    }
+    if (onPlan) ModelPicker(p, ProviderPreset.ChatGPT, ModelRole.LongTasks, profile, change)
+    if (onPlan || !signedIn) ChatGptConnection(p, longTasks = true)
+    Note(tr("With ChatGPT, OpenAI also receives each long task, your recent words as text, app names, visible screen text and, if screenshots are on, pictures of the screen. It gets no audio. Google receives the call as before. Preview and one-app sessions never do this.",
+        "مع ChatGPT، تستقبل OpenAI أيضًا كل مهمة طويلة وكلامك الأخير كنص وأسماء التطبيقات والنص الظاهر على الشاشة، وصور الشاشة إذا كانت مفعّلة. ما يصلها أي صوت. وتستقبل Google المكالمة كالمعتاد. ما يحدث هذا أبدًا في جلسات المعاينة أو التطبيق الواحد."))
 }
 
 @Composable
