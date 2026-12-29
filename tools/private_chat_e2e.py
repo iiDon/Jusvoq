@@ -156,20 +156,96 @@ def stale_tool_after_return(server, pid, name):
     assert replies(pid) == count + 1, "fresh request did not reach the restored screen"
 
 
-def scheduled_end(server, pid, switch):
-    """Only an uninterrupted window should allow an accepted hang-up to run."""
+HANG_UP_DELAY = .3  # CallService.deferEnd waits this long after a chat's hang-up request.
+NOTICE = .3  # Accessibility tells the app about a new window 20 to 240 ms after it has the focus.
+END_TRIALS = 12
+
+
+def device_events(since):
+    """When the reply was accepted, the other app got the focus and the call stopped, on the device's own clock."""
+    lines = adb("logcat", "-b", "main,system,events", "-d", "-v", "epoch", "-T", since).decode("utf-8", "replace").splitlines()
+
+    def first(pattern):
+        return next((float(line.split()[0]) for line in lines if re.search(pattern, line)), None)
+
+    return {"reply": first(r"JusvoqPrivateFixture.*\breply\b"), "front": first(r"input_focus.*Focus entering \S+ app\.jusvoq\.fixture/"),
+            "stop": first(r"am_foreground_service_stop.*app\.jusvoq\.android\.debug/app\.jusvoq\.android\.CallService")}
+
+
+def judge_end(events, active):
+    """Score one trial by the order of its events, never by how long they took.
+
+    valid: the hang-up was accepted, the other app came to the front and the call goes on.
+    failed: the other app was in front long enough to be noticed before the app could decide, and it still hung up.
+    early, late, close: the switch missed the moment, so the trial says nothing. "close" is a hang-up around the time
+    the app was told about the new window. An app that never notices ends every trial, and then none is valid.
+    """
+    reply, front, stop = events["reply"], events["front"], events["stop"]
+    if reply is None:
+        return "early" if active else "failed"
+    if active:
+        return "valid" if front is not None else "late"
+    if front is None or stop is not None and front > stop:
+        return "late"
+    return "failed" if front + NOTICE < reply + HANG_UP_DELAY else "close"
+
+
+def ask_to_end(server):
+    """Start a visible turn whose answer will be a reply with a hang-up."""
     settings()
-    count = replies(pid)
     wait_for_windows()
     adb("shell", "am", "broadcast", "-a", "app.jusvoq.android.ASK", "-p", APP,
         "--es", "text", "fixtureDelayedEnd")
     payload, release, sent = server.calls.get(timeout=12)
-    try:
-        inspect(payload, visible=True)
-    finally:
+    inspect(payload, visible=True)
+
+    def answer():
         release.put([{"text": "Synthetic reply"},
                      {"functionCall": {"id": "scheduled", "name": "end_call", "args": {}}}])
-    assert sent.wait(4), "end response was not delivered"
+        assert sent.wait(4), "end response was not delivered"
+    return answer
+
+
+def stale_end(server, pid):
+    """An accepted hang-up must not run once another app is in front.
+
+    The switch starts [lead] seconds before the answer. How long it takes depends on the computer, so the lead
+    follows the last trial until the new app arrives between the accepted answer and the hang-up.
+    """
+    tally, lead = {}, .2
+    for _ in range(END_TRIALS):
+        answer = ask_to_end(server)
+        since = adb("shell", "date", "+%s.%3N").decode().strip()
+        switch = threading.Thread(target=adb, args=("shell", "am", "start", "-W", "-n",
+                                                    "app.jusvoq.fixture/app.jusvoq.fixture.SideTest"))
+        switch.start()
+        time.sleep(lead)
+        answer()
+        switch.join()
+        wait_for_focus(b"app.jusvoq.fixture/")
+        time.sleep(1.5)  # Past the hang-up delay, also on a slow emulator.
+        result = judge_end(device_events(since), call_active())
+        tally[result] = tally.get(result, 0) + 1
+        assert server.calls.empty(), "unexpected follow-up"
+        assert result != "failed", f"stale end closed call {tally}"
+        if result == "valid":
+            break
+        lead = max(0, lead - .07) if result == "early" else lead + .05
+        if not call_active():
+            open_call()
+    print("stale hang-up trials:", tally, flush=True)
+    assert tally.get("valid"), f"no trial with the switch at the right moment {tally}"
+    assert adb("shell", "pidof", APP).decode().strip() == pid
+    count = replies(pid)
+    settings()
+    probe(server, "fixtureStillActive", visible=True)
+    assert replies(pid) == count + 1, "fresh request failed after window change"
+
+
+def scheduled_end(server, pid):
+    """An uninterrupted window allows an accepted hang-up to run."""
+    count = replies(pid)
+    ask_to_end(server)()
     # Chat publishes the accompanying reply only after posting the delayed hang-up.
     deadline = time.monotonic() + 1
     while time.monotonic() < deadline:
@@ -178,19 +254,10 @@ def scheduled_end(server, pid, switch):
         time.sleep(.01)
     else:
         raise AssertionError("end response was not accepted")
-    if not switch:
-        time.sleep(1)
-        services = adb("shell", "dumpsys", "activity", "services", APP)
-        assert services and b".CallService" not in services, "valid end did not close call"
-        assert server.calls.empty()
-        return
-    adb("shell", "am", "start", "-W", "-n", "app.jusvoq.fixture/app.jusvoq.fixture.SideTest")
-    wait_for_focus(b"app.jusvoq.fixture/")
-    assert server.calls.empty(), "unexpected follow-up"
-    assert b".CallService" in adb("shell", "dumpsys", "activity", "services", APP), "stale end closed call"
-    settings()
-    probe(server, "fixtureStillActive", visible=True)
-    assert replies(pid) == count + 2, "fresh request failed after window change"
+    time.sleep(1)
+    services = adb("shell", "dumpsys", "activity", "services", APP)
+    assert services and b".CallService" not in services, "valid end did not close call"
+    assert server.calls.empty()
 
 
 def stale_receipt_retry(server, pid):
@@ -597,12 +664,16 @@ def sleep_boundary(server, pid):
     assert replies(pid) == count + 1 and server.calls.empty(), "unexpected response after wake"
 
 
-def exercise(server, keyboard, keyguard=False, dropped=None):
+def open_call():
     adb("shell", "am", "start", "-W", "-n", APP + "/app.jusvoq.android.MainActivity",
         "--es", "ws", "ws://127.0.0.1:8765/chat")
     time.sleep(3)
     start_call()
     time.sleep(2)
+
+
+def exercise(server, keyboard, keyguard=False, dropped=None):
+    open_call()
     pid = adb("shell", "pidof", APP).decode().strip()
     assert pid.isdigit(), "debug app unavailable"
     if keyboard:
@@ -647,8 +718,8 @@ def exercise(server, keyboard, keyguard=False, dropped=None):
     for name in ("screen", "end_call"):
         stale_tool_after_return(server, pid, name)
     stale_receipt_retry(server, pid)
-    scheduled_end(server, pid, switch=True)
-    scheduled_end(server, pid, switch=False)
+    stale_end(server, pid)
+    scheduled_end(server, pid)
     assert adb("shell", "pidof", APP).decode().strip() == pid
 
 
