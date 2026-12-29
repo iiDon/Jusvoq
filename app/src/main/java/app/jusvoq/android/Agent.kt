@@ -120,6 +120,11 @@ internal class Agent(
         }
     }
 
+    private val facts = DeviceFacts(context)
+
+    override fun answer(question: PhoneQuestion, english: Boolean) =
+        if (readOnly) null else InstantAnswer.say(question, facts, english)
+
     private val timings = if (BuildConfig.DEBUG) ToolTimings() else null
 
     override suspend fun run(call: ToolCall): JSONObject =

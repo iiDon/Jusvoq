@@ -14,6 +14,9 @@ internal class SpeechDraft(private val now: () -> Long) {
         val unfinished: Boolean
         val repeat: Boolean
         val command: String?
+        /** Something the phone answers itself. It changes nothing, so it is separate from [command]. */
+        val question: PhoneQuestion?
+        val pausedQuestion: Boolean
 
         init {
             val match = QuickRequest.Match.from(text, apps)
@@ -21,6 +24,8 @@ internal class SpeechDraft(private val now: () -> Long) {
             unfinished = match.unfinished
             repeat = match.repeat
             command = match.command
+            question = match.question
+            pausedQuestion = match.pausedQuestion
         }
 
         /** The same words, now also compared with the installed apps. Nothing already recognized changes. */
@@ -44,7 +49,7 @@ internal class SpeechDraft(private val now: () -> Long) {
     fun partial(text: String?) {
         if (ended || pending?.text == text) return
         pending = text?.takeIf { it.length <= 128 && it.isNotBlank() }?.let(::Prepared)
-            ?.takeIf { it.stop || it.repeat || it.command != null }
+            ?.takeIf { it.stop || it.repeat || it.command != null || it.question != null }
     }
 
     @Synchronized

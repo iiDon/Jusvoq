@@ -38,17 +38,16 @@ internal object QuickRequest {
     // A completed replacement needs an explicit correction. "لا أقصد" can also negate a page.
     private val replacement = Regex("""(?:[.,،] ?| )(?:(?:no|actually)${separator}i meant?|لا${separator}قصدي) """)
 
-    private fun unfinishedCorrection(text: String, apps: AppNames): Boolean {
+    /** What was said before a trailing correction cue, empty for a cue alone. Null when there is no cue. */
+    private fun beforeCue(text: String): String? {
         // Most recognition updates are unrelated. Avoid scanning them with the full pattern.
         if (!text.endsWith("mean") && !text.endsWith("meant") &&
             !text.endsWith("قصدي") && !text.endsWith("اقصد") &&
             !text.endsWith(" open") && !text.endsWith(" افتح") &&
             !text.endsWith(" افتح لي") && !text.endsWith(" افتحلي")
-        ) return false
-        // Only a standalone cue or a complete shortcut followed by one. Leave prose to the model.
-        val cue = correction.find(text) ?: return false
-        val original = text.take(cue.range.first).trimEnd(' ', '.', '…', ',', '،', '—', '-')
-        return original.isEmpty() || original in repeats || commandFor(original, apps) != null
+        ) return null
+        val cue = correction.find(text) ?: return null
+        return text.take(cue.range.first).trimEnd(' ', '.', '…', ',', '،', '—', '-')
     }
 
     class Match private constructor(private val key: String, private val apps: AppNames) {
@@ -58,11 +57,17 @@ internal object QuickRequest {
             val text = stem
             // Speech recognizers may omit punctuation even after an explicit correction cue.
             // A recognizer can leave a comma after the cue. Never strip it from an action.
-            if (unfinishedCorrection(text.trimEnd(',', '،', ' '), apps)) return true
+            // Only a standalone cue or a complete shortcut followed by one. Leave prose to the model.
+            val original = beforeCue(text.trimEnd(',', '،', ' '))
+            if (original != null && (original.isEmpty() || original in repeats || commandFor(original, apps) != null)) return true
             return (key.endsWith("..") || key.endsWith('…')) && (text in repeats || commandFor(text, apps) != null)
         }
         val repeat get() = key in repeats
         val command get() = commandFor(key, apps)
+        val question get() = PhoneQuestion.from(key)
+        /** A question that trails off or ends in a correction cue. Kept apart from [unfinished], which stops running work. */
+        val pausedQuestion get() = PhoneQuestion.paused(key) ||
+            beforeCue(stem.trimEnd(',', '،', ' '))?.let(PhoneQuestion::from) != null
 
         companion object {
             fun from(text: String, apps: AppNames = AppNames.NONE) = Match(normalized(text), apps)
@@ -94,7 +99,7 @@ internal object QuickRequest {
         }
     }
 
-    private fun polite(key: String) = key.removePrefix("please ").removePrefix("لو سمحت ")
+    internal fun polite(key: String) = key.removePrefix("please ").removePrefix("لو سمحت ")
 
     /** Whole sentences only. A bare "next", "mute" or "التالي" can mean many things, so the model decides. */
     private val direct: Map<String, String> = buildMap {

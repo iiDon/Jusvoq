@@ -91,6 +91,8 @@ The same works for **Open WhatsApp** (the exact name of one installed app), **Tu
 
 Requests with a clear number work too: **Set a timer for 10 minutes**, **Timer for an hour and a half**, **Set the volume to 30 percent** or **Max volume**. Jusvoq hands the timer to your clock app and cannot confirm that it is running. A named timer, an alarm, a correction or an unclear number goes to the model.
 
+Your phone can answer short questions about itself: **What time is it?**, **What's the date?**, **What's the Hijri date?** (Umm al-Qura calendar), **How much battery is left?**, **Is my phone charging?** and **What's the volume?**. These answers need no model, change nothing and also work in guide mode. A question about another place or day goes to the model. If the volume is at zero, **Unmute the sound** raises it to about 30 percent.
+
 Scrolling uses the app's own controls where it offers them, and a swipe otherwise. You can also ask to jump to something further down the page, set a slider such as brightness to a percentage, or use an app's own item actions such as **Archive**. Sensitive ones still ask first.
 
 For other requests, a chat model can start preparing its answer while you finish speaking and send several clear steps at once. Jusvoq acts only after your final words, checks each target again and stops at the first step that fails. Sensitive actions still ask for confirmation.
