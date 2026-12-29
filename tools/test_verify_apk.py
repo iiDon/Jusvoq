@@ -11,6 +11,10 @@ class ReleasePolicyTest(unittest.TestCase):
             ET.SubElement(self.manifest, "uses-permission", name=name)
         self.app = ET.SubElement(self.manifest, "application", allowBackup="false", usesCleartextTraffic="false")
         ET.SubElement(self.app, "activity", name="app.jusvoq.android.MainActivity", exported="true")
+        ET.SubElement(self.app, "activity", name="app.jusvoq.android.AssistActivity", exported="true")
+        self.start = ET.SubElement(self.app, "activity", name="app.jusvoq.android.StartActivity", exported="false")
+        self.tile = ET.SubElement(self.app, "service", name="app.jusvoq.android.SessionTile", exported="true",
+                                  permission="android.permission.BIND_QUICK_SETTINGS_TILE")
         self.receiver = ET.SubElement(self.app, "receiver", exported="true", permission="android.permission.DUMP",
                                       name="androidx.profileinstaller.ProfileInstallReceiver")
         policy.check_manifest(self.manifest)
@@ -28,6 +32,14 @@ class ReleasePolicyTest(unittest.TestCase):
 
     def test_unprotected_receiver(self):
         self.receiver.attrib.pop("permission")
+        self.assertRaises(ValueError, policy.check_manifest, self.manifest)
+
+    def test_unprotected_tile(self):
+        self.tile.attrib.pop("permission")
+        self.assertRaises(ValueError, policy.check_manifest, self.manifest)
+
+    def test_start_screen_stays_private(self):
+        self.start.set("exported", "true")
         self.assertRaises(ValueError, policy.check_manifest, self.manifest)
 
     def test_extra_export(self):

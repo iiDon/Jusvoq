@@ -11,5 +11,13 @@
         <item name="android:windowLightStatusBar">@bool/launch_light</item>
         <item name="android:windowLightNavigationBar">@bool/launch_light</item>
     </style>
+    <!-- StartGate: nothing to see while it starts a session. -->
+    <style name="Theme.Start" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowContentOverlay">@null</item>
+        <item name="android:windowAnimationStyle">@null</item>
+        <item name="android:backgroundDimEnabled">false</item>
+    </style>
     <bool name="launch_light">true</bool>
 </resources>

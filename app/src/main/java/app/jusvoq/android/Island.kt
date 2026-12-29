@@ -33,6 +33,9 @@ import kotlin.math.sin
 internal fun islandTouchHalfHeight(visualHeight: Float, density: Float, collapsed: Boolean): Float =
     if (collapsed) maxOf(visualHeight / 2, 24f * density) else visualHeight / 2
 
+/** The island keeps its size beside the camera, so its words grow only as far as they fit. */
+internal fun islandTextScale(fontScale: Float) = fontScale.coerceIn(1f, 1.3f)
+
 /**
  * The call, living around the front camera. Small: sound waves and the call time. A tap opens it with
  * the mute and hang-up buttons, and it closes by itself.
@@ -83,6 +86,7 @@ class Island(context: Context, private val wm: WindowManager, private val onOuts
     }
     private val accessibility = context.getSystemService(AccessibilityManager::class.java)
     private var screenWidth = 0f
+    private var textScale = islandTextScale(resources.configuration.fontScale)
     private var lastSecond = -1L
     private var elapsed = "0:00"
     private val mic = PathParser.createPathFromPathData(MIC)
@@ -201,6 +205,7 @@ class Island(context: Context, private val wm: WindowManager, private val onOuts
 
     override fun onConfigurationChanged(c: Configuration?) {
         super.onConfigurationChanged(c)
+        textScale = islandTextScale(resources.configuration.fontScale)
         measureCamera()
         fit(big)
     }
@@ -326,7 +331,7 @@ class Island(context: Context, private val wm: WindowManager, private val onOuts
                 val indicatorX = if (english) body.left + 27 * d else body.right - 27 * d
                 if (state.muted) mutedIcon(this, indicatorX, camera, 17 * d, RED, Color.BLACK, (small * 255).toInt())
                 else paintBars(this, indicatorX, camera, 18 * d, small)
-                words.textSize = 14 * d
+                words.textSize = 14 * d * textScale
                 words.textAlign = Paint.Align.CENTER
                 words.color = tint
                 words.alpha = (small * 255).toInt()
@@ -385,17 +390,17 @@ class Island(context: Context, private val wm: WindowManager, private val onOuts
         val x = start + direction * inset
         val room = (available - inset).coerceAtLeast(1f)
         words.textAlign = if (english) Paint.Align.LEFT else Paint.Align.RIGHT
-        words.textSize = 17 * d
+        words.textSize = 17 * d * textScale
         words.color = Color.WHITE
         words.alpha = alpha
         val status = status(state)
         val wide = words.measureText(status)
         if (wide > room) words.textSize *= room / wide
         c.drawText(status, x, y - 2 * d, words)
-        words.textSize = 14 * d
+        words.textSize = 14 * d * textScale
         words.color = tint
         words.alpha = alpha
-        c.drawText(time(), x, y + 18 * d, words)
+        c.drawText(time(), x, y + (4 + 14 * textScale) * d, words)
     }
 
     private fun status(s: CallState) = when {
