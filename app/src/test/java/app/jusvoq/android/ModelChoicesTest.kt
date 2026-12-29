@@ -57,7 +57,8 @@ class ModelChoicesTest {
         for (role in ModelRole.entries) {
             assertTrue(role.english.contains("model"))
             assertTrue(role.arabic.contains("نموذج"))
-            val id = ProviderPreset.Gemini.choices(role).last().id
+            // The ChatGPT planner has no built-in list: OpenAI is asked for the account's models.
+            val id = ProviderPreset.Gemini.choices(role).lastOrNull()?.id ?: "gpt-from-the-account"
             val updated = role.select(profile, id)
             val saved = Profile.fromJson(JSONObject(updated.toJson().toString()))
             assertEquals(id, role.current(saved))

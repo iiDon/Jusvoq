@@ -61,6 +61,8 @@ class CallService : Service() {
     @Volatile private var turn = LiveTurn(thinking = false)
     private val liveRequests = LiveRequestIds()
     private val pendingEnd = PendingEnd()
+    private val taskVoice = TaskVoice(SystemClock::elapsedRealtime)
+    private val unsent = ArrayDeque<String>()
     private var replay: SpeechReplay? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -91,7 +93,7 @@ class CallService : Service() {
         Call.access = access
         memory = Memory(this, transient = access.readOnly || speechFixture)
         val brain = Brain(http, prefs, rest, ::trace)
-        agent = Agent(this, prefs, brain, scope, memory) { socket?.send(LiveProtocol.text(it)) }
+        agent = Agent(this, prefs, brain, scope, memory, ::tell, ::rest)
         PhoneControl.instance?.judgeRisk = agent::risky
         running = this
         val own = (prefs.textMode || prefs.provider != "gemini") && test == null
@@ -135,6 +137,15 @@ class CallService : Service() {
         scope.launch { connection(url) }
         if (!access.readOnly && prefs.vision) scope.launch { pictures() }
         return START_NOT_STICKY
+    }
+
+    /** A note for the live model. One that comes while the call reconnects waits for the new connection. */
+    private fun tell(note: String) = synchronized(unsent) {
+        if (socket?.send(LiveProtocol.text(note)) != true) unsent += note
+    }
+
+    private fun tellUnsent(ws: WebSocket) = synchronized(unsent) {
+        while (unsent.isNotEmpty()) ws.send(LiveProtocol.text(unsent.removeFirst()))
     }
 
     private sealed interface Event {
@@ -197,7 +208,8 @@ class CallService : Service() {
                                 // Like someone picking up the phone: the user hears at once that sound works.
                                 if (!Call.state.value.written) ws.send(LiveProtocol.text("[note] The call just connected. Greet the user in one very short sentence, in ${if (prefs.english) "English" else "Arabic"}. Do not act yet."))
                             }
-                            phase(Phase.Listening)
+                            tellUnsent(ws)
+                            phase(if (agent.planning) Phase.Acting else Phase.Listening)
                         }
                         val over = turn.ends(m)
                         handle(m, toolScope, thinking, over)
@@ -262,7 +274,7 @@ class CallService : Service() {
         }, onError = {
             finish(Said("Audio device disconnected", "انقطع الاتصال بجهاز الصوت"))
         }, onSpeaking = { on ->
-            phase(if (on) Phase.Speaking else if (steps.busy || turn.working) Phase.Acting else Phase.Listening)
+            phase(if (on) Phase.Speaking else if (steps.busy || turn.working || agent.planning) Phase.Acting else Phase.Listening)
         })
         audio = session
         session.speaker = prefs.speaker && !session.headset
@@ -284,14 +296,21 @@ class CallService : Service() {
         if (m.interrupted) {
             pendingEnd.invalidate()
             audio?.interrupt()
+            if (agent.planning) taskVoice.stopped()
             stopActions()
         }
         if (m.userText.isNotEmpty()) {
             pendingEnd.correct()
             LaunchWatch.cancelCurrent()
             steps.dropWaiting()
+            // The live model would stop the task too, but only after it has heard and understood the sentence.
+            if (taskVoice.heard(m.userText, agent.planning)) {
+                taskVoice.stopped()
+                stopActions()
+            }
             Call.transcript(true, m.userText)
         }
+        if (m.agentText.isNotEmpty() && !m.interrupted) taskVoice.modelAnswered()
         if (!Call.state.value.silent && m.agentText.isNotEmpty()) Call.transcript(false, m.agentText)
         // Each finished sentence is its own line, but only the end of the turn has the answer.
         if (m.turnDone || over) {
@@ -305,6 +324,8 @@ class CallService : Service() {
             val words = turn.takeAnswer()
             if (!access.readOnly && prefs.drawing && !prefs.silent && Call.state.value.written && words.length > 110) scope.launch { runCatching { agent.write(words) } }
             rest()
+            taskVoice.sentenceEnded()
+            if (!m.interrupted && taskVoice.noteDue()) tell(TaskVoice.NOTE)
         } else if (turn.working && Call.state.value.phase == Phase.Listening) phase(Phase.Acting)
         if (!Call.state.value.written && !prefs.silent) m.audio.forEach { audio?.play(Base64.decode(it, Base64.DEFAULT)) }
         if (m.calls.isEmpty() || socket == null) return
@@ -371,9 +392,11 @@ class CallService : Service() {
         // Stopping must not wait behind the thing it stops.
         if (call.name == "task" && call.args.optString("op") == "stop") {
             pendingEnd.correct()
+            taskVoice.settled()
             stopActions()
             return reply(call, JSONObject().put("ok", true).put("stopped", true), from)
         }
+        if (call.name == "task" && call.args.optString("op") == "delegate") taskVoice.delegated()
         val guard = if (call.name == "screen") agent.readOnlyGuard() else null
         // A step chosen before the last one's result is a guess about a screen that may have changed.
         // The quick mode waits by itself. With thinking on, a step that is still certain may wait here.
@@ -413,7 +436,7 @@ class CallService : Service() {
 
     /** Nothing is running any more, so the call is listening again. */
     private fun rest() {
-        if (Call.state.value.phase == Phase.Acting && !steps.busy && !turn.working) phase(Phase.Listening)
+        if (Call.state.value.phase == Phase.Acting && !steps.busy && !turn.working && !agent.planning) phase(Phase.Listening)
     }
 
     private fun stopActions() {
@@ -432,8 +455,9 @@ class CallService : Service() {
         speech?.interrupt()
         if (!steps.busy && !agent.planning && chat?.busy != true) return
         if (BuildConfig.DEBUG) android.util.Log.i("Jusvoq", "takeover by a touch")
+        taskVoice.settled()
         stopActions()
-        socket?.send(LiveProtocol.text("[note] The user touched the screen and took over. Your actions were stopped. Wait for what they say."))
+        tell("[note] The user touched the screen and took over. Your actions were stopped. Wait for what they say.")
     }
 
     private fun reply(call: ToolCall, result: JSONObject, from: WebSocket?, guard: ReadOnlyTurn? = null) {
@@ -585,6 +609,12 @@ class CallService : Service() {
             LaunchWatch.cancelCurrent()
             running?.steps?.dropWaiting()
             running?.speech?.interrupt()
+            running?.let {
+                if (it.agent.planning && QuickRequest.interrupts(text)) {
+                    it.taskVoice.stopped()
+                    it.stopActions()
+                }
+            }
             val c = running?.chat
             if (c != null) c.ask(text) else if (running?.socket?.send(LiveProtocol.text(text)) == true) {
                 Call.endLine()

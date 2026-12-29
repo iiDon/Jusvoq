@@ -25,7 +25,7 @@ class DelegatedNoteTest {
     @Test fun aQuotaFailureAfterCompletedStepsReachesTheLiveModelWithThem() = runBlocking {
         for (status in listOf(429, 503)) {
             val states = mutableListOf<String>()
-            val note = delegatedNote(7, states::add, failingPlanner(ActionFailed("model fallback answered HTTP $status")))
+            val note = delegatedNote(7, states::add, plan = failingPlanner(ActionFailed("model fallback answered HTTP $status")))
             assertTrue(note.startsWith("[note] Delegated task #7 ended (failed): model fallback answered HTTP $status."))
             assertTrue("do not repeat" in note)
             // The last four confirmed steps survive the 400-character cut, in Arabic and English.

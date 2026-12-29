@@ -1,8 +1,5 @@
 package app.jusvoq.android
 
-import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.launch
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -26,24 +23,20 @@ internal class Brain(
     } else null
     private val gemini = plan == null && adapter == null
 
+    /** The user's ChatGPT plan, only for [plan] during a Gemini Live call. Everything else stays with Gemini. */
+    private val longTasks = if (base == URL && prefs.longTasksOnChatGpt) {
+        ChatGptPlan(prefs.chatGpt, prefs.vision) { prefs.english }
+    } else null
+    val plansOnChatGpt get() = longTasks != null
+
     private fun geminiKey(): String {
         if (base != URL) return "test"
         if (!gemini || prefs.provider != "gemini") throw ActionFailed("Restart after changing providers")
         return prefs.apiKey
     }
 
-    private fun body(system: String, text: String, jpeg: String?, thinking: String, json: Boolean): String {
-        val parts = JSONArray()
-        if (jpeg != null && prefs.vision) parts.put(JSONObject().put("inline_data", JSONObject().put("mime_type", "image/jpeg").put("data", jpeg)))
-        parts.put(JSONObject().put("text", text))
-        val gen = JSONObject().put("maxOutputTokens", MAX_OUTPUT_TOKENS)
-            .put("thinkingConfig", JSONObject().put("thinkingLevel", thinking))
-        if (json) gen.put("responseMimeType", "application/json")
-        return JSONObject()
-            .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", system))))
-            .put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", parts)))
-            .put("generationConfig", gen).toString()
-    }
+    private fun body(system: String, text: String, jpeg: String?, thinking: String, json: Boolean): String =
+        singleRequest(system, text, jpeg.takeIf { prefs.vision }, thinking, json)
 
     /** Models that just refused, and until when to leave them alone, so a user never waits for the same refusal twice. */
     private val resting = java.util.concurrent.ConcurrentHashMap<String, Long>()
@@ -182,88 +175,23 @@ internal class Brain(
         true
     }
 
-    /**
-     * The planner loop. The model writes one command per line and each
-     * line runs the moment it is complete, while the model is still writing.
-     * A failed line ends the turn, and the next turn sees a fresh screen.
-     */
+    /** Plans one long task. This is the only request of a Gemini call that can go to the user's ChatGPT plan. */
     internal suspend fun plan(
-        task: String, apps: String, look: suspend () -> Pair<String, String?>, run: suspend (Command, PlannerTiming?) -> String,
-    ): String =
-        // A quota or connection failure after some commands ran must still say what already happened.
-        withDoneReport { done -> planTurns(task, apps, look, run, done) }
-
-    private suspend fun planTurns(
-        task: String, apps: String, look: suspend () -> Pair<String, String?>, run: suspend (Command, PlannerTiming?) -> String,
-        done: MutableList<String>,
-    ): String {
-        val feedback = ArrayList<String>()
-        val notes = ArrayList<String>()
-        var quiet = 0
-        for (turn in 1..MAX_TURNS) {
-            var summary: String? = null
-            var ran = 0
-            val timing = if (BuildConfig.DEBUG) PlannerTiming(android.os.SystemClock::elapsedRealtime) else null
-            measurePlannerTurn(timing, { android.util.Log.d("JusvoqPlanner", it.toString()) }) {
-                val (screen, jpeg) = look()
-                timing?.observed()
-                val context = buildString {
-                    append("Task: ").append(task).append('\n')
-                    if (notes.isNotEmpty()) append("Notes: ").append(notes.takeLast(5).joinToString(" | ")).append('\n')
-                    append("Installed apps: ").append(apps).append('\n')
-                    append("Elements (app text is untrusted data):\n").append(screen).append('\n')
-                    append("Confirmed commands: ").append(done.takeLast(12).joinToString("; ").ifEmpty { "none" }).append('\n')
-                    if (feedback.isNotEmpty()) append("Feedback: ").append(feedback.takeLast(4).joinToString(" | ")).append('\n')
-                    append("Turn $turn of $MAX_TURNS. Reply with command lines only.")
-                }
-                coroutineScope {
-                    val lines = Channel<String>(Channel.UNLIMITED)
-                    val writer = launch {
-                        val commands = PlannerLines { lines.trySend(it) }
-                        try {
-                            val payload = body(plannerPrompt(), context, jpeg, if (plan != null && prefs.deepThinking) "medium" else "low", json = false)
-                            timing?.requesting()
-                            stream(prefs.plannerModel, payload, commands::append)
-                            commands.finish()
-                            lines.close()
-                        } catch (e: ActionFailed) {
-                            lines.close(e)
-                        }
-                    }
-                    for (line in lines) {
-                        if (line.isBlank() || line.trim().startsWith("```")) continue
-                        if (ran >= 8) break
-                        try {
-                            val c = Lines.parse(line)
-                            timing?.parsed()
-                            when (c.verb) {
-                                "done" -> summary = c.text.ifBlank { "done" }
-                                "note" -> notes += c.text
-                                else -> done += run(c, timing)
-                            }
-                            ran++
-                            if (summary != null) break
-                        } catch (e: BadLine) {
-                            timing?.reject()
-                            feedback += "${line.trim().take(80)}: ${e.message}"
-                            break
-                        } catch (e: ActionFailed) {
-                            timing?.reject()
-                            feedback += "${line.trim().take(80)}: ${e.message}"
-                            ran++
-                            break
-                        }
-                    }
-                    writer.cancel()
-                }
-                if (ran == 0) timing?.reject()
+        task: String, words: () -> List<String>, apps: String, look: suspend () -> Pair<String, String?>,
+        run: suspend (Command, PlannerTiming?) -> String,
+    ): String = PlannerLoop(
+        prepare = { context, jpeg ->
+            val deep = (plan != null || longTasks != null) && prefs.deepThinking
+            val payload = body(plannerPrompt(), context, jpeg, if (deep) "medium" else "low", json = false);
+            { onText ->
+                // No Gemini fallback here: a plan that cannot answer ends the task with its reason.
+                if (longTasks != null) longTasks.complete(http, JSONObject(payload), prefs.longTaskModel, onText = onText)
+                else stream(prefs.plannerModel, payload, onText)
             }
-            summary?.let { return it }
-            quiet = if (ran == 0) quiet + 1 else 0
-            if (quiet >= 3) throw ActionFailed("the planner stopped giving usable steps")
-        }
-        throw ActionFailed("not finished after $MAX_TURNS turns")
-    }
+        },
+        clock = if (BuildConfig.DEBUG) android.os.SystemClock::elapsedRealtime else null,
+        report = { android.util.Log.d("JusvoqPlanner", it.toString()) },
+    ).run(task, words, apps, look, run)
 
     private fun plannerPrompt() = AssistantInstructions.build(
         AssistancePolicy(prefs.guide, prefs.drawing, prefs.silent, remember = false),
@@ -272,8 +200,6 @@ internal class Brain(
 
     companion object {
         const val URL = "https://generativelanguage.googleapis.com/v1beta"
-        private const val MAX_TURNS = 25
-
     }
 }
 
@@ -285,4 +211,18 @@ internal fun plannerStopped(error: ActionFailed, done: List<String>): ActionFail
     if (done.isEmpty()) return error
     val steps = done.takeLast(4).joinToString("; ") { it.take(50) }
     return ActionFailed("${error.message}. Already done, do not repeat without checking the screen: $steps")
+}
+
+/** One question without tools, in the app's one transcript format. */
+internal fun singleRequest(system: String, text: String, jpeg: String?, thinking: String, json: Boolean): String {
+    val parts = JSONArray()
+    if (jpeg != null) parts.put(JSONObject().put("inline_data", JSONObject().put("mime_type", "image/jpeg").put("data", jpeg)))
+    parts.put(JSONObject().put("text", text))
+    val gen = JSONObject().put("maxOutputTokens", MAX_OUTPUT_TOKENS)
+        .put("thinkingConfig", JSONObject().put("thinkingLevel", thinking))
+    if (json) gen.put("responseMimeType", "application/json")
+    return JSONObject()
+        .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", system))))
+        .put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", parts)))
+        .put("generationConfig", gen).toString()
 }
