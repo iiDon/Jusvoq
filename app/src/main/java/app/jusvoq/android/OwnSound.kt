@@ -19,6 +19,9 @@ internal class OwnSound(private val ignoring: MutableSet<String>) {
     /** Not known yet. Start it before anyone speaks, so finding out does not cost the user's first words. */
     fun untested(name: String) = usable(name) && name !in states
 
+    /** It was seen to read our sound. */
+    fun proven(name: String) = usable(name) && name in states
+
     fun ignores(name: String) { ignoring += name }
 
     /** It never answered. A recognizer that understood something before gets another chance. */

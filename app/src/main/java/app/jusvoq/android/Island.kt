@@ -112,7 +112,10 @@ class Island(context: Context, private val wm: WindowManager, private val onOuts
 
     init {
         contentDescription = if (english) "Jusvoq call" else "مكالمة Jusvoq"
-        setOnClickListener { set(open.goal == 0f, hand = true) }
+        setOnClickListener {
+            // While a reply is read, the first tap stops it. The next one opens the controls as usual.
+            if (open.goal != 0f || !CallService.stopReply()) set(open.goal == 0f, hand = true)
+        }
         ViewCompat.addAccessibilityAction(this, (if (english) "Toggle microphone" else "كتم الميكروفون أو تشغيله")) { _, _ -> mute(); true }
         ViewCompat.addAccessibilityAction(this, (if (english) "End call" else "إنهاء المكالمة")) { _, _ -> CallService.stop(context); true }
         updateSpeakerAction()

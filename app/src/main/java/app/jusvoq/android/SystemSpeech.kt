@@ -1,8 +1,14 @@
 package app.jusvoq.android
 
+import android.annotation.SuppressLint
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.media.AudioAttributes
+import android.media.AudioDeviceInfo
+import android.media.AudioFormat
+import android.media.AudioManager
+import android.media.audiofx.AcousticEchoCanceler
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -13,6 +19,7 @@ import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import androidx.annotation.RequiresApi
 import java.util.Locale
 
 /** Speech bridge for request/response models. All recognizer calls are serialized on main. */
@@ -21,6 +28,8 @@ internal class SystemSpeech(
     private val english: Boolean,
     onEarly: (cycle: Any, words: String) -> Unit,
     onEarlyDrop: () -> Unit,
+    /** The user stopped this reply before its end. */
+    private val onCut: (String) -> Unit,
     private val onText: (SpeechDraft.Final) -> Unit,
 ) {
     private val main = Handler(Looper.getMainLooper())
@@ -71,6 +80,17 @@ internal class SystemSpeech(
         onFinished = { main.postDelayed(noAnswer, 10_000) },
         onLevel = { Call.level.value = it },
     )
+
+    /** Where a reply is heard. A change makes it louder or quieter in the microphone, so what was learned is wrong then. */
+    private data class Place(val devices: Set<Int>, val volume: Int, val private: Boolean)
+    /** One reply being read. */
+    private class Reading(val id: String, val text: String, val sound: ReplySound)
+
+    private val audio = context.getSystemService(AudioManager::class.java)
+    private val interruptions = Interruptions()
+    private var canceller = AcousticEchoCanceler.isAvailable()
+    private var place: Place? = null // set while a voice can stop the reply
+    @Volatile private var reading: Reading? = null
     private var voice: TextToSpeech? = null
     private var closed = false
     private var muted = false
@@ -90,7 +110,13 @@ internal class SystemSpeech(
                 }
             }.apply {
                 setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                    override fun onStart(id: String) = Unit
+                    private fun sound(id: String) = reading?.takeIf { it.id == id }?.sound
+                    override fun onBeginSynthesis(id: String, rate: Int, format: Int, channels: Int) {
+                        if (format == AudioFormat.ENCODING_PCM_16BIT) sound(id)?.format(rate, channels)
+                    }
+                    override fun onAudioAvailable(id: String, audio: ByteArray) { sound(id)?.add(audio) }
+                    override fun onStart(id: String) { sound(id)?.reached(0) }
+                    override fun onRangeStart(id: String, start: Int, end: Int, frame: Int) { sound(id)?.reached(frame) }
                     override fun onDone(id: String) = complete(id)
                     @Deprecated("Legacy callback")
                     override fun onError(id: String) = complete(id)
@@ -100,12 +126,15 @@ internal class SystemSpeech(
     }
 
     private val listenAgain: Runnable = Runnable {
+        if (gate.talkedOver && !takeInterruption()) return@Runnable
         if (!listenEnabled || !canHear()) return@Runnable
         val own = ownSoundFor()
         if (own == null) closeMic()
         else {
+            // The words that stopped a reply come first. After them the usual microphone understands better.
+            if (mic?.cancelEcho == true && cycles.draft == null && !gate.arm()) closeMic()
             gate.open()
-            if (mic == null) mic = SpeechMic(gate) { lost -> main.post { micLost(lost) } }.also { it.start() }
+            openMic(cancelEcho = false)
             if (!gate.arm() && !sound.untested(own)) return@Runnable // the gate calls back when someone speaks
         }
         runCatching {
@@ -121,6 +150,7 @@ internal class SystemSpeech(
                 input.startListening(request)
             }
         }.onFailure {
+            interruptions.settle(null)
             val again = soundEnded(words = false, RecognizerLadder.NOT_STARTED)
             cycles.interrupt()
             if (again) restart() else failed(RecognizerLadder.NOT_STARTED)
@@ -131,6 +161,76 @@ internal class SystemSpeech(
     private fun ownSoundFor() =
         if (Build.VERSION.SDK_INT < 33 || micLost) null else recognizers.getOrNull(ladder.step)?.name?.takeIf(sound::usable)
 
+    private fun openMic(cancelEcho: Boolean) {
+        if (mic == null) mic = SpeechMic(gate, cancelEcho) { lost -> main.post { micLost(lost) } }.also { it.start() }
+    }
+
+    /**
+     * Keeps our microphone open while a reply is read, so a voice can stop it. No recognizer starts until then.
+     * Does nothing where that is not safe. The user can still tap the island.
+     */
+    private fun listenOver() {
+        gate.pause()
+        place = null
+        val playing = reading ?: return
+        if (Build.VERSION.SDK_INT < 33 || closed || !listenEnabled) return
+        val proven = ownSoundFor()?.let(sound::proven) == true
+        val here = place()
+        if (!interruptions.allowed(muted || Call.state.value.muted, proven, here.private, canceller)) return
+        if (mic?.cancelEcho == here.private) closeMic()
+        place = here
+        gate.open()
+        gate.guard(ReplyEar(playing.sound.takeUnless { here.private }))
+        openMic(cancelEcho = !here.private)
+    }
+
+    /** Android cannot tell Bluetooth headphones from a Bluetooth speaker, so [PRIVATE] has only the newer kind. */
+    @RequiresApi(33)
+    private fun place(): Place {
+        val replies = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
+        val devices = audio.getAudioDevicesForAttributes(replies)
+        val private = devices.isNotEmpty() && devices.all { it.type in PRIVATE }
+        return Place(devices.map { it.id }.toSet(), if (private) 0 else audio.getStreamVolume(AudioManager.STREAM_MUSIC), private)
+    }
+
+    /** Someone talked over a reply. False when that cannot be trusted. Then the reply goes on. */
+    private fun takeInterruption(): Boolean {
+        val before = place
+        val playing = reading
+        if (Build.VERSION.SDK_INT < 33 || before == null || playing == null || closed || muted || !Call.active || Call.state.value.muted) {
+            gate.pause()
+            return false
+        }
+        if (before != place()) {
+            // A headset was unplugged or the volume changed. That alone can sound like a voice.
+            if (speaking) listenOver() else { gate.pause(); restart() }
+            return false
+        }
+        interruptions.stopped(playing.text, speaker = !before.private)
+        stopReading()
+        return true
+    }
+
+    private fun stopReading() {
+        val playing = reading ?: return
+        reading = null
+        place = null
+        if (!speaking) return // it had just ended by itself
+        speaking = false
+        voice?.stop()
+        onCut(playing.text)
+    }
+
+    /** True when a reply was being read. Muted stays muted. */
+    fun stopReply(): Boolean {
+        if (closed || !speaking) return false
+        pauseInput()
+        stopReading()
+        restart(0)
+        return true
+    }
+
     private fun closeMic() {
         gate.pause()
         mic?.stop()
@@ -139,7 +239,8 @@ internal class SystemSpeech(
 
     private fun micLost(lost: SpeechMic) {
         if (closed || lost !== mic) return
-        micLost = true
+        // Without echo cancelling only the speaker loses its voice interruption.
+        if (lost.cancelEcho) canceller = false else micLost = true
         pauseInput()
         closeMic()
         restart(0)
@@ -156,6 +257,7 @@ internal class SystemSpeech(
     private val noAnswer: Runnable = Runnable {
         if (closed || cycles.draft == null || !gate.attached) return@Runnable
         ownSoundFor()?.let(sound::hung)
+        interruptions.settle(null)
         pauseInput()
         restart(0)
     }
@@ -177,7 +279,7 @@ internal class SystemSpeech(
         if (muted == value || closed) return
         muted = value
         // Unmuting is also how the user asks for another try after speech input stopped.
-        if (value) { pauseInput(); closeMic() } else { micLost = false; ladder.reset(); restart() }
+        if (value) { pauseInput(); closeMic() } else { micLost = false; ladder.reset(); if (speaking) listenOver() else restart() }
     }
 
     fun speak(text: String) {
@@ -190,6 +292,8 @@ internal class SystemSpeech(
             speaking = true
             pauseInput()
             val id = (++generation).toString()
+            reading = Reading(id, text, ReplySound(android.os.SystemClock::elapsedRealtime))
+            listenOver()
             val result = voice?.speak(text.take(TextToSpeech.getMaxSpeechInputLength()), TextToSpeech.QUEUE_FLUSH, null, id)
             if (result != TextToSpeech.SUCCESS) complete(id)
             else main.postDelayed({ if (speaking && generation.toString() == id) { voice?.stop(); complete(id) } }, 120_000)
@@ -200,7 +304,11 @@ internal class SystemSpeech(
         main.post {
             if (!closed && speaking && id == generation.toString()) {
                 speaking = false
-                restart()
+                val private = place?.private == true
+                // Words that began just before the end are kept, except on a speaker, where they may be the reply's.
+                if (private) gate.replyOver() else if (!gate.talkedOver) gate.pause()
+                if (!gate.talkedOver) { reading = null; place = null }
+                restart(if (private || gate.talkedOver) 0 else 350)
             }
         }
     }
@@ -237,6 +345,7 @@ internal class SystemSpeech(
     private fun pauseInput() {
         main.removeCallbacks(listenAgain)
         cue.discard()
+        interruptions.forget()
         gate.pause()
         main.removeCallbacks(noAnswer)
         Call.level.value = 0f
@@ -244,7 +353,8 @@ internal class SystemSpeech(
     }
 
     fun interrupt() {
-        if (cycles.draft == null && mic == null) return
+        // A touch or typed text does not stop a reply, and must not stop listening for a voice over it either.
+        if (speaking || cycles.draft == null && mic == null) return
         pauseInput()
         restart()
     }
@@ -267,19 +377,20 @@ internal class SystemSpeech(
     }
 
     private inner class Listener(private val cycle: SpeechDraft) : RecognitionListener {
-        private val route = SpeechRoute(cycles, cycle, ::canHear, onText)
+        private val route = SpeechRoute(cycles, cycle, ::canHear) { if (interruptions.settle(it.request)) onText(it) }
         private var words = false
 
         override fun onPartialResults(partialResults: Bundle?) {
             val text = first(partialResults)
             route.partial(text)
             if (!text.isNullOrBlank()) words = true
-            if (route.hears()) cue.partial(cycle, text)
+            if (route.hears() && !interruptions.doubtful) cue.partial(cycle, text)
         }
 
         override fun onResults(results: Bundle?) {
             val text = first(results)
             if (!route.result(text)) return
+            if (text.isNullOrBlank()) interruptions.settle(null)
             soundEnded(words || !text.isNullOrBlank(), error = null)
             // The final words have taken over a matching early request by now. Any other one is wrong.
             cue.discard()
@@ -289,6 +400,7 @@ internal class SystemSpeech(
 
         override fun onError(error: Int) {
             if (!route.error()) return
+            if (words) interruptions.forget() else interruptions.settle(null)
             cue.discard()
             if (soundEnded(words, error)) restart(0) else failed(error)
         }
@@ -308,6 +420,10 @@ internal class SystemSpeech(
     private companion object {
         /** Services that ignored our sound. Kept while the app runs, so the next session need not find out again. */
         val ignoring = mutableSetOf<String>()
+        /** Only the user hears these. */
+        @SuppressLint("InlinedApi") // Plain numbers. Older versions of Android never report them.
+        val PRIVATE = setOf(AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+            AudioDeviceInfo.TYPE_USB_HEADSET, AudioDeviceInfo.TYPE_BLE_HEADSET, AudioDeviceInfo.TYPE_HEARING_AID)
         val GOOGLE = listOf("com.google.android.googlequicksearchbox", "com.google.android.tts")
     }
 }

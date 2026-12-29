@@ -36,6 +36,7 @@ internal class VoiceGate(
     private var quiet = 0
     private var floor = 120.0 // how loud this room is when nobody talks
     private var recent = 0.0
+    private var ear: ReplyEar? = null
     private val waiting = ArrayDeque<ByteArray>()
 
     private var sink: Sink? = null
@@ -48,6 +49,10 @@ internal class VoiceGate(
     private var firstAt = 0L
     private var movedAt = 0L
     private var readyAt: Long? = null
+
+    /** Someone talked while a reply was read. True until a recognizer gets the words. */
+    @get:Synchronized var talkedOver = false
+        private set
 
     /** True while a recognizer cycle runs on our sound. */
     @get:Synchronized val attached get() = sink != null
@@ -66,9 +71,27 @@ internal class VoiceGate(
         armed = false
         talking = false
         loud = 0
+        ear = null
+        talkedOver = false
         waiting.clear()
         detach()
     }
+
+    /** A reply is read now. Until [ear] hears a person in it, sound is only remembered for a moment. */
+    @Synchronized
+    fun guard(ear: ReplyEar) {
+        if (!open) return
+        this.ear = ear
+        armed = false
+        talking = false
+        loud = 0
+        talkedOver = false
+        waiting.clear()
+    }
+
+    /** The reply is over. A voice that started during it is not lost. */
+    @Synchronized
+    fun replyOver() { ear = null }
 
     /** True when someone is already talking. Otherwise [onVoice] tells when they start. */
     @Synchronized
@@ -82,6 +105,7 @@ internal class VoiceGate(
     fun attach(to: Sink) {
         detach()
         if (!open) return to.close()
+        talkedOver = false
         sink = to
         feeding = true
         armed = false
@@ -137,6 +161,17 @@ internal class VoiceGate(
     fun hear(pcm: ByteArray, at: Long) {
         if (!open || at != epoch) return
         val level = CallAudio.loudness(pcm)
+        ear?.let {
+            waiting.addLast(pcm)
+            while (waiting.size > ReplyEar.KEEP) waiting.removeFirst()
+            if (!it.hear(level, floor, now())) return
+            ear = null
+            talking = true
+            quiet = 0
+            talkedOver = true
+            onVoice()
+            return
+        }
         onLevel((level / 4000).toFloat().coerceIn(0f, 1f))
         // More sensitive than Ears: a wrong guess here costs one silent cycle, a missed voice costs a request.
         val voice = level > (floor * 2).coerceIn(150.0, 1200.0)

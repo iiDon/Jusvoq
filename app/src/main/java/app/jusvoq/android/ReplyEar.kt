@@ -1,0 +1,173 @@
+package app.jusvoq.android
+
+/**
+ * Decides, while a reply is read aloud, whether the microphone hears a person. One is made for each reply.
+ * [reply] is null when only the user hears the reply. Otherwise the microphone hears it too, and a voice must be clearly
+ * louder than the reply can be at that moment. A missed interruption is fine. Taking our own voice for the user is not.
+ */
+internal class ReplyEar(private val reply: ReplySound?) {
+    private var voiced = 0
+    private var gap = 0
+    private var learned = 0
+    private var share = 0.0 // how much of the reply comes back into the microphone, at worst
+    private var burst = 0.0
+
+    /** [level] is the loudness of 40 ms of sound, [room] how loud it is here when nobody talks. */
+    fun hear(level: Double, room: Double, at: Long): Boolean {
+        if (reply == null) return sustained(level > (room * 3).coerceIn(260.0, 1800.0), PRIVATE)
+        val own = reply.near(at)
+        if (own == null) { // nothing to compare with
+            voiced = 0
+            return false
+        }
+        val ratio = if (own < AUDIBLE) 0.0 else level / own
+        if (learned < LEARN) {
+            if (own >= AUDIBLE) learned++
+            share = maxOf(share, ratio)
+            return false
+        }
+        val voice = level > maxOf((room * 4).coerceIn(500.0, 2500.0), own * share * MARGIN)
+        if (voice) burst = maxOf(burst, ratio) else if (own >= AUDIBLE) share = maxOf(share * 0.99, ratio)
+        val person = sustained(voice, SPEAKER)
+        if (voiced == 0) { // too short for a person, so it was the reply or a noise
+            share = maxOf(share, burst)
+            burst = 0.0
+        }
+        return person
+    }
+
+    private fun sustained(voice: Boolean, needed: Int): Boolean {
+        if (voice) { voiced++; gap = 0 } else if (voiced > 0 && ++gap > 2) { voiced = 0; gap = 0 }
+        return voiced >= needed
+    }
+
+    companion object {
+        // In pieces of 40 ms.
+        const val PRIVATE = 5
+        const val SPEAKER = 10
+        const val LEARN = 25
+        const val KEEP = 18 // the voice until it counts, and a moment before it
+        const val MARGIN = 2.5
+        const val AUDIBLE = 200.0
+    }
+}
+
+/**
+ * How loud the reply is over time, from the sound the speech engine hands to Android. The engine works ahead, so each
+ * piece gets the time when it is heard. Only loudness is kept. The engine's threads write, the microphone's reads.
+ */
+internal class ReplySound(private val now: () -> Long) {
+    private val levels = ArrayList<Double>()
+    private var rest = ByteArray(0)
+    private var rate = 0
+    private var piece = 0
+    private var start: Long? = null
+    private var loudest = 0.0
+
+    /** The sound is 16-bit with [channels] channels. Without this call nothing is known about the reply. */
+    @Synchronized
+    fun format(rate: Int, channels: Int) {
+        this.rate = rate
+        piece = rate / 25 * channels * 2
+    }
+
+    @Synchronized
+    fun add(pcm: ByteArray) {
+        if (piece <= 0) return
+        val all = rest + pcm
+        var from = 0
+        while (all.size - from >= piece) {
+            val level = CallAudio.loudness(all, from, piece)
+            levels += level
+            loudest = maxOf(loudest, level)
+            from += piece
+        }
+        rest = all.copyOfRange(from, all.size)
+    }
+
+    /** The engine is at [frame] of the reply now. This also corrects the time after a hiccup. */
+    @Synchronized
+    fun reached(frame: Int) { start = now() - if (rate > 0) frame * 1000L / rate else 0 }
+
+    /**
+     * The loudest moment around [at]. The width covers slow speakers, echo in the room and an inexact start.
+     * Null when nothing is known. Past the known sound it is the loudest moment of all.
+     */
+    @Synchronized
+    fun near(at: Long): Double? {
+        val begin = start ?: return null
+        if (levels.isEmpty()) return null
+        val middle = ((at - begin) / 40).toInt()
+        if (middle > levels.lastIndex) return loudest
+        return (middle - AROUND..middle + AROUND).maxOf { levels.getOrElse(it) { 0.0 } }
+    }
+
+    private companion object { const val AROUND = 10 }
+}
+
+/**
+ * The rules around a stopped reply, for one session. After a voice stopped a reply on a speaker, its words are compared
+ * with that reply, and too many doubtful ones turn this off. All calls belong on the main thread.
+ */
+internal class Interruptions {
+    private class Cut(val reply: String, val speaker: Boolean)
+
+    private var cut: Cut? = null
+    private var wrong = 0
+    private var inARow = 0
+
+    /** True while the words that stopped a reply on a speaker are not final. Nothing may be done with them yet. */
+    val doubtful get() = cut?.speaker == true
+
+    /**
+     * May a voice stop the next reply? [proven] means the recognizer is known to take our sound.
+     * On a speaker this needs an echo canceller. Two interruptions in a row also pause it there until a normal request,
+     * so even a reply that got past every other check cannot keep answering itself.
+     */
+    fun allowed(muted: Boolean, proven: Boolean, private: Boolean, canceller: Boolean) =
+        !muted && proven && (private || canceller && wrong < LIMIT && inARow < LIMIT)
+
+    /** A voice stopped [reply]. */
+    fun stopped(reply: String, speaker: Boolean) {
+        cut = Cut(reply, speaker)
+        if (speaker) inARow++
+    }
+
+    /** The recognizer's answer, null when it has no words. True when they may be used as the user's request. */
+    fun settle(words: SpeechDraft.Prepared?): Boolean {
+        val last = cut
+        cut = null
+        if (last == null || !last.speaker) {
+            if (words != null) inARow = 0
+            return words != null
+        }
+        // "Stop" is always safe: it can only end something.
+        val real = words != null && (words.stop || !repeats(words.text, last.reply))
+        if (!real) wrong++
+        return real
+    }
+
+    /** The user muted, typed or touched before the words were known. That says nothing about the interruption. */
+    fun forget() { cut = null }
+
+    companion object {
+        const val LIMIT = 2
+        private val between = Regex("[^\\p{L}\\p{N}]+")
+
+        private fun split(text: String) = Rules.norm(text).split(between).filter(String::isNotEmpty)
+
+        /** True when most of [heard] is in [reply] in the same order. A recognizer may mishear a word or two. */
+        fun repeats(heard: String, reply: String): Boolean {
+            val a = split(heard)
+            val b = split(reply)
+            if (a.isEmpty()) return true
+            var row = IntArray(b.size + 1)
+            for (word in a) {
+                val next = IntArray(b.size + 1)
+                for (i in b.indices) next[i + 1] = if (b[i] == word) row[i] + 1 else maxOf(row[i + 1], next[i])
+                row = next
+            }
+            return row.last() >= a.size * 0.75
+        }
+    }
+}
