@@ -7,7 +7,6 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Path
 import android.graphics.Rect
-import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
@@ -45,6 +44,7 @@ class PhoneControl : AccessibilityService() {
     private fun local(en: String, ar: String) = if (prefs.english) en else ar
 
     val reader = ScreenReader(this)
+    private val device by lazy { DeviceControls(this) }
     lateinit var overlay: Overlay
         private set
 
@@ -272,7 +272,7 @@ class PhoneControl : AccessibilityService() {
         if (Call.access.readOnly) throw ActionFailed("This session is read-only.")
         if (c.acts && prefs.guide) throw ActionFailed("Guide mode cannot act.")
         if (c.verb == "press" && c.text == "screenshot" && !canCapture()) throw ActionFailed("Screenshots unavailable.")
-        if (isLocked() && c.acts) throw ActionFailed("Ask the user to unlock the phone.")
+        if (isLocked() && c.acts) throw ActionFailed(LOCKED)
         // The agent must not press buttons in its own settings (for example to turn confirmations off).
         if (c.blockedByPrivateScreen { privateScreen() }) {
             throw ActionFailed("Jusvoq itself is in front: open another app first")
@@ -396,6 +396,10 @@ class PhoneControl : AccessibilityService() {
             }
             "wait" -> { delay(c.ms); "waited" }
             "alarm", "timer" -> clock(c)
+            "torch", "volume", "media" -> {
+                pulse()
+                device.run(c)
+            }
             "draw" -> {
                 if (!prefs.drawing) throw ActionFailed("Drawing disabled")
                 val ink = c.ink!!
@@ -1140,7 +1144,6 @@ class PhoneControl : AccessibilityService() {
 
     private suspend fun key(k: String): String {
         val session = Call.access
-        val audio = getSystemService(AudioManager::class.java)
         val origin = if (k == "back") rootInActiveWindow?.windowId else null
         val before = if (k == "back") reader.fingerprint() else null
         val baseline = lastChange
@@ -1165,12 +1168,11 @@ class PhoneControl : AccessibilityService() {
             "screenshot" -> performGlobalAction(GLOBAL_ACTION_TAKE_SCREENSHOT)
             "enter" -> findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
                 ?.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id) == true
-            "volume_up" -> { audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_RAISE, 0); true }
-            "volume_down" -> { audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_LOWER, 0); true }
+            "volume_up", "volume_down" -> return "pressed $k, ${device.step(up = k == "volume_up")}"
             else -> throw ActionFailed("unknown key '$k'")
         }
         if (!ok) throw ActionFailed("key $k did not work")
-        if (k != "volume_up" && k != "volume_down") settle(baseline = baseline)
+        settle(baseline = baseline)
         if (k == "back") awaitBackRoot(session, origin, sent, before)
         return "pressed $k"
     }
@@ -1224,7 +1226,8 @@ class PhoneControl : AccessibilityService() {
         private const val SLIDE_MS = 260L
         // Lists report a movement about every 100 ms, so a shorter silence already means that they stopped.
         private const val SCROLL_QUIET = 180L
-        private const val PROMPT_START = "Permission request pending."
+        internal const val LOCKED = "Ask the user to unlock the phone."
+        internal const val PROMPT_START = "Permission request pending."
         private const val PROMPT_PENDING = "$PROMPT_START Ask the user to respond, then inspect the screen."
         private const val HIDDEN_ADVICE = "Android hides the window in front from Jusvoq, " +
             "so it is probably that request. Ask the user to respond on the phone, then inspect the screen."

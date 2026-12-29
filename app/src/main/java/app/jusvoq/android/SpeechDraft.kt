@@ -9,19 +9,23 @@ internal class SpeechDraft(private val now: () -> Long) {
     private var pending: Prepared? = null
     private var ended = false
 
-    class Prepared(val text: String) {
+    class Prepared(val text: String, apps: AppNames = AppNames.NONE) {
         val stop: Boolean
         val unfinished: Boolean
         val repeat: Boolean
         val command: String?
 
         init {
-            val match = QuickRequest.Match.from(text)
+            val match = QuickRequest.Match.from(text, apps)
             stop = match.stop
             unfinished = match.unfinished
             repeat = match.repeat
             command = match.command
         }
+
+        /** The same words, now also compared with the installed apps. Nothing already recognized changes. */
+        fun withApps(apps: AppNames) =
+            if (apps === AppNames.NONE || stop || unfinished || repeat || command != null) this else Prepared(text, apps)
     }
 
     class Final(val request: Prepared, val reused: Boolean, private val at: Long, private val now: () -> Long) {

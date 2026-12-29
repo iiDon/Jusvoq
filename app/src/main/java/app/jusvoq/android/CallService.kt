@@ -594,6 +594,9 @@ class CallService : Service() {
         private val ONE_AT_A_TIME = setOf("act", "settings", "find", "draw", "find_contact")
         @Volatile private var running: CallService? = null
 
+        /** Android reads a reply aloud on the media stream, so it counts as playing media. */
+        internal val readingAloud get() = running?.speech?.speaking == true
+
         /** A conflated state collector can skip a rapid mute followed by unmute. */
         @androidx.annotation.MainThread
         fun mute(value: Boolean = !Call.state.value.muted) {
