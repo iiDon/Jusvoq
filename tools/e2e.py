@@ -1,7 +1,7 @@
 """End-to-end test on an English emulator, with fake Gemini servers instead of a key.
 
     pip install websockets
-    python tools/e2e.py [--confirm-only | --check-captions | --bench-find | --bench-launch | --bench-planner | --bench-chain | --check-marks] [--rtl] [folder for screenshots]
+    python tools/e2e.py [--confirm-only | --check-captions | --check-tasks | --bench-find | --bench-launch | --bench-planner | --bench-chain | --check-marks] [--rtl] [folder for screenshots]
 
 Use --confirm-only with the current SideTest build for decisions, a resized target
 and manual takeover without the timeout drill.
@@ -52,6 +52,9 @@ and a touch, and times the first action with no prompt ("quiet": permission pend
 counts presses that reached the demo after it asked and after Android drew the prompt, resets
 the demo's permission after each run and counts unwanted grants. The fixture must stay
 denied. Without the opt-in no grant may happen.
+Use --check-tasks with the fixture for delegated tasks: while one runs the live model's phone tools are
+refused and reading works, the user's voice in either language or a touch stops it before its next step, a
+request that only contains "stop" does not, and the phone is free again when it ends.
 Use --rtl when Jusvoq is in Arabic. Keep the emulator system language English.
 
 The debug APK must be installed, its permissions granted and its accessibility
@@ -90,6 +93,7 @@ def options(argv):
                       help="Draw every named ink on a light and a dark screen and count its pixels")
     mode.add_argument("--check-captions", action="store_true",
                       help="Check that caption scrolling keeps the reader's place and returns to live captions")
+    mode.add_argument("--check-tasks", action="store_true", help="Check who may use the phone during a delegated task, and what stops it")
     mode.add_argument("--confirm-only", action="store_true", help="Only test SideTest confirmations and takeover")
     parser.add_argument("--rtl", action="store_true", help="Use Arabic Jusvoq confirmation layout")
     parser.add_argument("--display", choices=("landscape", "compact", "large", "large-compact", "large-landscape"),
@@ -134,6 +138,7 @@ CHECK_MARKS = False
 CHECK_INK = False
 CHECK_CAPTIONS = False
 CHECK_LATE = None
+CHECK_TASKS = False
 TRIALS = 5
 ONLY = ()
 DISPLAY = None
@@ -212,6 +217,12 @@ class Rest(BaseHTTPRequestHandler):
                     require_fixture()
                 send(json.dumps({"id": int(match[1]) if match else 0}), final=True)
                 return
+            if CHECK_TASKS and (plan := task_plan(text)):
+                send(plan)
+                Rest.sent_wait.set()
+                time.sleep(TASK_WAIT_MS / 1000 + 2 if "done" not in plan else 0)
+                send("", final=True)
+                return
             if text.startswith("Question: fixture conflicting verdict\n"):
                 send('{"yes":false}')
                 send('{"yes":true}', final=True)
@@ -241,6 +252,130 @@ class Rest(BaseHTTPRequestHandler):
                 send('done "battery page checked"', final=True)
         except OSError:
             pass
+
+
+TASK_WAIT_MS = 6000
+
+
+def task_plan(context):
+    """The fake planner's commands. Only the task line counts: the context also quotes the user."""
+    task = re.search(r"^Task: (.*)", context, re.M)
+    if not task:
+        return None
+    if "fixture long" in task[1]:
+        # The navigation may only run when nothing stopped the task during the wait.
+        return f'wait {TASK_WAIT_MS}\nopen "Settings"\n'
+    if "fixture short" in task[1]:
+        return 'wait 3500\ndone "short task finished"\n'
+    return None
+
+
+def task_refused(reply):
+    return reply.get("ok") is False and "a delegated task is using the phone" in reply.get("error", "")
+
+
+def task_state(status):
+    """The newest task's state from a task status reply."""
+    match = re.match(r"#\d+ (\w+):", (status.get("tasks") or [""])[-1])
+    return match[1] if match else None
+
+
+async def check_tasks(start, content, notes, wait_for_screen):
+    async def state():
+        return task_state(await start("task", op="status"))
+
+    async def delegate(text):
+        while not notes.empty():
+            notes.get_nowait()
+        Rest.sent_wait.clear()
+        begun = await start("task", op="delegate", text=text)
+        if not begun.get("ok") or not await asyncio.to_thread(Rest.sent_wait.wait, 8):
+            raise RuntimeError("The delegated task did not start")
+        return time.monotonic()
+
+    async def note(words, timeout=8):
+        end = time.monotonic() + timeout
+        while (left := end - time.monotonic()) > 0:
+            try:
+                if words in await asyncio.wait_for(notes.get(), left):
+                    return True
+            except asyncio.TimeoutError:
+                break
+        return False
+
+    async def say(text):
+        await content(inputTranscription={"text": text})
+
+    async def touch():
+        tap(.1, .1)  # A blank corner of the fixture.
+
+    await open_fixture(wait_for_screen)
+    await delegate("fixture long tools")
+    for name, args in (("act", {"lines": ["press home"]}), ("settings", {"target": "battery"}),
+                       ("find", {"target": "Stores"}), ("draw", {"lines": ["circle 500 500 50"]})):
+        report(task_refused(await start(name, **args)), f"{name} is refused while a task runs")
+    seen = await start("screen")
+    report(seen.get("ok") and "Stores" in seen.get("screen", ""), "reading works while a task runs")
+    require_fixture()
+    report(await state() == "running", "refused tools leave the task running")
+    await start("task", op="stop")
+    freed = await start("act", lines=["scroll right @\"Nike\""])
+    report(freed.get("ok"), "the live model can act right after stopping the task", freed.get("error"))
+
+    await open_fixture(wait_for_screen)
+    await delegate("fixture long control")
+    report(await asyncio.to_thread(wait_for_settings_focus, TASK_WAIT_MS / 1000 + 4), "a task nobody stops takes its next step")
+    await start("task", op="stop")
+
+    for label, stop in (("spoken stop", lambda: say("stop")), ("spoken Arabic correction", lambda: say("لا، قصدي إعدادات الصوت")),
+                        ("touch", touch)):
+        await open_fixture(wait_for_screen)
+        begun = await delegate("fixture long " + label)
+        await asyncio.sleep(2.4)  # Words that come sooner may still belong to the request.
+        running = await state() == "running"
+        said = time.monotonic()
+        await stop()
+        now = None
+        while time.monotonic() - said < 2 and (now := await state()) == "running":
+            await asyncio.sleep(.05)
+        took = time.monotonic() - said
+        report(running and now == "stopped", f"{label} stops the task", f"({took * 1000:.0f} ms) state={now}")
+        if stop is touch:
+            report(await note("took over"), "the live model hears about the touch")
+        else:
+            await content(outputTranscription={"text": "OK."})
+            await content(turnComplete=True)
+            report(await note("stopped when the user spoke"), f"the live model hears about the {label}")
+        await asyncio.sleep(max(0, begun + TASK_WAIT_MS / 1000 + 1 - time.monotonic()))
+        front = re.search(rb"mCurrentFocus=.*app\.jusvoq\.fixture/", adb("shell", "dumpsys", "window"))
+        report(front, f"no later step runs after the {label}")
+
+    for label, early in (("before", True), ("just after", False)):
+        await open_fixture(wait_for_screen)
+        if early:
+            await say("Stop the alarm and check the stores")
+        await delegate("fixture short " + label)
+        if not early:
+            await say("Stop the alarm and check the stores")
+        await asyncio.sleep(1.2)
+        report(await state() == "running", f"'stop the alarm' heard {label} the hand-over keeps the task running")
+        report(await note("short task finished"), f"that task ends normally ({label})")
+        freed = await start("act", lines=['scroll right @"Nike"'])
+        report(freed.get("ok") and await state() == "done", "the live model can act once the task has ended", freed.get("error"))
+        await content(turnComplete=True)
+        await asyncio.sleep(1.6)
+
+    import a11y_audit
+    await delegate("fixture long button")
+    adb("shell", "am", "start", "-W", "-n", a11y_audit.ACTIVITY)
+    names = ("Stop task", "أوقف المهمة")
+    shown = []
+    for _ in range(3):
+        await asyncio.sleep(1)
+        shown.append(await state() == "running" and a11y_audit.find(await asyncio.to_thread(a11y_audit.dump), lambda t: t in names) is not None)
+    report(all(shown), "Stop task stays visible while the task runs", shown)
+    await asyncio.to_thread(a11y_audit.tap_text, *names, wait=.5)
+    report(await state() == "stopped", "Stop task stops it")
 
 
 def require_fixture():
@@ -1901,6 +2036,12 @@ async def session(ws):
         await benchmark_planner(start, notes, wait_for_screen)
         await finish_call()
         return
+    if CHECK_TASKS:
+        if not first:
+            raise RuntimeError("Reconnect invalidated task checks")
+        await check_tasks(start, content, notes, wait_for_screen)
+        await finish_call()
+        return
     if CHECK_LATE:
         if not first:
             raise RuntimeError("Reconnect invalidated late prompt checks")
@@ -2168,7 +2309,7 @@ async def main():
         finally:
             if DISPLAY:
                 a11y_audit.configure(a11y_audit.CONFIGS["default"])
-            if (CONFIRM_ONLY or CHECK_LATE or BENCH_LAUNCH or BENCH_PLANNER or BENCH_CHAIN or CHECK_MARKS or CHECK_TARGETS or CHECK_INK or CHECK_CAPTIONS) and (not DONE.is_set() or not all(results)):
+            if (CONFIRM_ONLY or CHECK_LATE or CHECK_TASKS or BENCH_LAUNCH or BENCH_PLANNER or BENCH_CHAIN or CHECK_MARKS or CHECK_TARGETS or CHECK_INK or CHECK_CAPTIONS) and (not DONE.is_set() or not all(results)):
                 # Clear any pending prompt before another independent run.
                 adb("shell", "am", "force-stop", "app.jusvoq.android.debug")
             for p in ("8765", "8766"):
@@ -2190,6 +2331,7 @@ if __name__ == "__main__":
         sys.exit(0 if passed else 1)
     BENCH_LAUNCH = args.bench_launch
     CHECK_LATE, TRIALS, ONLY = args.check_late_prompt, args.trials, args.scenarios.split(",")
+    CHECK_TASKS = args.check_tasks
     BENCH_FIND = args.bench_find
     BENCH_PLANNER = args.bench_planner
     BENCH_CHAIN = args.bench_chain
