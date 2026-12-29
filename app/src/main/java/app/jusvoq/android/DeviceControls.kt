@@ -153,6 +153,7 @@ internal object LocalReply {
         DeviceActions.TORCH_NONE to Said("This phone has no flashlight I can use.", "ما لقيت كشاف في هذا الجوال."),
         DeviceActions.TORCH_BUSY to Said("Another app is using the camera, so the flashlight is busy.", "فيه تطبيق يستخدم الكاميرا، والكشاف مشغول."),
         DeviceActions.TORCH_FAILED to Said("The flashlight didn't change.", "الكشاف ما تغيّر."),
+        PhoneControl.CLOCK_REFUSED to Said("The clock app didn't take the timer. Set it there by hand.", "تطبيق الساعة ما قبل المؤقت. حطه من التطبيق نفسه."),
         DeviceActions.VOLUME_FIXED to Said("This device has a fixed volume.", "مستوى الصوت ثابت في هذا الجهاز."),
         DeviceActions.MUTED to Said("Media muted.", "كتمت صوت الوسائط."),
         DeviceActions.PLAYING to Said("Playing.", "اشتغل."),
@@ -163,13 +164,40 @@ internal object LocalReply {
     )
     private val percent = Regex("(\\d+)%$")
 
+    private val timer = Regex("^gave the clock app a timer of (\\d+) seconds$")
+
+    /** Android only hands the timer over. Nothing reports that it runs, so neither the receipt nor the reply says so. */
+    fun timerReceipt(seconds: Long) = "gave the clock app a timer of $seconds seconds"
+
+    /** Hours, minutes and seconds with the grammar of each number: دقيقة، دقيقتين، 3 دقايق، 11 دقيقة. */
+    fun length(seconds: Int, english: Boolean): String {
+        fun arabic(n: Int, one: String, two: String, few: String) = when (n) {
+            1 -> one
+            2 -> two
+            in 3..10 -> "$n $few"
+            else -> "$n $one"
+        }
+        fun english(n: Int, one: String) = if (n == 1) "1 $one" else "$n ${one}s"
+        val (h, m, s) = Triple(seconds / 3600, seconds / 60 % 60, seconds % 60)
+        return listOfNotNull(
+            h.takeIf { it > 0 }?.let { if (english) english(it, "hour") else arabic(it, "ساعة", "ساعتين", "ساعات") },
+            m.takeIf { it > 0 }?.let { if (english) english(it, "minute") else arabic(it, "دقيقة", "دقيقتين", "دقايق") },
+            s.takeIf { it > 0 }?.let { if (english) english(it, "second") else arabic(it, "ثانية", "ثانيتين", "ثواني") },
+        ).joinToString(if (english) " " else " و")
+    }
+
+    private fun timer(receipt: String): Said? {
+        val seconds = timer.find(receipt)?.groupValues?.get(1)?.toIntOrNull() ?: return null
+        return Said("I gave the clock app a timer for ${length(seconds, true)}.", "أرسلت لتطبيق الساعة مؤقت ${length(seconds, false)}.")
+    }
+
     /** These change something the screen may not show, so the user needs words. */
     fun needed(line: String) = line.startsWith("torch ") || line.startsWith("volume ") || line.startsWith("media ") ||
-        line == "press volume_up" || line == "press volume_down"
+        line.startsWith("timer ") || line == "press volume_up" || line == "press volume_down"
 
     fun done(line: String, receipt: String, english: Boolean): String? {
         if (!needed(line)) return null
-        val said = replies[receipt] ?: percent.find(receipt)?.groupValues?.get(1)?.let { Said("Volume $it%.", "الصوت $it%.") }
+        val said = replies[receipt] ?: timer(receipt) ?: percent.find(receipt)?.groupValues?.get(1)?.let { Said("Volume $it%.", "الصوت $it%.") }
             ?: if (receipt.endsWith(DeviceActions.TRACK_SILENT)) Said("I sent it, but nothing is playing.", "أرسلت الأمر، بس ما فيه شي شغال.")
             else Said("Sent. I can't confirm the change.", "أرسلت الأمر، وما أقدر أتأكد من التغيير.")
         return if (english) said.en else said.ar

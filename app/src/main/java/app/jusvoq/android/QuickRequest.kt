@@ -90,7 +90,7 @@ internal object QuickRequest {
             "ارجع للشاشة الرئيسية", "روح للشاشة الرئيسية", "الشاشة الرئيسية" -> "press home"
             "back", "go back", "ارجع", "رجوع", "ارجع ورا", "ارجع لورا", "ارجع للخلف" -> "press back"
             // A Settings page keeps its name even when an app has the same one.
-            else -> direct[polite(key)] ?: settings(key) ?: app(key, apps)
+            else -> direct[polite(key)] ?: settings(key) ?: app(key, apps) ?: NumberRequest.command(polite(key))
         }
     }
 
