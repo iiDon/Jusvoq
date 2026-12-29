@@ -349,7 +349,7 @@ internal class Rig(
 
     fun agentLines() = Call.state.value.lines.filter { !it.fromUser }.map { it.text }
 
-    /** What the user could hear or read from the assistant. The caption also echoes the user's own words. */
+    /** What the user could hear or read from the assistant. */
     fun published() = spoken.map { it.first } + agentLines()
 
     /** Everything that must be true when no unrelated or stale content left the phone. Empty means clean. */

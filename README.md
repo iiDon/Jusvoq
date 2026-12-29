@@ -27,7 +27,7 @@ Jusvoq is a Kotlin voice assistant for Android 11 and newer. Start a call, leave
 
 1. Install the signed APK from [Releases](https://github.com/iiDon/Jusvoq/releases). Check the download against the attached SHA256SUMS.txt.
 2. Choose **Continue with ChatGPT** to use your ChatGPT plan without an API key, or **Connect a model** to enter your own provider key. Start with Gemini Live for native streaming voice. Provider availability, quotas and charges apply.
-3. Allow microphone access and enable the Jusvoq accessibility service if you trust it to read and operate your screen. Allow notifications for ongoing call controls. Android may restrict accessibility for sideloaded apps.
+3. Allow microphone access and enable the Jusvoq accessibility service if you trust it to read and operate your screen. The setup button opens the closest accessibility page your phone offers. If Jusvoq says screen access is on but not started, turn it off and on again there. Android may block accessibility for sideloaded apps; the setup screen shows how to allow it. Allow notifications for ongoing call controls.
 4. Start a call and try “Show me where to change screen timeout, without changing it.” In Guide mode you tap each step. With phone control enabled, Jusvoq can navigate to the setting and highlight it for you. End the session when finished.
 
 **Optional on Android 13 and later** · In Advanced settings, “Automatically allow notifications” applies to all profiles and is off by default. It lets Jusvoq approve a verified notification prompt when opening another app. Android may still require your tap if the dialog is hidden. This is separate from Jusvoq’s own call notifications. Turning the option off leaves existing grants in place. Manage them in Android Settings.
@@ -43,7 +43,7 @@ Both modes disable phone actions, drawing, screenshot sharing, contact lookup an
 
 ### Make it yours
 
-- Choose spoken replies, captions or silent operation. Silent mode still listens during the call.
+- Choose spoken replies, captions or silent operation. Over other apps, the assistant’s reply appears at the top under the call island. Your own words appear only in the conversation inside Jusvoq. Silent mode still listens during the call.
 - Use guidance to follow along or allow the assistant to operate controls. Switch drawing and screenshots off independently.
 - Save a built-in profile as a new one. Update your copy or save another variant. Credentials stay separate from profiles.
 - Choose Gemini, ChatGPT, OpenAI, Claude, Kimi, Qwen or a compatible HTTPS endpoint. Check the model ID, region and tool-calling support. Image input requires a vision-capable model. Chat models rely on Android speech services for voice interaction.

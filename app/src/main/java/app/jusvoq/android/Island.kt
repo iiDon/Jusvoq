@@ -69,6 +69,12 @@ class Island(context: Context, private val wm: WindowManager, private val onOuts
     private var camera = 0f // centre of the camera, from the top
     private var byHand = false
     private var big = false // the window has room for the open island
+    private var barBottom = 0f // of the status bar and any camera cutout
+
+    /** Where the free screen below the island starts, in px. Called each time it moves. */
+    var onBottom: (Float) -> Unit = {}
+    var bottom = 0f
+        private set(v) { if (field != v) { field = v; onBottom(v) } }
 
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val edge = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
@@ -186,6 +192,8 @@ class Island(context: Context, private val wm: WindowManager, private val onOuts
         // The reported hole starts at the screen edge, so the status bar's middle is the better guide.
         val bar = m.windowInsets.getInsets(android.view.WindowInsets.Type.statusBars()).top
         camera = maxOf(bar / 2f, 24 * d)
+        barBottom = maxOf(bar, m.windowInsets.displayCutout?.safeInsetTop ?: 0).toFloat()
+        bottom = maxOf(barBottom, camera + SMALL_H / 2 * d)
     }
 
     override fun onConfigurationChanged(c: Configuration?) {
@@ -274,6 +282,7 @@ class Island(context: Context, private val wm: WindowManager, private val onOuts
         val w = lerp(lerp(SMALL_H * d, smallW, born.at), bigW, o)
         val top = camera - SMALL_H / 2 * d
         body.set(width / 2f - w / 2, top, width / 2f + w / 2, top + h)
+        bottom = maxOf(barBottom, body.bottom)
         val round = minOf(h / 2, lerp(SMALL_H / 2 * d, 38 * d, o.coerceIn(0f, 1f)))
 
         val phase = state.phase

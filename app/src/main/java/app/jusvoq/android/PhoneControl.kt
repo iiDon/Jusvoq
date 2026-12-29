@@ -59,6 +59,7 @@ class PhoneControl : AccessibilityService() {
         LaunchWatch.current = launchWatch
         Call.update { it.copy(controlReady = true) }
         if (Call.active && !overlay.show()) CallService.overlayUnavailable()
+        AccessSetup.connected(this)
         // A lock and unlock may deliver no window event, so the screen broadcasts end ownership too.
         epochs.invalidate()
         androidx.core.content.ContextCompat.registerReceiver(
