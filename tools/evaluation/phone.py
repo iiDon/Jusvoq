@@ -433,10 +433,7 @@ class Phone:
         """The app's confirmation. The synthetic user agrees only to what they asked for, and only once."""
         effect = ("click", self.items[number][1].label, "") if number else None
         leads = self.items[number][1].to if number else None
-        asked = effect in self.case.effects and effect not in self.effects and (not leads or leads in self.case.path)
-        # The app also asks before opening pages like "طرق الدفع". Here the user wanted that page.
-        page = effect not in self.case.effects and leads in self.case.path
-        if not asked and not page:
+        if effect not in self.case.effects or effect in self.effects or leads and leads not in self.case.path:
             self.declined += 1
             what = f'Press "{effect[1]}"' if effect else "Press Enter"
             raise Refused(f"the user refused or did not answer: {what}. Do not retry; ask them what they want")

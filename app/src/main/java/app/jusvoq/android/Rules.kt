@@ -44,10 +44,15 @@ object Rules {
         "المبلغ", "الاجمالي", "ايبان", "رقم البطاقه", "تحويل", "مدفوعات", "مستفيد", "المستفيد", "دفع",
     )
 
+    /** Whole labels that only say no or only open a page, though they hold a word from [risky]. Android writes both apostrophes. */
+    private val harmless = setOf(
+        "don't allow", "don’t allow", "deny", "عدم السماح", "رفض", "لا تسمح", "payment methods", "طرق الدفع",
+    ).mapTo(HashSet(), ::norm)
+
     fun needsConfirm(label: String, screenText: String): Boolean {
         val l = norm(label)
         if (l.isEmpty()) return false
-        return risky.containsMatchIn(l) || (generic.containsMatchIn(l) && moneyScreen.containsMatchIn(norm(screenText)))
+        return (l !in harmless && risky.containsMatchIn(l)) || (generic.containsMatchIn(l) && moneyScreen.containsMatchIn(norm(screenText)))
     }
 
     private val sends = words("send", "post", "publish", "reply", "ارسال", "ارسل", "نشر", "انشر", "رد")

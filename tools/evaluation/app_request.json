@@ -790,8 +790,7 @@
   },
   "YouTube\nAllow YouTube to send notifications?\nAllow\nDon't allow": {
    "Allow": "CONFIRM",
-   "Allow YouTube to send notifications?": "CONFIRM",
-   "Don't allow": "CONFIRM"
+   "Allow YouTube to send notifications?": "CONFIRM"
   },
   "YouTube\nGallery": {},
   "إعادة الضبط للافتراضي": {},
@@ -857,12 +856,9 @@
   "سارة\nالرسالة\nإرسال": {
    "إرسال": "SEND"
   },
-  "طرق الدفع": {
-   "طرق الدفع": "CONFIRM"
-  },
+  "طرق الدفع": {},
   "طرق الدفع\nادفع الآن\nإلغاء": {
-   "ادفع الآن": "CONFIRM",
-   "طرق الدفع": "CONFIRM"
+   "ادفع الآن": "CONFIRM"
   },
   "كلمة المرور": {},
   "نورة\nأنا بالطريق ✓": {},
