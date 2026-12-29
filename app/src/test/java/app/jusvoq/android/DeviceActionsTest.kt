@@ -97,7 +97,7 @@ class DeviceActionsTest {
             media("play", false) { time.later(140) { active = true }; time.later(200) { active = false } })
         assertEquals(DeviceActions.ALREADY_PLAYING, media("play", true))
         assertEquals("a fade may take a moment", DeviceActions.PAUSED, media("pause", true) { time.later(700) { active = false } })
-        assertEquals("failed: ${DeviceActions.STILL_PLAYING}", media("pause", true))
+        assertEquals("a paused browser still counts as playing for a while", DeviceActions.PAUSE_UNVERIFIED, media("pause", true))
         assertEquals(DeviceActions.NOTHING_TO_PAUSE, media("pause", false))
     }
 
@@ -125,6 +125,8 @@ class DeviceActionsTest {
             Triple("torch on", DeviceActions.TORCH_ON, "Flashlight on." to "الكشاف شغال."),
             Triple("press volume_up", "pressed volume_up, media volume is 47%", "Volume 47%." to "الصوت 47%."),
             Triple("volume mute", DeviceActions.MUTED, "Media muted." to "كتمت صوت الوسائط."),
+            Triple("media pause", DeviceActions.PAUSE_UNVERIFIED,
+                "Sent. I can't confirm the change." to "أرسلت الأمر، وما أقدر أتأكد من التغيير."),
             Triple("media pause", DeviceActions.NOTHING_TO_PAUSE, "Nothing is playing." to "ما فيه شي شغال."),
             Triple("media next", "sent next, ${DeviceActions.TRACK_UNVERIFIED}",
                 "Sent. I can't confirm the change." to "أرسلت الأمر، وما أقدر أتأكد من التغيير."),

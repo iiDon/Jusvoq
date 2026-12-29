@@ -1215,3 +1215,18 @@ class DroppedRequestTest(unittest.TestCase):
         source = Path(__file__).resolve().parent.parent / "app/src/main/java/app/jusvoq/android/Chat.kt"
         for sentence in chat.DROPPED:
             self.assertIn(f'"{sentence}"', source.read_text(encoding="utf-8"))
+
+
+class SettledFocusTest(unittest.TestCase):
+    def look(self, *windows):
+        import speech_replay
+        seen = list(windows)
+        return speech_replay.settled_focus(lambda: seen.pop(0) if len(seen) > 1 else seen[0], lambda _: None), len(seen)
+
+    def test_only_an_empty_focus_is_looked_at_again(self):
+        self.assertEqual((b"mCurrentFocus=Window{1 page}", 1), self.look(b"mCurrentFocus=null", b"", b"mCurrentFocus=Window{1 page}"))
+        # The wrong page is never given time to turn into the right one.
+        self.assertEqual((b"mCurrentFocus=Window{1 wrong}", 1), self.look(b"mCurrentFocus=Window{1 wrong}", b"mCurrentFocus=Window{2 page}"))
+
+    def test_a_focus_that_stays_empty_is_returned_empty(self):
+        self.assertEqual(b"mCurrentFocus=null", self.look(b"mCurrentFocus=null")[0])
