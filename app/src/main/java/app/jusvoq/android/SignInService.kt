@@ -84,8 +84,8 @@ internal class SystemBrowser(private val context: Context, private val english: 
     }
 }
 
-/** The selector picks a browser even when the ChatGPT app offers to open OpenAI addresses. */
-private fun browse(url: String) = Intent(Intent.ACTION_VIEW, url.toUri()).addCategory(Intent.CATEGORY_BROWSABLE)
+/** The selector picks a browser even when another app offers to open the address, as ChatGPT does for OpenAI. */
+internal fun browse(url: String) = Intent(Intent.ACTION_VIEW, url.toUri()).addCategory(Intent.CATEGORY_BROWSABLE)
     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).apply {
         selector = Intent(Intent.ACTION_VIEW, Uri.fromParts("http", "", null)).addCategory(Intent.CATEGORY_BROWSABLE)
     }

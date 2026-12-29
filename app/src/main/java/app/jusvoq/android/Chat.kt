@@ -15,8 +15,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** One entry of the conversation, as the API wants it, and which model wrote it. */
-class Turn(val content: JSONObject, val model: String?, val observation: String? = null)
+/** One entry of the conversation, as the API wants it, and which model wrote it. [sources] are only for the screen. */
+class Turn(val content: JSONObject, val model: String?, val observation: String? = null, val sources: List<Source> = emptyList())
 
 /**
  * The call without a voice: the user talks, a stronger text model hears the recording itself, works, and writes back.
@@ -229,12 +229,13 @@ internal class Chat(
         do {
             val heard = ArrayList<Said>()
             val done = ArrayList<String>()
+            val sources = ArrayList<Source>()
             val guard = agent.readOnlyGuard()
             var reply = ""
             var dropped = false
             try {
                 phase(Phase.Listening, Phase.Acting)
-                reply = turn(heard, done, guard)
+                reply = turn(heard, done, guard, sources)
             } catch (e: CancellationException) {
                 done += "stopped by the user before it was finished"
                 throw e
@@ -245,14 +246,16 @@ internal class Chat(
             } finally {
                 heard.forEach { it.early?.cancel() }
                 phase(Phase.Acting, Phase.Listening)
-                withContext(NonCancellable) { dropped = !keep(heard, done, reply, guard) }
+                withContext(NonCancellable) { dropped = !keep(heard, done, reply, guard, sources) }
             }
             if (dropped) heard.lastOrNull()?.let { tellDropped(it, currentCoroutineContext().job) }
         } while (!rest())
     }
 
-    /** One request from start to end: think, act, look, until the model writes its answer. */
-    private suspend fun turn(heard: MutableList<Said>, done: MutableList<String>, guard: ReadOnlyTurn?): String {
+    /** One request from start to end: think, act, look, until the model writes its answer. [sources] gets what the answer cites. */
+    private suspend fun turn(
+        heard: MutableList<Said>, done: MutableList<String>, guard: ReadOnlyTurn?, sources: MutableList<Source>,
+    ): String {
         fun dispatch() {
             if (BuildConfig.DEBUG) heard.lastOrNull()?.speech?.firstDispatch { ms, reused ->
                 android.util.Log.d("Jusvoq", "Speech final to first tool: ${ms}ms, prepared=$reused")
@@ -316,6 +319,8 @@ internal class Chat(
         val before = if (readOnly) emptyList() else history()
         // One user request. A call that already ran here never runs again, even if a gateway sends it back.
         val completed = CompletedCalls()
+        // The last pages cited for this request. An answer after a tool step may rest on the search before it.
+        var cited = emptyList<Source>()
         for (step in 1..40) {
             val revision = pendingEnd.snapshot()
             // A private session never shares a picture, whatever the hands would offer.
@@ -325,6 +330,7 @@ internal class Chat(
             guard?.requireCurrent()
             // A correction during inference supersedes every pending tool, including hang-up.
             if (corrected()) {
+                cited = emptyList()
                 val updated = JSONArray()
                 listen(updated)
                 now += Turn(JSONObject().put("role", "user").put("parts", updated), null,
@@ -332,6 +338,7 @@ internal class Chat(
                 continue
             }
             now += out
+            if (out.sources.isNotEmpty()) cited = out.sources
             val parts = out.content.optJSONArray("parts") ?: JSONArray()
             val all = (0 until parts.length()).map(parts::getJSONObject)
             val calls = all.mapNotNull { it.optJSONObject("functionCall") }
@@ -341,6 +348,7 @@ internal class Chat(
             if (accepted && calls.singleOrNull()?.optString("name") == "end_call") {
                 currentCoroutineContext().ensureActive()
                 pendingEnd.schedule(revision, null, guard)?.let(hangUp)
+                sources += cited
                 return text
             }
             // The model chose every call from the same screen. They run in order until one fails or needs reading.
@@ -373,9 +381,14 @@ internal class Chat(
             }
             // The reply ended early after a step that skipped its look. The model must still see where it got to.
             if (unseen) last?.put("screen", agent.seen())
+            val asked = heard.size
             listen(back)
+            if (heard.size > asked) cited = emptyList()
             if (back.length() == 0) {
-                if (text.isNotEmpty() || step >= 3) return text
+                if (text.isNotEmpty() || step >= 3) {
+                    sources += cited
+                    return text
+                }
                 back.put(words("[no answer arrived: continue, or write your reply]"))
             }
             now += Turn(JSONObject().put("role", "user").put("parts", back), null)
@@ -414,7 +427,7 @@ internal class Chat(
     }
 
     /** False when the guard dropped the request, so nothing was kept or shown. */
-    private suspend fun keep(heard: List<Said>, done: List<String>, reply: String, guard: ReadOnlyTurn?): Boolean {
+    private suspend fun keep(heard: List<Said>, done: List<String>, reply: String, guard: ReadOnlyTurn?, sources: List<Source>): Boolean {
         // Same check as below, before anything is said.
         if (guard?.valid() == false) return false
         val silent = reply.isBlank() || SILENT in reply
@@ -433,7 +446,7 @@ internal class Chat(
         if (shown) {
             trace("said: $reply")
             Call.endLine()
-            Call.transcript(false, reply)
+            Call.transcript(false, reply, sources)
             Call.endLine()
         }
         if (!readOnly) memory.add(listOf(Line(true, said), Line(false, mine.ifEmpty { if (SILENT in reply) "(done)" else "(stopped)" })))

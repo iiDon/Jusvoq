@@ -153,6 +153,13 @@ internal object ResponsesApi {
         return JSONObject().put("role", "model").put("parts", parts).put(REPLAY, JSONArray(items.map(::replay)))
     }
 
+    /** The pages cited by the part of [reply] that the user sees. */
+    fun sources(reply: JSONObject): List<Source> {
+        val messages = reply.optJSONArray(REPLAY)?.objects().orEmpty().filter { it.optString("type") == "message" }
+        val final = messages.filter { it.optString("phase") == "final_answer" }
+        return WebSearch.sources(final.ifEmpty { messages }.flatMap(WebSearch::annotations))
+    }
+
     fun messageText(item: JSONObject): String {
         val content = item.optJSONArray("content") ?: throw ActionFailed("Invalid model response")
         return content.objects().joinToString("") {

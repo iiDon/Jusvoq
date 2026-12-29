@@ -82,10 +82,9 @@ internal class Brain(
         if (!gemini) {
             val frame = jpeg.takeIf { prefs.vision }
             val model = adapter?.model ?: prefs.plannerModel
-            val reply = sendIfCurrent(guard, { request(system, turns, tools, frame, model) }) {
-                direct(model, it, guard, search = plan != null && WebSearch.allowed(searchProfile, access, guard))
-            }
-            return Turn(reply, model)
+            val search = plan != null && WebSearch.allowed(searchProfile, access, guard)
+            val reply = sendIfCurrent(guard, { request(system, turns, tools, frame, model) }) { direct(model, it, guard, search = search) }
+            return Turn(reply, model, sources = if (search) ResponsesApi.sources(reply) else emptyList())
         }
         var last: GeminiBusy? = null
         val rateLimited = mutableSetOf<String>()

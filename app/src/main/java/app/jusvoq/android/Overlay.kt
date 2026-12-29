@@ -118,7 +118,7 @@ class Overlay(private val context: PhoneControl) {
     private fun showCaption(s: CallState) {
         if (s.caption.isEmpty()) answerWords = ""
         val repeated = s.caption.isNotEmpty() && s.caption in answerWords
-        stage?.caption(s.caption, s.phase == Phase.Speaking, s.silent || repeated || MainActivity.visible)
+        stage?.caption(s.caption, s.phase == Phase.Speaking, s.silent || repeated || MainActivity.visible, s.captionSites, english)
         moveAnswer()
     }
 

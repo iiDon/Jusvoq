@@ -56,6 +56,7 @@ class WebSearchTest {
         val plan = plan()
         val spoken = CopyOnWriteArrayList<String>()
         val ran = CopyOnWriteArrayList<String>()
+        val saved = CopyOnWriteArrayList<Line>()
         private val policy = AssistancePolicy(profile.guide, drawing = true, silent = false, remember = false)
         override val readOnly = access.readOnly
         val chat: Chat
@@ -63,7 +64,7 @@ class WebSearchTest {
         init {
             Call.access = access
             Call.update { CallState(phase = Phase.Listening, startedAt = 1) }
-            chat = Chat(scope, this, this, ChatMemory {}, object : ChatSettings {
+            chat = Chat(scope, this, this, ChatMemory { saved += it }, object : ChatSettings {
                 override val guide = profile.guide
                 override val english = true
                 override val quiet = false
@@ -84,8 +85,9 @@ class WebSearchTest {
         override fun stop() {}
         override suspend fun transcribe(wav: String) = ""
         override suspend fun chat(system: String, turns: List<Turn>, tools: JSONArray, jpeg: String?, guard: ReadOnlyTurn?) =
-            Turn(plan.complete(openAi.client, JSONObject(geminiRequest(system, turns, tools, jpeg, model, true, false)), model,
-                { guard?.requireCurrent() }, search = WebSearch.allowed(profile, access, guard)), model)
+            plan.complete(openAi.client, JSONObject(geminiRequest(system, turns, tools, jpeg, model, true, false)), model,
+                { guard?.requireCurrent() }, search = WebSearch.allowed(profile, access, guard))
+                .let { Turn(it, model, sources = ResponsesApi.sources(it)) }
 
         fun ask(text: String) = runBlocking { chat.ask(text); settle() }
         suspend fun settle() = withTimeout(10_000) { while (chat.busy) delay(2) }
@@ -107,7 +109,7 @@ class WebSearchTest {
         }
         val tool = bodies().first().getJSONArray("tools").getJSONObject(1)
         assertEquals(setOf("type", "search_context_size", "user_location"), tool.keys().asSequence().toSet())
-        assertEquals("No location leaves the phone", """{"type":"approximate"}""", tool.getJSONObject("user_location").toString())
+        assertTrue("Only the time zone", setOf("type", "timezone").containsAll(tool.getJSONObject("user_location").keys().asSequence().toSet()))
         assertEquals("Nothing else changes", setOf("model", "store", "stream", "instructions", "input", "reasoning", "tools"),
             bodies().first().keys().asSequence().toSet())
     }
@@ -277,6 +279,86 @@ class WebSearchTest {
         for ((raw, clean) in cases) assertEquals(clean, WebSearch.spoken(raw))
         for (plain in listOf("According to Reuters, it is 41 degrees...", "[silent]", "حسب رويترز، الحرارة 41  درجة ..", "Version 2.5 (beta) is at stc.com.sa"))
             assertEquals(plain, WebSearch.spoken(plain))
+    }
+
+    // ---- sources ----
+
+    private fun note(url: Any?, title: Any? = "T", type: String = "url_citation") =
+        JSONObject().put("type", type).put("url", url ?: JSONObject.NULL).put("title", title ?: JSONObject.NULL)
+    private fun source(url: Any?, title: Any? = "T") = WebSearch.sources(listOf(note(url, title))).singleOrNull()
+
+    @Test fun onlyHonestHttpsPagesBecomeSources() {
+        assertEquals(Source("https://www.kooora.com/m/1?utm_source=openai", "kooora.com", "موعد المباراة"),
+            source("https://www.kooora.com/m/1?utm_source=openai", " موعد\n المباراة "))
+        for (bad in listOf(null, 7, "", "kooora.com", "http://kooora.com/1", "javascript:alert(1)", "intent://x#Intent;end", "https://",
+            "https://bank.com@evil.example/", "https://u:p@evil.example/", "https://a.com/" + "x".repeat(2000))) assertNull("$bad", source(bad))
+        assertTrue(WebSearch.sources(listOf(note("https://a.com", type = "file_citation"), JSONObject())).isEmpty())
+    }
+
+    @Test fun theRealSiteIsShownWhateverTheTitleSays() {
+        for (title in listOf("alrajhibank.com.sa", "https://alrajhibank.com.sa/login", "Login | alrajhibank.com.sa"))
+            assertEquals(Source("https://evil.example/", "evil.example", ""), source("https://evil.example/", title))
+        assertEquals("What is shown is what opens", "alrajhibank.com.sa", source("https://alrajhibank.com.sa\\@evil.example/")!!.url.substringAfter("://").substringBefore("/"))
+        assertEquals("Direction controls cannot reorder it", "abc", source("https://evil.example/", "\u202Eabc\u2069")!!.title)
+        assertTrue("Lookalike letters stay visible", source("https://\u0430pple.com/")!!.host.startsWith("xn--"))
+        assertEquals("", source("https://a.com/", null)!!.title)
+    }
+
+    @Test fun repeatedPagesCountOnceAndFiveAreEnough() {
+        val same = listOf("https://a.com/x", "https://A.com/x?utm_source=openai", "https://a.com/x#part", "https://a.com/y")
+        assertEquals(listOf("https://a.com/x", "https://a.com/y"), WebSearch.sources(same.map { note(it) }).map { it.url })
+        assertEquals(5, WebSearch.sources((1..9).map { note("https://a.com/$it") }).size)
+    }
+
+    @Test fun sourcesStayWithTheirReplyOnTheScreenOnly() {
+        val rig = Rig()
+        reply(search(), cited("الذهب 4200 دولار. ([a](https://sabq.org/1))", "https://sabq.org/1"))
+        rig.ask("كم سعر الذهب؟")
+        assertEquals(listOf("الذهب 4200 دولار."), rig.spoken.toList())
+        val line = Call.state.value.lines.last()
+        assertEquals(listOf(Source("https://sabq.org/1", "sabq.org", "T")), line.sources)
+        assertEquals(listOf("sabq.org"), Call.state.value.captionSites)
+        assertFalse("sabq" in Call.state.value.caption)
+        assertTrue("Never saved", rig.saved.isNotEmpty() && rig.saved.all { it.sources.isEmpty() && "sabq" !in it.text })
+        reply(FakeOpenAi.message("أهلا"))
+        rig.ask("شكرا لك")
+        assertFalse("Never sent again", "sabq" in bodies().last().toString())
+        assertTrue(Call.state.value.captionSites.isEmpty())
+        assertEquals("The old reply keeps them", 1, Call.state.value.lines.count { it.sources.isNotEmpty() })
+        // An answer without annotations, or with broken ones, is still an answer.
+        for (broken in listOf<Any>("x", JSONArray().put(1).put(JSONObject.NULL))) {
+            reply(FakeOpenAi.message("ok").apply { getJSONArray("content").getJSONObject(0).put("annotations", broken) })
+            rig.ask("سؤال ثاني")
+            assertEquals("ok", rig.spoken.last())
+        }
+        reply(FakeOpenAi.message("ok").apply { getJSONArray("content").getJSONObject(0).remove("annotations") })
+        rig.ask("سؤال ثالث")
+        assertTrue(Call.state.value.lines.last().sources.isEmpty())
+    }
+
+    @Test fun anAnswerAfterAToolStepKeepsTheSearchBeforeIt() {
+        openAi.responses = { seen, out ->
+            if ("function_call_output" in seen.body) FakeOpenAi.sse(out, *answer(FakeOpenAi.message("It is 40 degrees.")))
+            else FakeOpenAi.sse(out, *answer(search(), cited("40 degrees", "https://a.com/x"), FakeOpenAi.call("c1", "screen", "{}")))
+        }
+        Rig().ask("weather and screen")
+        assertEquals(listOf("a.com"), Call.state.value.captionSites)
+    }
+
+    @Test fun theCaptionNamesWholeSitesOnly() {
+        fun plain(s: String?) = s?.filterNot { it in '\u2066'..'\u2069' }
+        val hosts = listOf("kooora.com", "spa.gov.sa")
+        assertEquals("المصادر: kooora.com، spa.gov.sa", plain(CaptionState.sites(hosts, false) { true }))
+        assertEquals("Sources: kooora.com", plain(CaptionState.sites(hosts, true) { "spa" !in it }))
+        assertNull(CaptionState.sites(hosts, true) { false })
+        assertNull(CaptionState.sites(emptyList(), true) { true })
+    }
+
+    @Test fun onlyATimeZoneNameIsShared() {
+        fun place(zone: String) = WebSearch.tool(zone).getJSONObject("user_location")
+        assertEquals("Asia/Riyadh", place("Asia/Riyadh").getString("timezone"))
+        assertEquals(setOf("type", "timezone"), place("Asia/Riyadh").keys().asSequence().toSet())
+        for (offset in listOf("GMT+03:00", "+03:00", "Z")) assertFalse(offset, place(offset).has("timezone"))
     }
 
     // ---- the setting and the rules ----

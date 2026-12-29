@@ -99,7 +99,7 @@ internal fun pickerDescription(name: String, value: String) =
  * When a row is scrolled almost out of view Compose drops the hidden text, which left the sliver
  * that was still on screen with no label.
  */
-private fun Modifier.pickerButton(description: String, actionLabel: String, open: () -> Unit) = clearAndSetSemantics {
+internal fun Modifier.pickerButton(description: String, actionLabel: String, open: () -> Unit) = clearAndSetSemantics {
     role = Role.Button
     contentDescription = description
     onClick(label = actionLabel) { open(); true }
@@ -140,7 +140,7 @@ internal fun CardAction(click: () -> Unit, enabled: Boolean = true, label: @Comp
         contentPadding = PaddingValues(vertical = 8.dp), content = label)
 
 /** The smallest touch target for a button, at any font scale. */
-private val MIN_TARGET = 48.dp
+internal val MIN_TARGET = 48.dp
 
 private val workspace = Regex("[a-zA-Z0-9][a-zA-Z0-9-]{0,61}[a-zA-Z0-9]")
 

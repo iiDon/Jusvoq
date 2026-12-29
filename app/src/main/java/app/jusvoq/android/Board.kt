@@ -94,13 +94,15 @@ class Place(
     val y get() = box.exactCenterY()
 }
 
-/** Where the pointer waits below the island, in px: past a full reply, however large its text is. */
-internal fun pointerHome(density: Float, textSize: Float): Float {
+/** Where the pointer waits below the island, in px: past a full reply and its line of [sites], however large the text is. */
+internal fun pointerHome(density: Float, textSize: Float, sites: Boolean = false): Float {
     val scale = (textSize / (CAPTION_SP * density)).coerceAtLeast(1f)
-    return (CAPTION_FRAME_DP + (Pointer.HOME_DP - CAPTION_FRAME_DP) * scale) * density
+    val lines = if (sites) CAPTION_LINES + 1 else CAPTION_LINES
+    return (CAPTION_FRAME_DP + (Pointer.HOME_DP - CAPTION_FRAME_DP) * scale * lines / CAPTION_LINES) * density
 }
 
 private const val CAPTION_SP = 15f
+private const val CAPTION_LINES = 3
 private const val CAPTION_FRAME_DP = 28f // the gap above the reply and its padding, which do not scale
 
 /** The full-screen layer nobody can touch: drawings, captions and the dot that shows where the agent presses. */
@@ -139,6 +141,9 @@ class Board(context: Context) : View(context) {
     private val pointer = Pointer(d)
     private val caption = CaptionState()
     private var captionLayout: StaticLayout? = null
+    private var sites = emptyList<String>()
+    private var english = false
+    private var sited = false // the layout has the line of sites
     /** Top of the caption: just under the call island. */
     var captionTop = 0f
         set(v) {
@@ -147,7 +152,7 @@ class Board(context: Context) : View(context) {
             pointer.rest(width / 2f, homeY)
             if (captionLayout != null || pointer.visible) invalidate()
         }
-    private val homeY get() = captionTop + pointerHome(d, plain.textSize)
+    private val homeY get() = captionTop + pointerHome(d, plain.textSize, sited)
     /** Space the caption takes below [captionTop], 0 without one. */
     val captionHeight get() = captionLayout?.let { it.height + CAPTION_FRAME_DP * d } ?: 0f
     private val later = Runnable { invalidate() } // one planned redraw at most: they must not pile up
@@ -203,24 +208,32 @@ class Board(context: Context) : View(context) {
         postInvalidateOnAnimation()
     }
 
-    /** The assistant's reply. It stays while [talking], then long enough to finish reading. */
-    fun caption(t: String, talking: Boolean, hidden: Boolean) {
+    /** The assistant's reply and the [sites] it cites. It stays while [talking], then long enough to finish reading. */
+    fun caption(t: String, talking: Boolean, hidden: Boolean, sites: List<String> = emptyList(), english: Boolean = false) {
         val before = caption.shown
         val clearIn = caption.update(t, talking, hidden) ?: return
         removeCallbacks(clearCaption)
         if (clearIn != CaptionState.HOLD) postDelayed(clearCaption, clearIn)
-        if (caption.shown != before) layoutCaption()
+        val same = caption.shown == before && this.sites == sites
+        this.sites = sites
+        this.english = english
+        if (!same) layoutCaption()
     }
 
-    /** At most three lines, keeping the newest words. */
+    /** At most three lines, keeping the newest words, and one more for the sites. */
     private fun layoutCaption() {
         val text = caption.shown
         val room = minOf(width - 64 * d, 440 * d).toInt()
+        sited = false
         captionLayout = if (text.isEmpty() || room <= 0) null else {
             val way = if (CaptionState.rtl(text)) TextDirectionHeuristics.RTL else TextDirectionHeuristics.LTR
             fun lay(t: String) = StaticLayout.Builder.obtain(t, 0, t.length, plain, room).setTextDirection(way).build()
-            lay(CaptionState.newest(text) { lay(it).lineCount <= 3 })
+            val reply = CaptionState.newest(text) { lay(it).lineCount <= CAPTION_LINES }
+            val names = CaptionState.sites(sites, english) { lay(it).lineCount == 1 }
+            sited = names != null
+            lay(if (names == null) reply else "$reply\n$names")
         }
+        pointer.rest(width / 2f, homeY)
         invalidate()
     }
 

@@ -683,8 +683,11 @@ private fun Session(s: CallState, p: Prefs) {
                                 color = if (line.fromUser) colors.secondaryContainer else colors.surface) {
                                 // Bubble position alone cannot identify a speaker to a screen reader.
                                 val speaker = if (line.fromUser) tr("You", "أنت") else tr("Assistant", "المساعد")
-                                Text(Call.plain(line.text), Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
-                                    .semantics { stateDescription = speaker })
+                                Column {
+                                    Text(Call.plain(line.text), Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
+                                        .semantics { stateDescription = speaker })
+                                    if (line.sources.isNotEmpty()) Sources(line.sources)
+                                }
                             }
                         }
                     }
@@ -746,6 +749,27 @@ private fun Session(s: CallState, p: Prefs) {
                     Spacer(Modifier.width(8.dp))
                     Text(tr("End", "إنهاء"), Modifier.clearAndSetSemantics {}, fontWeight = FontWeight.Bold)
                 }
+            }
+        }
+    }
+}
+
+/** The pages behind a reply. The real site always comes first and is never cut, because a page can choose any title. */
+@Composable
+private fun Sources(sources: List<Source>) = Column(Modifier.padding(start = 10.dp, end = 10.dp, bottom = 10.dp),
+    verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    val ctx = LocalContext.current
+    for (source in sources) {
+        val open = { runCatching { ctx.startActivity(browse(source.url)) }; Unit }
+        val site = displayIdentifier(source.host)
+        val title = if (source.title.isEmpty()) "" else "\u2068${source.title}\u2069"
+        Surface(onClick = open, modifier = Modifier.heightIn(min = MIN_TARGET)
+            .pickerButton(pickerDescription(tr("Source: $site", "المصدر: $site"), title), tr("Open in browser", "فتح في المتصفح"), open),
+            shape = RoundedCornerShape(14.dp), color = colors.background) {
+            Column(Modifier.padding(horizontal = 12.dp, vertical = 6.dp), verticalArrangement = Arrangement.Center) {
+                Text(site, color = colors.primary, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.labelLarge)
+                if (title.isNotEmpty()) Text(title, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.bodySmall)
             }
         }
     }

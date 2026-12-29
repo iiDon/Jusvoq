@@ -45,6 +45,16 @@ internal class CaptionState {
             return right > 0 && right * 2 >= letters.length
         }
 
+        /** One line naming the sites behind a reply. A name is whole or missing, because a cut one could look like another site. */
+        inline fun sites(hosts: List<String>, english: Boolean, fits: (String) -> Boolean): String? {
+            for (n in hosts.size downTo 1) {
+                val line = (if (english) "Sources: " else "المصادر: ") +
+                    hosts.take(n).joinToString(if (english) ", " else "، ", transform = ::displayIdentifier)
+                if (fits(line)) return line
+            }
+            return null
+        }
+
         /** The end of [text], from a word start, that [fits]. */
         inline fun newest(text: String, fits: (String) -> Boolean): String {
             if (fits(text)) return text
