@@ -44,7 +44,7 @@ Both modes disable phone actions, drawing, screenshot sharing, contact lookup an
 ### Make it yours
 
 - Choose spoken replies, captions or silent operation. Over other apps, the assistant’s reply appears at the top under the call island. Your own words appear only in the conversation inside Jusvoq. Silent mode still listens during the call.
-- Use guidance to follow along or allow the assistant to operate controls. Switch drawing and screenshots off independently. The pointer shows where Jusvoq presses, types and scrolls. For Back, Home or opening an app it only gives a soft ring.
+- Use guidance to follow along or allow the assistant to operate controls. Switch drawing and screenshots off independently. The pointer shows where Jusvoq presses, types and scrolls. For Back, Home or opening an app it only gives a soft ring. The assistant's reply shows at the top of the screen and follows your phone's font size.
 - Save a built-in profile as a new one. Update your copy or save another variant. Credentials stay separate from profiles.
 - Choose Gemini, ChatGPT, OpenAI, Claude, Kimi, Qwen or a compatible HTTPS endpoint. Check the model ID, region and tool-calling support. Image input requires a vision-capable model. Chat models rely on Android speech services for voice interaction.
 

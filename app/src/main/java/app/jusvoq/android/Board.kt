@@ -2,6 +2,7 @@ package app.jusvoq.android
 
 import android.animation.ValueAnimator
 import android.content.Context
+import android.content.res.Configuration
 import android.graphics.BlurMaskFilter
 import android.graphics.Canvas
 import android.graphics.Color
@@ -93,6 +94,15 @@ class Place(
     val y get() = box.exactCenterY()
 }
 
+/** Where the pointer waits below the island, in px: past a full reply, however large its text is. */
+internal fun pointerHome(density: Float, textSize: Float): Float {
+    val scale = (textSize / (CAPTION_SP * density)).coerceAtLeast(1f)
+    return (CAPTION_FRAME_DP + (Pointer.HOME_DP - CAPTION_FRAME_DP) * scale) * density
+}
+
+private const val CAPTION_SP = 15f
+private const val CAPTION_FRAME_DP = 28f // the gap above the reply and its padding, which do not scale
+
 /** The full-screen layer nobody can touch: drawings, captions and the dot that shows where the agent presses. */
 class Board(context: Context) : View(context) {
     private class Mark(val ink: Ink, val places: List<Place>) {
@@ -119,7 +129,7 @@ class Board(context: Context) : View(context) {
     }
     private val plain = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.WHITE
-        textSize = sp(15f)
+        textSize = sp(CAPTION_SP)
     }
     /** Named things on the screen that labels should not cover. */
     var obstacles: List<Rect> = emptyList()
@@ -137,13 +147,23 @@ class Board(context: Context) : View(context) {
             pointer.rest(width / 2f, homeY)
             if (captionLayout != null || pointer.visible) invalidate()
         }
-    private val homeY get() = captionTop + Pointer.HOME_DP * d
+    private val homeY get() = captionTop + pointerHome(d, plain.textSize)
     /** Space the caption takes below [captionTop], 0 without one. */
-    val captionHeight get() = captionLayout?.let { it.height + 28 * d } ?: 0f
+    val captionHeight get() = captionLayout?.let { it.height + CAPTION_FRAME_DP * d } ?: 0f
     private val later = Runnable { invalidate() } // one planned redraw at most: they must not pile up
     private val clearCaption = Runnable { caption.clear(); layoutCaption() }
 
     private fun sp(v: Float) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, v, resources.displayMetrics)
+
+    /** The font size can change during a call. */
+    override fun onConfigurationChanged(c: Configuration?) {
+        super.onConfigurationChanged(c)
+        if (plain.textSize == sp(CAPTION_SP)) return
+        plain.textSize = sp(CAPTION_SP)
+        ink.textSize = sp(15f)
+        pointer.rest(width / 2f, homeY)
+        layoutCaption()
+    }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)

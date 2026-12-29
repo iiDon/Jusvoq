@@ -266,13 +266,18 @@ class Overlay(private val context: PhoneControl) {
                         layoutDirection = if (english) View.LAYOUT_DIRECTION_LTR else View.LAYOUT_DIRECTION_RTL
                         background = round(PanelColors.QUESTION, 24)
                         setPadding(dp(20), dp(20), dp(20), dp(20))
-                        addView(TextView(context).apply { text = title; textSize = 18f; setTextColor(Color.WHITE) })
-                        addView(TextView(context).apply {
-                            text = what
-                            textSize = 15f
-                            setTextColor(PanelColors.SECONDARY_TEXT)
-                            setPadding(0, dp(8), 0, dp(16))
-                        })
+                        val words = LinearLayout(context).apply {
+                            orientation = LinearLayout.VERTICAL
+                            addView(TextView(context).apply { text = title; textSize = 18f; setTextColor(Color.WHITE) })
+                            addView(TextView(context).apply {
+                                text = what
+                                textSize = 15f
+                                setTextColor(PanelColors.SECONDARY_TEXT)
+                                setPadding(0, dp(8), 0, dp(16))
+                            })
+                        }
+                        // On a short screen or with large text the words scroll. The two answers always stay in view.
+                        addView(ScrollView(context).apply { addView(words) }, LinearLayout.LayoutParams(-1, -2, 1f))
                         addView(row)
                     }
                     val width = wm.maximumWindowMetrics.bounds.width() - dp(32)
