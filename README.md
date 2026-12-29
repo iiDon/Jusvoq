@@ -93,6 +93,8 @@ For other requests, a chat model can start preparing its answer while you finish
 
 While the assistant is working, select **Stop task** to interrupt the current operation and keep the call open. Stopping cannot reverse a completed action.
 
+Chat model replies are read by your phone's speech engine. Jusvoq picks the best installed voice for the app language. With **Voice** replies on, choose another voice or a speed in **Settings**, and listen to a sample first. Voices marked as needing internet send the reply text to the speech service, so Jusvoq never prefers one by itself. If your phone has no offline voice for the language, its own default is used.
+
 With a chat model, tap the call island while a reply is read aloud to stop it and speak. On Android 13 and later you can also just start talking, if the phone's speech service supports it. This works best with a wired, USB or Bluetooth LE headset. On a speaker, including classic Bluetooth, the phone needs echo cancelling, and you may have to speak louder for a moment. If Jusvoq mistakes its own voice for yours twice, it turns this off on the speaker until the session ends.
 
 ### Privacy and limits

@@ -122,6 +122,10 @@ class Prefs(context: Context) {
     var english: Boolean
         get() = p.getBoolean("english", java.util.Locale.getDefault().language != "ar")
         set(v) = p.edit { putBoolean("english", v) }
+    /** The phone's voice and speed for replies, kept for each app language. */
+    internal var replyVoice: ReplyVoice
+        get() = ReplyVoice.saved(english) { p.getString(it, null) }
+        set(v) = p.edit { v.save(english) { key, value -> putString(key, value) } }
     var remember: Boolean
         get() = p.getBoolean("remember", false)
         set(v) = p.edit { putBoolean("remember", v) }

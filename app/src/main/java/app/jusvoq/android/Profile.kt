@@ -27,6 +27,9 @@ data class Profile(
     /** Guide profiles have no tasks to hand over, and only Gemini Live hands them over. */
     val longTasksOnChatGpt get() = provider == "gemini" && !text && !guide && longTasks == LongTasks.ChatGpt
 
+    /** Gemini Live speaks with its own voice. Every other model's replies are read by the phone. */
+    val readByPhone get() = reply == Reply.Voice && (text || provider != "gemini")
+
     fun applyTo(prefs: Prefs) = with(prefs) {
         activeProfile = id
         guide = this@Profile.guide

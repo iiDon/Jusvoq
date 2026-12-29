@@ -20,12 +20,12 @@ import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import androidx.annotation.RequiresApi
-import java.util.Locale
 
 /** Speech bridge for request/response models. All recognizer calls are serialized on main. */
 internal class SystemSpeech(
     private val context: Context,
     private val english: Boolean,
+    private val replyVoice: ReplyVoice,
     onEarly: (cycle: Any, words: String) -> Unit,
     onEarlyDrop: () -> Unit,
     /** The user stopped this reply before its end. */
@@ -33,7 +33,7 @@ internal class SystemSpeech(
     private val onText: (SpeechDraft.Final) -> Unit,
 ) {
     private val main = Handler(Looper.getMainLooper())
-    private val language = Locale.forLanguageTag(if (english) "en-US" else "ar-SA")
+    private val language = replyLanguage(english)
     private var listenEnabled = false
     private val cue = EarlyCue({ ms, run ->
         val task = Runnable(run)
@@ -94,7 +94,8 @@ internal class SystemSpeech(
     private var voice: TextToSpeech? = null
     private var closed = false
     private var muted = false
-    private var ready = false
+    private var noVoice: Said? = NO_VOICE // null when replies can be read
+    private var rate = 1f
     private var generation = 0
     @Volatile var speaking = false
         private set
@@ -105,8 +106,10 @@ internal class SystemSpeech(
         if (read) voice = runCatching {
             TextToSpeech(context) { result ->
                 main.post {
-                    if (!closed && result == TextToSpeech.SUCCESS)
-                        ready = (voice?.setLanguage(language) ?: -1) >= 0
+                    val engine = voice
+                    if (closed || engine == null || result != TextToSpeech.SUCCESS) return@post
+                    noVoice = engine.setReplyVoice(english, replyVoice.name)
+                    rate = engine.setSpeed(context, replyVoice.speed)
                 }
             }.apply {
                 setOnUtteranceProgressListener(object : UtteranceProgressListener() {
@@ -285,8 +288,8 @@ internal class SystemSpeech(
     fun speak(text: String) {
         main.post {
             if (closed || !Call.active) return@post
-            if (!ready) {
-                Call.update { it.copy(error = Said("Voice output unavailable. Showing captions.", "الصوت غير متاح. الرد يظهر كنص.")) }
+            noVoice?.let { reason ->
+                Call.update { it.copy(error = reason) }
                 return@post
             }
             speaking = true
@@ -296,7 +299,7 @@ internal class SystemSpeech(
             listenOver()
             val result = voice?.speak(text.take(TextToSpeech.getMaxSpeechInputLength()), TextToSpeech.QUEUE_FLUSH, null, id)
             if (result != TextToSpeech.SUCCESS) complete(id)
-            else main.postDelayed({ if (speaking && generation.toString() == id) { voice?.stop(); complete(id) } }, 120_000)
+            else main.postDelayed({ if (speaking && generation.toString() == id) { voice?.stop(); complete(id) } }, ReplyVoices.limit(rate))
         }
     }
 

@@ -60,6 +60,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.SecureFlagPolicy
 import androidx.core.net.toUri
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -271,6 +272,7 @@ internal fun PreferencesScreen(p: Prefs, resumes: Int, close: () -> Unit) {
     var rememberCalls by remember { mutableStateOf(p.remember) }
     var autoAllowNotifications by remember { mutableStateOf(p.autoAllowNotifications) }
     var speaker by remember { mutableStateOf(p.speaker) }
+    var replyVoice by remember { mutableStateOf(p.replyVoice) }
     var confirmClearMemory by remember { mutableStateOf(false) }
     var memoryCleared by remember { mutableStateOf(false) }
     var clearFailed by remember { mutableStateOf(false) }
@@ -308,6 +310,7 @@ internal fun PreferencesScreen(p: Prefs, resumes: Int, close: () -> Unit) {
             p.remember = rememberCalls
             p.autoAllowNotifications = autoAllowNotifications
             p.speaker = speaker
+            p.replyVoice = replyVoice
             p.setSessionMode(preview, restrictedPackage)
         }.onSuccess { close() }.onFailure { failed = true }
     }
@@ -322,7 +325,7 @@ internal fun PreferencesScreen(p: Prefs, resumes: Int, close: () -> Unit) {
     fun back() {
         if (profile != initial || key.isNotEmpty() || forgetKey || rememberCalls != p.remember ||
             preview != p.preview || restrictedPackage != p.restrictedPackage ||
-            speaker != p.speaker || autoAllowNotifications != p.autoAllowNotifications
+            speaker != p.speaker || replyVoice != p.replyVoice || autoAllowNotifications != p.autoAllowNotifications
         ) {
             discard = true
         } else close()
@@ -424,6 +427,7 @@ internal fun PreferencesScreen(p: Prefs, resumes: Int, close: () -> Unit) {
                 if (!readOnly) Toggle(tr("Guide only", "إرشاد فقط"), tr("Explain without controlling the phone.", "شرح الخطوات دون التحكم بالجوال."), profile.guide) { profile = profile.copy(guide = it) }
                 if (!readOnly) Toggle(tr("Draw on screen", "الرسم على الشاشة"), tr("Point out where to tap.", "توضيح مكان الضغط تلقائيًا."), profile.drawing) { profile = profile.copy(drawing = it) }
                 if (profile.reply == Reply.Voice && !profile.text && gemini) Toggle(tr("Speaker", "مكبّر الصوت"), tr("Play replies aloud.", "تشغيل الردود بصوت مرتفع."), speaker) { speaker = it }
+                if (profile.readByPhone) ReplyVoicePicker(p.english, replyVoice) { replyVoice = it }
             }
             Group(tr("Start from anywhere", "ابدأ من أي مكان")) { StartAnywhere(resumes) }
             Surface({ advanced = !advanced }, Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp), color = colors.surface,
@@ -751,6 +755,103 @@ private fun ReplyPicker(selected: Reply, choose: (Reply) -> Unit) {
                         SegmentedButtonDefaults.itemShape(i, labels.size)) { Text(labels[i]) }
                 }
             }
+        }
+    }
+}
+
+/** The phone's voice and speed for replies. Only for profiles whose replies the phone reads. */
+@Composable
+private fun ReplyVoicePicker(english: Boolean, chosen: ReplyVoice, change: (ReplyVoice) -> Unit) {
+    val ctx = LocalContext.current
+    val sampler = remember(ctx, english) { VoiceSampler(ctx, english) }
+    // Leaving the screen or the app releases the engine. Coming back finds voices installed meanwhile.
+    LifecycleResumeEffect(sampler) {
+        sampler.open()
+        onPauseOrDispose { sampler.close() }
+    }
+    val all = sampler.voices.orEmpty()
+    val choices = remember(all) { ReplyVoices.choices(all, english) }
+    val automatic = ReplyVoices.automatic(all, sampler.default, english)
+    val selected = choices.find { it.name == chosen.name }
+    val names = choices.mapIndexed { i, voice -> voice.name to tr("Voice ${i + 1}", "صوت ${i + 1}") }.toMap()
+    val automaticTitle = tr("Automatic", "تلقائي")
+    val shown = selected?.let { names[it.name] } ?: listOfNotNull(automaticTitle, names[automatic?.name]).joinToString(" · ")
+    val heard = (selected ?: automatic)?.name
+
+    SamplePicker(tr("Voice for replies", "صوت الردود"), shown, tr("Change voice", "تغيير الصوت"), sampler::stop) { close ->
+        SampleChoice(automaticTitle, names[automatic?.name] ?: tr("Your phone's own choice", "الصوت الذي يحدده جوالك"),
+            selected == null, automatic?.let { { sampler.play(it.name, chosen.speed) } }) {
+            change(chosen.copy(name = ""))
+            close()
+        }
+        choices.forEach { voice ->
+            val quality = when {
+                voice.quality >= android.speech.tts.Voice.QUALITY_HIGH -> tr("High quality", "جودة عالية")
+                voice.quality >= android.speech.tts.Voice.QUALITY_NORMAL -> tr("Normal quality", "جودة عادية")
+                else -> tr("Basic quality", "جودة منخفضة")
+            }
+            val internet = if (voice.online) tr("Needs internet, the reply text goes to the speech service",
+                "يحتاج إنترنت، ويُرسل نص الرد إلى خدمة النطق") else ""
+            SampleChoice(names.getValue(voice.name),
+                listOf(quality, voice.country(english), internet).filter { it.isNotBlank() }.joinToString(" · "),
+                voice == selected, { sampler.play(voice.name, chosen.speed) }) {
+                change(chosen.copy(name = voice.name))
+                close()
+            }
+        }
+    }
+    if (sampler.voices != null && heard == null) Note(
+        if (choices.isEmpty()) tr("Your phone has no installed voice for this language. Add one in its speech settings.",
+            "ما في جوالك صوت مثبّت لهذه اللغة. أضف صوتًا من إعدادات النطق.")
+        else tr("The voices for this language need internet, so the reply text goes to the speech service. To avoid that, install an offline voice.",
+            "أصوات هذه اللغة تحتاج إنترنت، ويُرسل نص الرد إلى خدمة النطق. لتجنّب ذلك ثبّت صوتًا يعمل بدون إنترنت."))
+    SamplePicker(tr("Reply speed", "سرعة القراءة"), chosen.speed.title(), tr("Change speed", "تغيير السرعة"), sampler::stop) { close ->
+        ReplySpeed.entries.forEach { speed ->
+            SampleChoice(speed.title(), if (speed == ReplySpeed.Normal) tr("The speed set on your phone", "السرعة المحددة في جوالك")
+                else displayIdentifier("×${speed.factor}"), speed == chosen.speed, heard?.let { { sampler.play(it, speed) } }) {
+                change(chosen.copy(speed = speed))
+                close()
+            }
+        }
+    }
+    CardAction({
+        listOf("com.android.settings.TTS_SETTINGS", Settings.ACTION_SETTINGS)
+            .any { page -> runCatching { ctx.startActivity(Intent(page)) }.isSuccess }
+    }) { Text(tr("Phone speech settings", "إعدادات النطق في الجوال")) }
+}
+
+@Composable
+private fun ReplySpeed.title() = when (this) {
+    ReplySpeed.Slow -> tr("Slow", "بطيئة")
+    ReplySpeed.Normal -> tr("Normal", "عادية")
+    ReplySpeed.Fast -> tr("Fast", "سريعة")
+    ReplySpeed.Faster -> tr("Faster", "أسرع")
+}
+
+/** A picker row whose list can play samples. Closing the list stops them. */
+@Composable
+private fun SamplePicker(title: String, value: String, action: String, stop: () -> Unit,
+                         options: @Composable ColumnScope.(close: () -> Unit) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Surface(onClick = { open = true },
+        modifier = Modifier.pickerButton(pickerDescription(title, value), action) { open = true },
+        shape = RoundedCornerShape(18.dp), color = colors.background) {
+        PickerRow {
+            Note(title)
+            Text(value, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyLarge)
+        }
+    }
+    val close = { stop(); open = false }
+    if (open) ChoiceDialog(title, close) { options(close) }
+}
+
+/** A choice with a button that plays it. [play] is null when there is nothing to hear. */
+@Composable
+private fun SampleChoice(title: String, hint: String, selected: Boolean, play: (() -> Unit)?, choose: () -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.weight(1f)) { Choice(title, hint, selected, choose) }
+        if (play != null) IconButton(play) {
+            SessionGlyph(Glyph.Speaker, tint = colors.primary, label = tr("Listen to: $title", "استمع إلى: $title"))
         }
     }
 }

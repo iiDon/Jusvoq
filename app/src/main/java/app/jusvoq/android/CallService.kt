@@ -120,7 +120,7 @@ class CallService : Service() {
         }
         if (own) {
             val systemInput = prefs.provider != "gemini"
-            speech = SystemSpeech(this, prefs.english, onEarly = { cycle, words -> chat?.prepare(cycle, words) },
+            speech = SystemSpeech(this, prefs.english, prefs.replyVoice, onEarly = { cycle, words -> chat?.prepare(cycle, words) },
                 onEarlyDrop = { chat?.dropEarly() }, onCut = { chat?.cutShort(it) }) { chat?.ask(it) }
             chat = Chat(scope, brain, agent, ChatMemory(memory::add), prefs.chatSettings(), { speech?.speak(it) }, ::trace, pendingEnd) {
                 deferEnd(it, null)
