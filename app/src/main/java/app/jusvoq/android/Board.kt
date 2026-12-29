@@ -131,7 +131,13 @@ class Board(context: Context) : View(context) {
     private var captionLayout: StaticLayout? = null
     /** Top of the caption: just under the call island. */
     var captionTop = 0f
-        set(v) { if (field != v) { field = v; if (captionLayout != null) invalidate() } }
+        set(v) {
+            if (field == v) return
+            field = v
+            pointer.rest(width / 2f, homeY)
+            if (captionLayout != null || pointer.visible) invalidate()
+        }
+    private val homeY get() = captionTop + Pointer.HOME_DP * d
     /** Space the caption takes below [captionTop], 0 without one. */
     val captionHeight get() = captionLayout?.let { it.height + 28 * d } ?: 0f
     private val later = Runnable { invalidate() } // one planned redraw at most: they must not pile up
@@ -167,7 +173,7 @@ class Board(context: Context) : View(context) {
      * Only a picture: the action itself never waits for it.
      */
     fun point(x: Float, y: Float) {
-        if (x < 0) pointer.pulse(width / 2f, Pointer.HOME_DP * d) else pointer.fly(x, y, width / 2f, 26 * d)
+        if (x < 0) pointer.pulse(width / 2f, homeY) else pointer.fly(x, y, width / 2f, 26 * d)
         postInvalidateOnAnimation()
     }
 
