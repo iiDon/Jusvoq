@@ -136,10 +136,12 @@ internal object ResponsesApi {
         if (content.length() > 0) input.put(JSONObject().put("type", "message").put("role", "user").put("content", content))
     }
 
+    internal val REPLAYED = listOf("type", "id", "status", "role", "phase", "content", "summary", "encrypted_content",
+        "call_id", "namespace", "name", "arguments", "action")
+
     /** Copies the documented fields only, so an unknown field in a reply is never sent back. */
     private fun replay(item: JSONObject) = JSONObject().apply {
-        for (key in listOf("type", "id", "status", "role", "phase", "content", "summary", "encrypted_content",
-            "call_id", "namespace", "name", "arguments", "action")) {
+        for (key in REPLAYED) {
             if (!item.isNull(key)) put(key, item.get(key))
         }
     }

@@ -15,6 +15,8 @@ jobs:
           persist-credentials: false
       - name: Test offline evaluation scoring
         run: python3 -m unittest discover -s tools/evaluation -v
+      - name: Run every chat evaluation case against the local server
+        run: python3 tools/evaluation/chat.py --fake
       - name: Test offline Android confirmation fixtures
         run: python3 -m unittest discover -s tools -p 'test_e2e.py' -v
       - name: Test release policy checks
