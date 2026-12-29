@@ -31,3 +31,8 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20261213")
 }
+
+// EvaluationContractTest compares this file with the app, so an edit to it alone must run the tests again.
+tasks.withType<Test>().configureEach {
+    inputs.files(rootProject.file("tools/evaluation/app_request.json")).withPathSensitivity(PathSensitivity.NONE)
+}

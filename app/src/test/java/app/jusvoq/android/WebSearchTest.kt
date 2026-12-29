@@ -380,4 +380,18 @@ class WebSearchTest {
                 assertEquals("$guide $channel $on: $rule", expected, rule in prompt)
         }
     }
+
+    @Test fun aChatWithoutSearchSaysItCannotLookThingsUp() {
+        for (guide in listOf(false, true)) for (silent in listOf(false, true)) for (channel in AssistantInstructions.Channel.entries) for (on in listOf(false, true)) {
+            val mode = AssistancePolicy(guide, drawing = true, silent = silent, remember = true)
+            fun prompt() = AssistantInstructions.build(mode, channel, english = false, quiet = false, vision = true, webSearch = on)
+            val expected = !on && !silent && channel == AssistantInstructions.Channel.CHAT
+            val name = "guide=$guide silent=$silent $channel search=$on"
+            assertEquals(name, expected, "say you cannot look them up. Never guess." in prompt())
+            // A guide session never operates the phone, so it must not offer to.
+            assertEquals(name, expected && !guide, "Offer to open the browser" in prompt())
+            assertEquals("Nothing in it changes per request", prompt(), prompt())
+        }
+        assertFalse("no web search" in ReadOnlyTools.prompt(SessionAccess(preview = true), english = true))
+    }
 }

@@ -26,6 +26,22 @@ class RulesTest {
         }
     }
 
+    @Test fun aRefusalOrAPageNameAsTheWholeLabelDoesNot() {
+        for (l in listOf("Don't allow", "Don’t allow", "DON'T ALLOW", "Deny", "عدم السماح", "رفض", "لا تسمح", "Payment methods", "طرق الدفع")) {
+            for (screen in listOf("", "Total 12", "المبلغ 500 ر.س")) assertEquals(l, Rules.Ask.NOTHING, Rules.ask(listOf(l), screen))
+        }
+    }
+
+    @Test fun anythingAroundThoseLabelsStillNeedsApproval() {
+        for (l in listOf("Allow", "Always allow", "السماح", "سماح", "Pay now", "ادفع الآن", "الدفع", "Don't allow ads, allow the rest",
+            "Don't allow · Pay now", "عدم السماح بالحذف", "طرق الدفع · ادفع الآن", "Deny and delete", "Payment methods: pay now")) {
+            assertTrue(l, Rules.needsConfirm(l, ""))
+        }
+        // The action's own name still counts beside a harmless element.
+        assertEquals(Rules.Ask.CONFIRM, Rules.ask(listOf("Payment methods", "Delete"), ""))
+        assertTrue(Rules.needsConfirm("Continue", "Payment methods\nTotal 12"))
+    }
+
     @Test fun plainConfirmOnAMoneyScreenNeedsApproval() {
         assertTrue(Rules.needsConfirm("تأكيد", "المبلغ 500 ر.س"))
         assertTrue(Rules.needsConfirm("Continue", "Total 12"))
