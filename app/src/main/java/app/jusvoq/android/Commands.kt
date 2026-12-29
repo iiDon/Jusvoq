@@ -42,7 +42,7 @@ data class Command(
 
     // Only commands that can interact with Jusvoq's own controls need a window walk.
     internal inline fun blockedByPrivateScreen(isPrivate: () -> Boolean): Boolean = when (verb) {
-        "click", "hold", "type", "drag", "scroll" -> isPrivate()
+        "click", "hold", "type", "drag", "scroll", "set", "do" -> isPrivate()
         "press" -> text == "enter" && isPrivate()
         else -> false
     }
@@ -51,10 +51,10 @@ data class Command(
 class BadLine(message: String) : Exception(message)
 
 object Lines {
-    val ACTING = setOf("settings", "open", "link", "click", "hold", "type", "press", "scroll", "drag", "alarm", "timer")
+    val ACTING = setOf("settings", "open", "link", "click", "hold", "type", "press", "scroll", "drag", "alarm", "timer", "set", "do")
     val KEYS = setOf(
         "back", "home", "recents", "notifications", "quick_settings", "enter", "lock", "power_menu", "screenshot",
-        "volume_up", "volume_down",
+        "volume_up", "volume_down", "close_shade",
     )
     val SETTINGS = setOf(
         "home", "about", "wifi", "bluetooth", "display", "sound", "apps", "battery", "battery_saver",
@@ -128,6 +128,13 @@ object Lines {
         return at(x, y)
     }
 
+    /** Like [place], for commands that need a real element and never a bare point. */
+    private fun element(q: ArrayDeque<String>): Target? = q.firstOrNull()?.let(::ref)?.also { q.removeFirst() }
+
+    /** 40, 40% or ٤٠٪ */
+    private fun percent(t: String): Int? = t.trimEnd('%', '٪')
+        .map { if (it.isDigit()) '0' + it.digitToInt() else it }.joinToString("").toIntOrNull()?.takeIf { it in 0..100 }
+
     fun parse(raw: String): Command {
         val line = raw.trim().trim('`').removePrefix("- ").trim()
         val word = line.substringBefore(' ').lowercase()
@@ -161,7 +168,11 @@ object Lines {
                 if (k !in KEYS) need("one of: ${KEYS.joinToString(", ")}")
                 Command(verb, text = k!!)
             }
-            "scroll" -> {
+            "scroll" -> if (q.firstOrNull()?.lowercase() == "to") {
+                // Brings something the page already holds onto the screen, without paging.
+                q.removeFirst()
+                Command(verb, target = element(q) ?: need("""to #N or to @"text""""), text = "to")
+            } else {
                 val d = q.firstOrNull()?.lowercase()?.takeIf { it in DIRECTIONS }?.also { q.removeFirst() }
                 val t = place(q)
                 val d2 = d ?: q.removeFirstOrNull()?.lowercase() ?: "down"
@@ -176,6 +187,17 @@ object Lines {
             "timer" -> {
                 val s = q.removeFirstOrNull()?.let(::num)?.takeIf { it in 1..86_400 } ?: need("a number of seconds")
                 Command(verb, text = text().orEmpty(), ms = s.toLong())
+            }
+            "set" -> {
+                val t = element(q) ?: need("a slider (#N) and a percentage")
+                val p = q.removeFirstOrNull()?.let(::percent) ?: need("a percentage from 0 to 100")
+                Command(verb, target = t, text = p.toString())
+            }
+            "do" -> {
+                val t = element(q) ?: need("#N and the name of its action")
+                val name = text() ?: q.joinToString(" ").also { q.clear() }
+                if (name.isBlank()) need("the name of its action")
+                Command(verb, target = t, text = name)
             }
             "drag" -> Command(verb, target = place(q) ?: need("two places"), to = place(q) ?: need("two places"))
             "wait" -> Command(verb, ms = (q.removeFirstOrNull()?.let(::num) ?: 500).toLong().coerceIn(0, 10_000))

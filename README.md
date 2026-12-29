@@ -44,7 +44,7 @@ Both modes disable phone actions, drawing, screenshot sharing, contact lookup an
 ### Make it yours
 
 - Choose spoken replies, captions or silent operation. Silent mode still listens during the call.
-- Use guidance to follow along or allow the assistant to operate controls. Switch drawing and screenshots off independently.
+- Use guidance to follow along or allow the assistant to operate controls. Switch drawing and screenshots off independently. The pointer shows where Jusvoq presses, types and scrolls. For Back, Home or opening an app it only gives a soft ring.
 - Save a built-in profile as a new one. Update your copy or save another variant. Credentials stay separate from profiles.
 - Choose Gemini, ChatGPT, OpenAI, Claude, Kimi, Qwen or a compatible HTTPS endpoint. Check the model ID, region and tool-calling support. Image input requires a vision-capable model. Chat models rely on Android speech services for voice interaction.
 
@@ -68,6 +68,8 @@ Builds after Alpha 28 start with Gemini Live 1 for calls and Gemini Helium for p
 ### Quick commands
 
 During an active chat session, try **Scroll down**, **Go back**, **Go home**, or **Open Bluetooth settings**. When idle in control mode, Jusvoq handles exact navigation commands locally after receiving typed text or an Android speech transcript. The same permission and control checks apply. Questions and combined requests still go to the model. Gemini Live processes streaming microphone input directly.
+
+Scrolling uses the app's own controls where it offers them, and a swipe otherwise. You can also ask to jump to something further down the page, set a slider such as brightness to a percentage, or use an app's own item actions such as **Archive**. Sensitive ones still ask first.
 
 For other requests, a chat model can start preparing its answer while you finish speaking and send several clear steps at once. Jusvoq acts only after your final words, checks each target again and stops at the first step that fails. Sensitive actions still ask for confirmation.
 

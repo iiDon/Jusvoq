@@ -55,6 +55,15 @@ object Rules {
     /** Goes out to other people: requires a positive user decision. */
     fun isSend(label: String) = norm(label).let { sends.containsMatchIn(it) }
 
+    internal enum class Ask { NOTHING, CONFIRM, SEND }
+
+    /** The strictest answer for any of the names an action goes by: the element's, and the action's own. */
+    internal fun ask(names: List<String>, screenText: String): Ask = when {
+        names.any { needsConfirm(it, screenText) } -> Ask.CONFIRM
+        names.any(::isSend) -> Ask.SEND
+        else -> Ask.NOTHING
+    }
+
     private val schemes =
         setOf("http", "https", "tel", "sms", "smsto", "mailto", "geo", "whatsapp", "market", "tg", "google.navigation")
 

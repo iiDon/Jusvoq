@@ -156,9 +156,12 @@ class Board(context: Context) : View(context) {
         invalidate()
     }
 
-    /** Flies the pointer to a press. Only a picture: the press itself never waits for it. */
+    /**
+     * Flies the pointer to a press, or lets it pulse where it is for [Pointer.NOWHERE].
+     * Only a picture: the action itself never waits for it.
+     */
     fun point(x: Float, y: Float) {
-        pointer.fly(x, y, width / 2f, 26 * d)
+        if (x < 0) pointer.pulse(width / 2f, Pointer.HOME_DP * d) else pointer.fly(x, y, width / 2f, 26 * d)
         postInvalidateOnAnimation()
     }
 

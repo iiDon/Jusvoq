@@ -54,8 +54,9 @@ internal object FollowUp {
         "click", "hold" -> named(listOf(c.target), press = true)
         "type" -> if (c.enter) null else named(listOf(c.target), press = false)
         "scroll" -> named(listOf(c.target), press = false)
+        "set" -> named(listOf(c.target), press = true)
         "draw" -> named(c.ink!!.places, press = false)
-        else -> null // press KEY, drag, link
+        else -> null // press KEY, drag, link, do (its action has a name of its own to check)
     }
 
     private fun named(targets: List<Target?>, press: Boolean): List<Use>? =
