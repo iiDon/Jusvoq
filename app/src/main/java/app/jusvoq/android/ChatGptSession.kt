@@ -203,7 +203,8 @@ internal class ChatGptSession(
     /** Starts one attempt. [another] registers a different account and is only for a signed-out phone. */
     @Synchronized
     fun signIn(another: Boolean, browser: PlanBrowser): Boolean {
-        if (job?.isActive == true) return false
+        // The state, not the job: a step sets its final state just before its job ends.
+        if (_state.value.working) return false
         val known = account.takeUnless { another && account?.signedIn != true }
         _state.value = settled().copy(status = PlanStatus.Waiting)
         val attempt = scope.launch(start = CoroutineStart.LAZY) {
@@ -417,7 +418,7 @@ internal class ChatGptSession(
 
     @Synchronized
     fun signOut() {
-        if (job?.isActive == true) return
+        if (_state.value.working) return
         _state.value = settled().copy(status = PlanStatus.SigningOut)
         job = scope.launch {
             // Waits for a refresh in progress, so the token revoked here is the latest one.

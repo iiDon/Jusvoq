@@ -380,6 +380,24 @@ class ChatGptSessionTest {
         }
     }
 
+    @Test fun aTapAtTheVeryMomentTheLastStepEndsIsNotLost() {
+        val session = signedIn()
+        // Unconfined runs the tap inside the state change itself, before the finished step's job has ended.
+        val taps = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        var again: Boolean? = null
+        val browser = approve()
+        grant { browser }
+        taps.launch {
+            session.state.first { it.status == PlanStatus.SignedOut }
+            again = session.signIn(false, browser)
+        }
+        session.signOut()
+        runBlocking { withTimeout(10_000) { session.state.first { it.status == PlanStatus.Ready } } }
+        assertEquals(true, again)
+        session.signOut()
+        assertEquals(PlanStatus.SignedOut, runBlocking { withTimeout(10_000) { session.state.first { !it.working } } }.status)
+    }
+
     @Test fun afterSigningOutAnotherAccountGetsItsOwnRegistration() {
         val session = signedIn()
         session.signOut()
