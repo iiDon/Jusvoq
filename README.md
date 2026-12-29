@@ -52,9 +52,13 @@ Both modes disable phone actions, drawing, screenshot sharing, contact lookup an
 
 Select a provider and tap **Change** beside a model to see options for that role. Jusvoq stores the list on your phone. Opening it sends no request to the provider. Check which models your account and region support. If your model is missing, choose **Advanced · Enter model ID** and enter the exact ID from your provider. For a custom endpoint, enter the ID directly.
 
+Builds after Alpha 28 start with Gemini Live 1 for calls and Gemini Helium for planning. Built-in profiles that still use the earlier defaults move to them once. Custom profiles keep their models, and Gemini 4 Live and Gemini 3.8 Flash stay in the list.
+
 ### Quick commands
 
-During an active chat session, try **Scroll down**, **Go home**, or **Open Bluetooth settings**. When idle in control mode, Jusvoq handles exact navigation commands locally after receiving typed text or an Android speech transcript. The same permission and control checks apply. Questions and combined requests still go to the model. Gemini Live processes streaming microphone input directly.
+During an active chat session, try **Scroll down**, **Go back**, **Go home**, or **Open Bluetooth settings**. When idle in control mode, Jusvoq handles exact navigation commands locally after receiving typed text or an Android speech transcript. The same permission and control checks apply. Questions and combined requests still go to the model. Gemini Live processes streaming microphone input directly.
+
+For other requests, a chat model can start preparing its answer while you finish speaking and send several clear steps at once. Jusvoq acts only after your final words, checks each target again and stops at the first step that fails. Sensitive actions still ask for confirmation.
 
 While the assistant is working, select **Stop task** to interrupt the current operation and keep the call open. Stopping cannot reverse a completed action.
 
