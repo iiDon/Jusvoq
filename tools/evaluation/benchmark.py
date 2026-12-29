@@ -8,7 +8,7 @@ import time
 
 URL = ("wss://generativelanguage.googleapis.com/ws/"
        "google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent")
-MODEL = "gemini-4-live"
+MODEL = "gemini-live-1"
 
 
 @dataclass(frozen=True)

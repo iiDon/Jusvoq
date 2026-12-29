@@ -17,6 +17,14 @@ private const val PREVIEW = ":preview"
 class Prefs(context: Context) {
     private val p = context.applicationContext.getSharedPreferences("jusvoq", Context.MODE_PRIVATE)
 
+    init {
+        // Once: a built-in profile that still has the old default model gets the new one.
+        if (!p.getBoolean("live1", false)) p.edit {
+            if (hasOldDefault(p.getString("model", null), activeProfile, customProfiles())) remove("model")
+            putBoolean("live1", true)
+        }
+    }
+
     // One value prevents mixed modes even when the process is killed during a save.
     private val sessionMode get() = p.getString("sessionMode", null)
     val preview get() = sessionMode == PREVIEW
@@ -147,7 +155,10 @@ class Prefs(context: Context) {
             "anthropic" -> "https://api.anthropic.com/v1"
             else -> ""
         }
-        const val DEFAULT_MODEL = "gemini-4-live"
+        const val DEFAULT_MODEL = "gemini-live-1"
+        internal const val OLD_MODEL = "gemini-4-live"
+        internal fun hasOldDefault(model: String?, active: String, custom: List<Profile>) =
+            model == OLD_MODEL && custom.none { it.id == active }
         const val DEFAULT_PLANNER = "gemini-3.8-flash"
         const val DEFAULT_FAST = "gemini-3.5-flash-lite"
         private const val ALIAS = "jusvoq-keystore"

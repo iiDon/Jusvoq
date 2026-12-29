@@ -15,15 +15,15 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.graphics.scale
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -33,7 +33,6 @@ import okhttp3.WebSocketListener
 import okio.ByteString
 import org.json.JSONException
 import org.json.JSONObject
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 /** Keeps one call alive: model connection, audio, screen pictures and tool calls. */
@@ -58,8 +57,8 @@ class CallService : Service() {
     private var handle: String? = null
     @Volatile private var busyAt = 0L // last time someone talked or a tool ran
     private var loggedAt = 0L
-    private var acting: String? = null // the call that has its hands on the phone
-    private val jobs = ConcurrentHashMap<String, Job>()
+    private val steps = LiveSteps(scope, ::runStep, ::showResult, started = { phase(Phase.Acting) }, ended = ::rest)
+    @Volatile private var turn = LiveTurn(thinking = false)
     private val liveRequests = LiveRequestIds()
     private val pendingEnd = PendingEnd()
     private var replay: SpeechReplay? = null
@@ -162,7 +161,9 @@ class CallService : Service() {
             }
             val tools = agent.tools()
             val toolScope = ToolScope(tools)
-            ws.send(LiveProtocol.setup(prefs.model, agent.systemPrompt(), tools, if (prefs.deepThinking) "MEDIUM" else "MINIMAL", handle))
+            val thinking = prefs.deepThinking
+            turn = LiveTurn(thinking)
+            ws.send(LiveProtocol.setup(prefs.model, agent.systemPrompt(), tools, if (thinking) "MEDIUM" else "MINIMAL", handle))
             var gone: Event.Gone? = null
             var readyHere = false
             var tokens = 0
@@ -193,13 +194,14 @@ class CallService : Service() {
                             }
                             phase(Phase.Listening)
                         }
-                        handle(m, toolScope)
+                        val over = turn.ends(m)
+                        handle(m, toolScope, thinking, over)
                         if (m.error != null) gone = Event.Gone(0, m.error)
                         if (m.goAway) gone = Event.Gone(0, "goAway")
                         if (m.tokens > 0) tokens = m.tokens
                         // Old screens fill the model's memory until it drops the start of the talk. Before that happens,
                         // go on in a clean session that gets every word said so far, without the old screens.
-                        if (m.turnDone && tokens > FULL && jobs.isEmpty() && !agent.planning) {
+                        if (over && tokens > FULL && !steps.busy && !agent.planning) {
                             trace("fresh session after $tokens tokens")
                             handle = null
                             gone = Event.Gone(0, "fresh")
@@ -209,6 +211,8 @@ class CallService : Service() {
             }
             pendingEnd.invalidate()
             socket = null
+            steps.dropWaiting()
+            turn.reset()
             cancellation.cancel()
             ws.close(1000, null)
             failures++
@@ -253,7 +257,7 @@ class CallService : Service() {
         }, onError = {
             finish(Said("Audio device disconnected", "انقطع الاتصال بجهاز الصوت"))
         }, onSpeaking = { on ->
-            phase(if (on) Phase.Speaking else if (jobs.isEmpty()) Phase.Listening else Phase.Acting)
+            phase(if (on) Phase.Speaking else if (steps.busy || turn.working) Phase.Acting else Phase.Listening)
         })
         audio = session
         session.speaker = prefs.speaker && !session.headset
@@ -265,12 +269,12 @@ class CallService : Service() {
         false
     }
 
-    private fun handle(m: ServerMessage, toolScope: ToolScope) {
+    private fun handle(m: ServerMessage, toolScope: ToolScope, thinking: Boolean, over: Boolean) {
         m.handle?.let { handle = it }
         m.cancelled.forEach {
             pendingEnd.cancel(it)
             liveRequests.claim(it, priority = true)
-            jobs.remove(it)?.cancel()
+            steps.cancel(it)
         }
         if (m.interrupted) {
             pendingEnd.invalidate()
@@ -280,17 +284,23 @@ class CallService : Service() {
         if (m.userText.isNotEmpty()) {
             pendingEnd.correct()
             LaunchWatch.cancelCurrent()
+            steps.dropWaiting()
             Call.transcript(true, m.userText)
         }
         if (!Call.state.value.silent && m.agentText.isNotEmpty()) Call.transcript(false, m.agentText)
-        if (m.turnDone || m.interrupted) {
+        // Each finished sentence is its own line, but only the end of the turn has the answer.
+        if (m.turnDone || over) {
             Call.state.value.lines.lastOrNull()?.takeIf { !it.fromUser && !it.closed }?.let {
                 trace("said: ${it.text}")
-                val words = Call.plain(it.text)
-                if (!access.readOnly && prefs.drawing && !prefs.silent && Call.state.value.written && words.length > 110) scope.launch { runCatching { agent.write(words) } }
+                turn.said(Call.plain(it.text))
             }
             Call.endLine()
         }
+        if (over) {
+            val words = turn.takeAnswer()
+            if (!access.readOnly && prefs.drawing && !prefs.silent && Call.state.value.written && words.length > 110) scope.launch { runCatching { agent.write(words) } }
+            rest()
+        } else if (turn.working && Call.state.value.phase == Phase.Listening) phase(Phase.Acting)
         if (!Call.state.value.written && !prefs.silent) m.audio.forEach { audio?.play(Base64.decode(it, Base64.DEFAULT)) }
         if (m.calls.isEmpty() || socket == null) return
         if (!toolScope.acceptsLive(m.calls)) {
@@ -317,7 +327,7 @@ class CallService : Service() {
                 val ticket = pendingEnd.schedule(revision, stop.id, agent.readOnlyGuard(), ::withdrawn)
                 if (ticket != null) deferEnd(ticket, origin) else withdrawn()
             } else {
-                runTool(stop)
+                runTool(stop, thinking)
             }
             return
         }
@@ -325,17 +335,17 @@ class CallService : Service() {
             if (call.id in m.cancelled || pendingEnd.owns(call.id)) continue
             if (!liveRequests.claim(call.id)) {
                 // The active job owns its response. Never replace it with a second job.
-                if (!jobs.containsKey(call.id)) reply(call, JSONObject().put("ok", false)
+                if (!steps.owns(call.id)) reply(call, JSONObject().put("ok", false)
                     .put("error", "Duplicate or unavailable request ID. Do not retry the action. Inspect the current screen."), socket)
                 continue
             }
-            runTool(call)
+            runTool(call, thinking)
         }
     }
 
     private fun rejectCalls(calls: List<ToolCall>, reason: String) {
         for (call in calls) {
-            if (jobs.containsKey(call.id) || pendingEnd.owns(call.id)) continue
+            if (steps.owns(call.id) || pendingEnd.owns(call.id)) continue
             liveRequests.claim(call.id)
             reply(call, JSONObject().put("ok", false).put("error", reason), socket)
         }
@@ -351,7 +361,7 @@ class CallService : Service() {
         }
     }
 
-    private fun runTool(call: ToolCall) {
+    private fun runTool(call: ToolCall, thinking: Boolean) {
         val from = socket
         // Stopping must not wait behind the thing it stops.
         if (call.name == "task" && call.args.optString("op") == "stop") {
@@ -359,37 +369,54 @@ class CallService : Service() {
             stopActions()
             return reply(call, JSONObject().put("ok", true).put("stopped", true), from)
         }
-        // A step chosen before the last one's result is a guess about a screen that has already changed.
-        if (call.name in ONE_AT_A_TIME) {
-            if (acting?.let(jobs::containsKey) == true) {
-                trace("too early: ${call.args}")
-                return reply(call, JSONObject().put("ok", false).put("error", "not run: the step before it was still working. Wait for its result, then choose the next step from the new screen."), from)
-            }
-            acting = call.id
-        }
         val guard = if (call.name == "screen") agent.readOnlyGuard() else null
-        val job = scope.launch(start = CoroutineStart.LAZY) {
-            phase(Phase.Acting)
-            var result = JSONObject().put("error", "stopped by the user")
+        // A step chosen before the last one's result is a guess about a screen that may have changed.
+        // The quick mode waits by itself. With thinking on, a step that is still certain may wait here.
+        val ran = steps.start(call, alone = call.name in ONE_AT_A_TIME,
+            follow = { ahead -> if (thinking) follow(call, ahead, from) else null }) { reply(call, it, from, guard) }
+        if (!ran) trace("too early: ${call.args}")
+    }
+
+    /** The check for a waiting step, or null when it must not wait. */
+    private fun follow(call: ToolCall, ahead: ToolCall, from: WebSocket?): (() -> Boolean)? {
+        val shown = PhoneControl.instance?.reader?.shown()?.map(FollowUp::screen) ?: return null
+        val plan = FollowUp.plan(call, ahead, shown) ?: return null
+        return {
             try {
-                result = agent.run(call)
-                trace("${call.name} ${call.args} -> ${result.toString().take(700)}")
-            } finally {
-                busyAt = SystemClock.elapsedRealtime()
-                // A call the server cancelled was already removed and wants no answer.
-                if (jobs.remove(call.id) != null) reply(call, result, from, guard)
-                if (Call.state.value.phase == Phase.Acting && jobs.isEmpty()) phase(Phase.Listening)
+                val control = PhoneControl.instance
+                val now = control?.reader?.read()?.takeUnless { it.hidden }?.let(FollowUp::screen)
+                socket === from && plan.valid(now, control?.rootInActiveWindow?.windowId)
+            } catch (_: RuntimeException) {
+                false // the screen could not be checked
             }
         }
-        jobs[call.id] = job
-        job.start()
+    }
+
+    private suspend fun runStep(call: ToolCall): JSONObject {
+        try {
+            val result = agent.run(call)
+            trace("${call.name} ${call.args} -> ${result.toString().take(700)}")
+            return result
+        } finally {
+            busyAt = SystemClock.elapsedRealtime()
+        }
+    }
+
+    private suspend fun showResult(call: ToolCall, result: JSONObject) {
+        if (call.name in ONE_AT_A_TIME && needsPicture(result) && !steps.hasWaiting) pictureFirst()
+    }
+
+    /** Nothing is running any more, so the call is listening again. */
+    private fun rest() {
+        if (Call.state.value.phase == Phase.Acting && !steps.busy && !turn.working) phase(Phase.Listening)
     }
 
     private fun stopActions() {
         LaunchWatch.cancelCurrent()
         agent.stop()
         chat?.stop()
-        jobs.values.forEach { it.cancel() }
+        turn.reset()
+        steps.stop()
     }
 
     /** Your input wins: a touch on the screen while the agent acts stops it. */
@@ -398,7 +425,7 @@ class CallService : Service() {
         LaunchWatch.cancelCurrent()
         pendingEnd.correct()
         speech?.interrupt()
-        if (jobs.isEmpty() && !agent.planning && chat?.busy != true) return
+        if (!steps.busy && !agent.planning && chat?.busy != true) return
         if (BuildConfig.DEBUG) android.util.Log.i("Jusvoq", "takeover by a touch")
         stopActions()
         socket?.send(LiveProtocol.text("[note] The user touched the screen and took over. Your actions were stopped. Wait for what they say."))
@@ -415,41 +442,56 @@ class CallService : Service() {
         now.send(if (now === from) LiveProtocol.toolResult(call, result) else LiveProtocol.text("[result of ${call.name}] $result"))
     }
 
+    private val frames = Mutex()
+    private val gate = FrameGate()
+    @Volatile private var pictured: WebSocket? = null // the connection that has a picture
+    @Volatile private var sampledAt = 0L
+
     /** Sends a screen picture at most once per second, and only when the screen changed. */
     private suspend fun pictures() {
-        val gate = FrameGate()
-        var sentOn: WebSocket? = null
-        var sampledAt = 0L
         while (scope.isActive) {
             // Recheck shortly after a busy tool. Waiting another full second can miss a new page.
             val ws = socket
-            if (ws == null || ws.queueSize() > 300_000 || jobs.isNotEmpty() || agent.planning) {
+            if (ws == null || ws.queueSize() > 300_000 || steps.busy || agent.planning) {
                 delay(120)
                 continue
             }
             val now = SystemClock.elapsedRealtime()
-            val idle = ws === sentOn && now - busyAt > 4000
+            val idle = ws === pictured && now - busyAt > 4000
             val remaining = sampledAt + (if (idle) 3000 else 1000) - now
             if (sampledAt != 0L && remaining > 0) {
                 delay(if (idle) minOf(remaining, 400L) else remaining)
                 continue
             }
-            sampledAt = now
-            PhoneControl.instance?.withScreenshot(access, 3000) { shot ->
-                val grid = FrameGate.Grid(shot.width, shot.height)
-                val pixels = IntArray(grid.columns * grid.rows)
-                val scaled = shot.scale(grid.columns, grid.rows)
-                try {
-                    scaled.getPixels(pixels, 0, grid.columns, 0, 0, grid.columns, grid.rows)
-                } finally {
-                    if (scaled !== shot) scaled.recycle()
-                }
-                val sent = gate.offer(grid, pixels, force = ws !== sentOn) {
-                    val frame = LiveProtocol.image(Agent.jpeg(shot))
-                    socket === ws && access.canCaptureFor(Call.access, Call.active) && ws.send(frame)
-                }
-                if (sent) sentOn = ws
+            frames.withLock { sendPicture(ws) }
+        }
+    }
+
+    /** The new screen before the tool result, so the next step is not chosen from the old picture. */
+    private suspend fun pictureFirst() {
+        val ws = socket ?: return
+        if (access.readOnly || !prefs.vision || ws.queueSize() > 100_000 || SystemClock.elapsedRealtime() - sampledAt < 1000 ||
+            PhoneControl.instance?.launchWatch?.active != false) return
+        // A slow picture must not hold the result back. The loop above then sends it right after.
+        withTimeoutOrNull(PICTURE_FIRST_MS) { frames.withLock { sendPicture(ws) } } ?: run { sampledAt = 0L }
+    }
+
+    private suspend fun sendPicture(ws: WebSocket) {
+        sampledAt = SystemClock.elapsedRealtime()
+        PhoneControl.instance?.withScreenshot(access, 3000) { shot ->
+            val grid = FrameGate.Grid(shot.width, shot.height)
+            val pixels = IntArray(grid.columns * grid.rows)
+            val scaled = shot.scale(grid.columns, grid.rows)
+            try {
+                scaled.getPixels(pixels, 0, grid.columns, 0, 0, grid.columns, grid.rows)
+            } finally {
+                if (scaled !== shot) scaled.recycle()
             }
+            val sent = gate.offer(grid, pixels, force = ws !== pictured) {
+                val frame = LiveProtocol.image(Agent.jpeg(shot))
+                socket === ws && access.canCaptureFor(Call.access, Call.active) && ws.send(frame)
+            }
+            if (sent) pictured = ws
         }
     }
 
@@ -518,6 +560,7 @@ class CallService : Service() {
         internal fun replaySpeech(event: String) =
             BuildConfig.DEBUG && Call.active && running?.replay?.accept(event) == true
         private const val FULL = 60_000 // tokens; the model starts to forget at about 100,000
+        private const val PICTURE_FIRST_MS = 350L
         private val ONE_AT_A_TIME = setOf("act", "settings", "find", "draw", "find_contact")
         @Volatile private var running: CallService? = null
 
@@ -535,6 +578,7 @@ class CallService : Service() {
             if (!Call.active || text.isBlank()) return
             running?.pendingEnd?.correct()
             LaunchWatch.cancelCurrent()
+            running?.steps?.dropWaiting()
             running?.speech?.interrupt()
             val c = running?.chat
             if (c != null) c.ask(text) else if (running?.socket?.send(LiveProtocol.text(text)) == true) {

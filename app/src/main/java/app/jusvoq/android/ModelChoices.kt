@@ -45,8 +45,8 @@ internal fun Profile.primaryRole() =
 internal data class ModelChoice(val id: String, val label: String)
 
 private val live = listOf(
-    ModelChoice(Prefs.DEFAULT_MODEL, "Gemini 4 Live"),
-    ModelChoice("gemini-3.8-live", "Gemini 3.8 Live"),
+    ModelChoice(Prefs.DEFAULT_MODEL, "Gemini Live 1"),
+    ModelChoice(Prefs.OLD_MODEL, "Gemini 4 Live"),
 )
 private val flash = ModelChoice(Prefs.DEFAULT_PLANNER, "Gemini 3.8 Flash")
 private val lite = ModelChoice(Prefs.DEFAULT_FAST, "Gemini 3.5 Flash Lite")
