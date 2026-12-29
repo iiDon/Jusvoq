@@ -21,7 +21,7 @@ internal const val OTHER_APP = "fixture.unrelated"
 private const val ASSISTANT_APP = "fixture.assistant"
 private const val JPEG_SENTINEL = "SENTINEL_JPEG_BYTES"
 
-internal enum class Transport { Gemini, OpenAi, Anthropic }
+internal enum class Transport { Gemini, OpenAi, Anthropic, Responses }
 
 /** Where in one chat turn the foreground changes. */
 internal enum class Point {
@@ -219,6 +219,7 @@ internal class FakeProvider(
     private val adapter = when (transport) {
         Transport.OpenAi -> PlannerProvider("openai", "https://fixture.invalid/v1", "fixture", true)
         Transport.Anthropic -> PlannerProvider("anthropic", "https://fixture.invalid/v1", "fixture", true)
+        Transport.Responses -> PlannerProvider("openai", "https://api.openai.com/v1", "gpt-6.1-terra", true)
         Transport.Gemini -> null
     }
 
@@ -244,6 +245,9 @@ internal class FakeProvider(
                 JSONObject().put("choices", JSONArray().put(JSONObject().put("index", 0)
                     .put("finish_reason", if (calls.isEmpty()) "stop" else "tool_calls").put("message", message))).toString()
             }
+            Transport.Responses -> FakeOpenAi.stream(*(listOfNotNull(reply.text?.let { FakeOpenAi.message(it) }) +
+                calls.map { (id, name, args) -> FakeOpenAi.call(id, name, args.toString()) }).toTypedArray())
+                .joinToString("") { "data: $it\n\n" }
             Transport.Anthropic -> {
                 val blocks = JSONArray()
                 reply.text?.let { blocks.put(JSONObject().put("type", "text").put("text", it)) }

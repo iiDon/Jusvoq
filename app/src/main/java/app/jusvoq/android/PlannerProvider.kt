@@ -24,9 +24,16 @@ internal class PlannerProvider(
 ) {
     private val claude = provider == "anthropic"
 
+    // OpenAI's own GPT-6 models accept tools through the Responses API only. Compatible services keep Chat Completions.
+    private val responses = provider == "openai" && endpoint.trim().trimEnd('/') == Prefs.defaultEndpoint("openai") &&
+        ResponsesApi.required(model)
+
+    // These always think first, and that counts toward the output limit.
+    private val thinks = claude && THINKING.containsMatchIn(model)
+
     private fun url(): okhttp3.HttpUrl {
         val suffix = when (provider) {
-            "openai" -> "/chat/completions"
+            "openai" -> if (responses) "/responses" else "/chat/completions"
             "anthropic" -> "/messages"
             else -> throw ActionFailed("Unknown model provider")
         }
@@ -47,16 +54,20 @@ internal class PlannerProvider(
         return req.post(encode(payload).toString().toRequestBody("application/json".toMediaType())).build()
     }
 
-    suspend fun complete(http: OkHttpClient, payload: String, prefs: Prefs): JSONObject {
+    /** [onText] gets the text as it arrives when the route streams, and otherwise once the whole reply is valid. */
+    suspend fun complete(http: OkHttpClient, payload: String, prefs: Prefs, onText: (String) -> Unit = {}): JSONObject {
         val key = prefs.keyFor(provider, endpoint)
         if (prefs.endpoint != endpoint || prefs.provider != provider || prefs.plannerModel != model ||
             prefs.vision != vision
         ) throw ActionFailed("Model settings changed. Restart the session.")
-        return exchange(http, JSONObject(payload), key)
+        return exchange(http, JSONObject(payload), key, onText)
     }
 
-    internal suspend fun exchange(http: OkHttpClient, payload: JSONObject, key: String): JSONObject {
+    internal suspend fun exchange(
+        http: OkHttpClient, payload: JSONObject, key: String, onText: (String) -> Unit = {},
+    ): JSONObject {
         val req = request(payload, key)
+        if (responses) return responsesStream(http, req, ResponsesApi.declared(payload).isNotEmpty(), onText)
         val result = suspendCancellableCoroutine<String> { continuation ->
             val call = http.newBuilder().followRedirects(false).followSslRedirects(false)
                 .retryOnConnectionFailure(false).callTimeout(40, TimeUnit.SECONDS).build().newCall(req)
@@ -83,10 +94,12 @@ internal class PlannerProvider(
             })
         }
         val tools = payload.optJSONArray("tools")?.optJSONObject(0)?.optJSONArray("functionDeclarations")
-        return decodeBody(result, allowTools = (tools?.length() ?: 0) > 0)
+        return decodeBody(result, allowTools = (tools?.length() ?: 0) > 0).also { reply ->
+            for (part in reply.getJSONArray("parts").objects()) onText(part.optString("text"))
+        }
     }
 
-    // Both adapters buffer one response. Validate it before Brain can consume any planner line.
+    // Chat Completions and Claude buffer one response. Validate it before Brain can consume any planner line.
     internal fun decodeBody(body: String, allowTools: Boolean): JSONObject = try {
         decode(modelObject(body), allowTools)
     } catch (_: JSONException) {
@@ -96,11 +109,16 @@ internal class PlannerProvider(
     // The app keeps a single tool transcript. Convert it at the boundary so all providers
     // pass through the same command parser, screen refresh and confirmation gates.
     internal fun encode(payload: JSONObject): JSONObject {
+        if (responses) return ResponsesApi.encode(payload, model, vision)
         val messages = JSONArray()
         val body = JSONObject().put("model", model).put("messages", messages)
         val system = payload.getJSONObject("systemInstruction").getJSONArray("parts").getJSONObject(0).getString("text")
         if (claude) {
-            body.put("system", system).put("max_tokens", 4096)
+            body.put("system", system).put("max_tokens", if (thinks) MAX_OUTPUT_TOKENS else 4096)
+            if (thinks) {
+                val level = payload.optJSONObject("generationConfig")?.optJSONObject("thinkingConfig")?.optString("thinkingLevel")
+                body.put("output_config", JSONObject().put("effort", if (level == "medium") "medium" else "low"))
+            }
         } else {
             messages.put(message("system", system))
         }
@@ -240,4 +258,8 @@ internal class PlannerProvider(
 
     private fun message(role: String, content: Any) = JSONObject().put("role", role).put("content", content)
     private fun JSONArray.objects() = (0 until length()).map(::getJSONObject)
+
+    private companion object {
+        val THINKING = Regex("^claude-(opus|sonnet|haiku|fable)-5")
+    }
 }

@@ -5,6 +5,9 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import androidx.core.content.edit
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import java.security.KeyStore
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -25,6 +28,37 @@ class Prefs(context: Context) {
             putBoolean("geminiDefaults", true)
         }
     }
+
+    /** One per process, so a token is never refreshed twice at the same time. */
+    internal val chatGpt: ChatGptSession get() = synchronized(Prefs) {
+        shared ?: ChatGptSession(planVault(), okhttp3.OkHttpClient(),
+            CoroutineScope(SupervisorJob() + Dispatchers.IO)).also { shared = it }
+    }
+
+    /** One encrypted value, so a new access token is never stored without its new refresh token. */
+    @android.annotation.SuppressLint("UseKtx") // The KTX edit drops commit's result, and a failed save must be noticed.
+    private fun planVault() = object : PlanVault {
+        override var record: String?
+            get() = p.getString("chatgpt", null)?.let { runCatching { decrypt(it) }.getOrNull() }
+            set(v) {
+                val edit = p.edit()
+                if (v == null) edit.remove("chatgpt") else edit.putString("chatgpt", encrypt(v))
+                // Wait for the disk: OpenAI has already cancelled the previous refresh token.
+                check(edit.commit()) { "Not saved" }
+            }
+        override var models: String?
+            get() = p.getString("chatgptModels", null)
+            set(v) = p.edit { putString("chatgptModels", v) }
+        override val hostId: String
+            get() = p.getString("chatgptHost", null) ?: "urn:uuid:${java.util.UUID.randomUUID()}".also { id ->
+                check(p.edit().putString("chatgptHost", id).commit()) { "Not saved" }
+            }
+    }
+
+    /** The "You're using your ChatGPT plan" message was shown. */
+    var planWelcomed: Boolean
+        get() = p.getBoolean("chatgptWelcomed", false)
+        set(v) = p.edit { putBoolean("chatgptWelcomed", v) }
 
     // One value prevents mixed modes even when the process is killed during a save.
     private val sessionMode get() = p.getString("sessionMode", null)
@@ -151,8 +185,10 @@ class Prefs(context: Context) {
     }
 
     companion object {
+        private var shared: ChatGptSession? = null
+
         fun defaultEndpoint(provider: String) = when (provider) {
-            "openai" -> "https://api.openai.com/v1"
+            "openai", CHATGPT -> "https://api.openai.com/v1"
             "anthropic" -> "https://api.anthropic.com/v1"
             else -> ""
         }

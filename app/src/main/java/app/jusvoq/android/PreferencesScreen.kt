@@ -146,7 +146,8 @@ private fun ProviderPreset.detail() = when (this) {
     ProviderPreset.Kimi -> "Moonshot AI"
     ProviderPreset.Qwen -> tr("Alibaba Cloud · Singapore", "Alibaba Cloud · سنغافورة")
     ProviderPreset.Custom -> tr("OpenAI-compatible API", "خدمة متوافقة مع OpenAI")
-    ProviderPreset.OpenAI -> "GPT"
+    ProviderPreset.ChatGPT -> tr("Your ChatGPT plan · No API key", "اشتراكك في ChatGPT · بدون مفتاح API")
+    ProviderPreset.OpenAI -> tr("API key · Pay for what you use", "مفتاح API · الدفع حسب الاستخدام")
 }
 
 @Composable
@@ -199,7 +200,7 @@ internal fun ProfilePicker(p: Prefs, current: Profile, close: () -> Unit, choose
             Text(tr("Saved profiles", "ملفاتي"), Modifier.padding(8.dp), color = colors.primary,
                 style = MaterialTheme.typography.labelLarge)
             custom.forEach { entry ->
-                Choice(entry.title(), entry.reply.title() + " · " + displayIdentifier(entry.endpoint.toUri().host.orEmpty().ifBlank { "Gemini" }),
+                Choice(entry.title(), entry.reply.title() + " · " + displayIdentifier(if (entry.provider == CHATGPT) "ChatGPT" else entry.endpoint.toUri().host.orEmpty().ifBlank { "Gemini" }),
                     entry.id == current.id) { choose(entry) }
             }
         }
@@ -284,6 +285,10 @@ internal fun PreferencesScreen(p: Prefs, close: () -> Unit) {
     val saved = remember(provider, url, valid) { valid && p.keyFor(provider, url).isNotEmpty() }
     var key by remember(provider, url) { mutableStateOf("") }
     var forgetKey by remember(provider, url) { mutableStateOf(false) }
+    val plan by p.chatGpt.state.collectAsState()
+    val planModels by p.chatGpt.models.collectAsState()
+    // The account's list can arrive after ChatGPT was chosen.
+    LaunchedEffect(provider, planModels) { profile = profile.withAvailableDefaults(planModels) }
 
     fun save(next: Profile) {
         if (!valid || Call.active) return
@@ -303,7 +308,8 @@ internal fun PreferencesScreen(p: Prefs, close: () -> Unit) {
     val nameInvalid = initial.custom && (profile.name.isBlank() || existingProfiles.any {
         it.id != profile.id && it.name.equals(profile.name.trim(), true)
     })
-    val canSave = key.none { it.code !in 33..126 } && valid && profile.planner.isNotBlank() && (!gemini || (profile.fast.isNotBlank() && (profile.text || profile.model.isNotBlank())))
+    val canSave = key.none { it.code !in 33..126 } && valid && profile.planner.isNotBlank() && (provider != CHATGPT || profile.fast.isNotBlank()) &&
+        (!gemini || (profile.fast.isNotBlank() && (profile.text || profile.model.isNotBlank())))
     var discard by remember { mutableStateOf(false) }
     fun back() {
         if (profile != initial || key.isNotEmpty() || forgetKey || rememberCalls != p.remember ||
@@ -336,7 +342,8 @@ internal fun PreferencesScreen(p: Prefs, close: () -> Unit) {
                     PickerRow(avatar = {
                         Surface(shape = CircleShape, color = colors.secondaryContainer) {
                             Box(Modifier.size(42.dp).clearAndSetSemantics {}, contentAlignment = Alignment.Center) {
-                                Text(if (service == ProviderPreset.Custom) "+" else service.label.take(1),
+                                if (service == ProviderPreset.ChatGPT) ChatGptLogo(24.dp, colors.primary)
+                                else Text(if (service == ProviderPreset.Custom) "+" else service.label.take(1),
                                     color = colors.primary, fontWeight = FontWeight.Bold, fontSize = 20.sp)
                             }
                         }
@@ -360,8 +367,18 @@ internal fun PreferencesScreen(p: Prefs, close: () -> Unit) {
                     Field(tr("HTTPS base URL", "رابط الخدمة الآمن"), profile.endpoint) { profile = profile.copy(endpoint = it) }
                     if (!valid) Text(tr("Use HTTPS without credentials or query parameters.", "استخدم HTTPS بدون مفاتيح أو معاملات بحث."), color = colors.error)
                 }
-                ModelPicker(service, profile.primaryRole(), profile) { profile = it }
-                if (valid) {
+                if (service == ProviderPreset.ChatGPT) {
+                    ChatGptConnection(p)
+                    if (plan.status == PlanStatus.Ready && initial.provider != CHATGPT) {
+                        Note(tr("Tap Save to use your ChatGPT plan for calls.", "اضغط حفظ لاستخدام اشتراك ChatGPT في المكالمات."))
+                    }
+                }
+                ModelPicker(p, service, profile.primaryRole(), profile) { profile = it }
+                if (service == ProviderPreset.ChatGPT) {
+                    ModelPicker(p, service, ModelRole.Fast, profile) { profile = it }
+                    Note(tr("Your sign-in stays encrypted on this device. Your requests and screen content go to OpenAI.",
+                        "يُحفظ تسجيل دخولك مشفّرًا على جهازك. تُرسل طلباتك ومحتوى الشاشة إلى OpenAI."))
+                } else if (valid) {
                     Field(if (saved && !forgetKey) tr("Key saved · Enter to replace", "المفتاح محفوظ · اكتب لتغييره")
                         else tr("API key", "مفتاح API"), key, true) { key = it; forgetKey = false }
                     val host = displayIdentifier(if (gemini) "Google Gemini" else url.toUri().host.orEmpty())
@@ -426,10 +443,13 @@ internal fun PreferencesScreen(p: Prefs, close: () -> Unit) {
                         ) { autoAllowNotifications = it }
                     }
                 }
+                if (service == ProviderPreset.ChatGPT) Group(tr("Model options", "خيارات النموذج")) {
+                    Toggle(tr("Deep thinking", "تفكير أعمق"), tr("Slower, and uses more of your plan.", "أبطأ ويستهلك من اشتراكك أكثر."), profile.deep) { profile = profile.copy(deep = it) }
+                }
                 if (gemini) Group(tr("Model options", "خيارات النموذج")) {
                     Toggle(tr("Planner mode", "استخدام المخطط"), tr("Use separate requests instead of Gemini Live.", "استخدام طلبات منفصلة بدل الاتصال المباشر."), profile.text) { profile = profile.copy(text = it) }
-                    if (!profile.text) ModelPicker(service, ModelRole.Planner, profile) { profile = it }
-                    ModelPicker(service, ModelRole.Fast, profile) { profile = it }
+                    if (!profile.text) ModelPicker(p, service, ModelRole.Planner, profile) { profile = it }
+                    ModelPicker(p, service, ModelRole.Fast, profile) { profile = it }
                     if (!profile.text) Toggle(tr("Deep thinking", "تفكير أعمق"), tr("Can increase latency.", "قد يطيل وقت الاستجابة."), profile.deep) { profile = profile.copy(deep = it) }
                 }
                 Group(tr("Privacy and memory", "الخصوصية والذاكرة")) {
@@ -684,9 +704,11 @@ private fun ReplyPicker(selected: Reply, choose: (Reply) -> Unit) {
 }
 
 @Composable
-private fun ModelPicker(service: ProviderPreset, role: ModelRole, profile: Profile, change: (Profile) -> Unit) {
+private fun ModelPicker(p: Prefs, service: ProviderPreset, role: ModelRole, profile: Profile, change: (Profile) -> Unit) {
     val title = tr(role.english, role.arabic)
-    val choices = remember(service, role) { service.choices(role) }
+    val plan = service == ProviderPreset.ChatGPT
+    val account by p.chatGpt.models.collectAsState()
+    val choices = if (plan) account else remember(service, role) { service.choices(role) }
     val current = role.current(profile)
     val selected = choices.find { it.id == current }
     var open by remember(service, role) { mutableStateOf(false) }
@@ -694,10 +716,23 @@ private fun ModelPicker(service: ProviderPreset, role: ModelRole, profile: Profi
     var draft by remember(service, role, current) { mutableStateOf(current) }
     val model = selected?.label ?: current
     val shown = if (model.isBlank()) tr("Enter model ID", "أدخل معرّف النموذج") else displayIdentifier(model)
+    var loading by remember(service, role) { mutableStateOf(false) }
+    var stale by remember(service, role) { mutableStateOf(false) }
     val show = {
         draft = current
-        manual = choices.isEmpty()
+        manual = choices.isEmpty() && !plan
+        loading = plan
         open = true
+    }
+    // A ChatGPT account's models change, so ask again each time. The saved list shows meanwhile.
+    if (plan && open) LaunchedEffect(Unit) {
+        stale = try {
+            p.chatGpt.loadModels()
+            false
+        } catch (_: ActionFailed) {
+            true
+        }
+        loading = false
     }
     Surface(onClick = show,
         modifier = Modifier.pickerButton(pickerDescription(title, shown), tr("Change model", "تغيير النموذج"), show),
@@ -719,16 +754,20 @@ private fun ModelPicker(service: ProviderPreset, role: ModelRole, profile: Profi
             }, Modifier.fillMaxWidth(), enabled = draft.isNotBlank()) {
                 Text(tr("Use this model", "استخدام هذا النموذج"))
             }
-            if (choices.isNotEmpty()) TextButton({ manual = false }) {
+            if (choices.isNotEmpty() || plan) TextButton({ manual = false }) {
                 Text(tr("Back to models", "العودة للنماذج"))
             }
         } else {
             if (selected == null && current.isNotBlank()) {
                 Choice(tr("Custom model", "نموذج مخصّص"), displayIdentifier(current), true) { manual = true }
             }
+            if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+            if (stale) Note(if (choices.isEmpty()) tr("Sign in and check your connection to see the models in your plan.",
+                "سجّل الدخول وتأكد من الإنترنت لعرض نماذج اشتراكك.")
+                else tr("Couldn't update the list. These are the saved models.", "تعذّر تحديث القائمة. هذه النماذج المحفوظة."))
             choices.forEachIndexed { index, option ->
                 Choice(displayIdentifier(option.label),
-                    if (index == 0) tr("Default", "الافتراضي") else displayIdentifier(option.id),
+                    if (index == 0 && !plan) tr("Default", "الافتراضي") else displayIdentifier(option.id),
                     selected == option) {
                     change(role.select(profile, option.id))
                     open = false
