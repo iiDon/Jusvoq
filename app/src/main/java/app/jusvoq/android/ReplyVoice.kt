@@ -78,10 +78,6 @@ internal object ReplyVoices {
     fun pick(all: List<PhoneVoice>, current: String?, english: Boolean, saved: String) =
         choices(all, english).find { it.name == saved } ?: automatic(all, current, english)
 
-    /** Without a [pick], the engine's default could send replies to a server. The user has to choose that. */
-    fun onlineOnly(all: List<PhoneVoice>, english: Boolean) =
-        all.any { it.online && it.speaks(english) } && automatic(all, null, english) == null
-
     /** How long one reply may take before it counts as stuck, at a [rate] where 1 is normal. */
     fun limit(rate: Float) = (120_000 / rate.coerceIn(0.2f, 1f)).toLong()
 }
@@ -100,7 +96,10 @@ internal fun TextToSpeech.setSpeed(context: Context, speed: ReplySpeed): Float {
     return (phone.coerceAtLeast(1) / 100f * speed.factor).also { setSpeechRate(it) }
 }
 
-/** Sets the language and voice for replies. Returns what to tell the user when they cannot be read, else null. */
+/**
+ * Sets the language and voice for replies. Returns what to tell the user when they cannot be read, else null.
+ * Without an offline voice the phone's own choice for the language stays, as in every app that reads aloud.
+ */
 internal fun TextToSpeech.setReplyVoice(english: Boolean, saved: String): Said? {
     val supported = setLanguage(replyLanguage(english)) >= 0
     val current = runCatching { voice }.getOrNull()
@@ -111,12 +110,7 @@ internal fun TextToSpeech.setReplyVoice(english: Boolean, saved: String): Said? 
         if (supported && pick.name == current?.name) return null
         if (setVoice(installed.first { it.name == pick.name }) == TextToSpeech.SUCCESS) return null
     }
-    return when {
-        pick == null && ReplyVoices.onlineOnly(plain, english) -> Said("The voices for this language need internet. Choose one in Settings to hear replies.",
-            "أصوات هذه اللغة تحتاج إنترنت. اختر صوتًا من الإعدادات لسماع الردود.")
-        supported && current?.isNetworkConnectionRequired != true -> null
-        else -> NO_VOICE
-    }
+    return if (supported) null else NO_VOICE
 }
 
 internal val NO_VOICE = Said("Voice output unavailable. Showing captions.", "الصوت غير متاح. الرد يظهر كنص.")

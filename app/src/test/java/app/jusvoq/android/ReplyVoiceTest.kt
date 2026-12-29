@@ -30,14 +30,11 @@ class ReplyVoiceTest {
         assertNull(automatic(old, english = true))
     }
 
-    @Test fun anOnlineVoiceIsOnlyUsedWhenTheUserChoseIt() {
+    @Test fun anOnlineVoiceIsOnlyPickedWhenTheUserChoseIt() {
         val online = voice("cloud", "ar-SA", 500, online = true)
         val local = voice("local", "ar-EG", 100)
         assertEquals("local", automatic(online, local, current = "cloud"))
         assertNull(automatic(online, current = "cloud"))
-        assertTrue(ReplyVoices.onlineOnly(listOf(online), english = false))
-        assertFalse(ReplyVoices.onlineOnly(listOf(online, local), english = false))
-        assertFalse(ReplyVoices.onlineOnly(listOf(online), english = true))
         assertEquals("cloud", ReplyVoices.pick(listOf(online, local), "local", false, "cloud")?.name)
     }
 
@@ -51,7 +48,6 @@ class ReplyVoiceTest {
         assertNull(automatic())
         assertNull(automatic(voice("en", "en-US")))
         assertNull(ReplyVoices.pick(emptyList(), "x", false, "x"))
-        assertFalse(ReplyVoices.onlineOnly(emptyList(), english = false))
     }
 
     @Test fun tiesGoToTheEnginesDefaultThenToLowerLatency() {

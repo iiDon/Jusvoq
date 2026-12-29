@@ -779,7 +779,7 @@ private fun ReplyVoicePicker(english: Boolean, chosen: ReplyVoice, change: (Repl
     val heard = (selected ?: automatic)?.name
 
     SamplePicker(tr("Voice for replies", "صوت الردود"), shown, tr("Change voice", "تغيير الصوت"), sampler::stop) { close ->
-        SampleChoice(automaticTitle, names[automatic?.name] ?: tr("No offline voice found", "لا يوجد صوت يعمل بدون إنترنت"),
+        SampleChoice(automaticTitle, names[automatic?.name] ?: tr("Your phone's own choice", "الصوت الذي يحدده جوالك"),
             selected == null, automatic?.let { { sampler.play(it.name, chosen.speed) } }) {
             change(chosen.copy(name = ""))
             close()
@@ -803,8 +803,8 @@ private fun ReplyVoicePicker(english: Boolean, chosen: ReplyVoice, change: (Repl
     if (sampler.voices != null && heard == null) Note(
         if (choices.isEmpty()) tr("Your phone has no installed voice for this language. Add one in its speech settings.",
             "ما في جوالك صوت مثبّت لهذه اللغة. أضف صوتًا من إعدادات النطق.")
-        else tr("The voices for this language need internet. Choose one to hear replies, or install another.",
-            "أصوات هذه اللغة تحتاج إنترنت. اختر واحدًا لسماع الردود، أو ثبّت صوتًا آخر."))
+        else tr("The voices for this language need internet, so the reply text goes to the speech service. To avoid that, install an offline voice.",
+            "أصوات هذه اللغة تحتاج إنترنت، ويُرسل نص الرد إلى خدمة النطق. لتجنّب ذلك ثبّت صوتًا يعمل بدون إنترنت."))
     SamplePicker(tr("Reply speed", "سرعة القراءة"), chosen.speed.title(), tr("Change speed", "تغيير السرعة"), sampler::stop) { close ->
         ReplySpeed.entries.forEach { speed ->
             SampleChoice(speed.title(), if (speed == ReplySpeed.Normal) tr("The speed set on your phone", "السرعة المحددة في جوالك")
