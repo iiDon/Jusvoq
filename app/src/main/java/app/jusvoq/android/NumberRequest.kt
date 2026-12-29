@@ -55,6 +55,9 @@ internal object NumberRequest {
         19 to "تسعطعش تسعتعش تسعطعشر", 20 to "عشرين عشرون", 30 to "ثلاثين ثلاثون", 40 to "اربعين اربعون",
         50 to "خمسين خمسون", 60 to "ستين ستون", 70 to "سبعين سبعون", 80 to "ثمانين ثمانون", 90 to "تسعين تسعون", 100 to "ميه مايه",
     )
+    /** One folded word that is a number by itself. */
+    internal fun isNumber(word: String) = word in english || word in arabic || word == "hundred"
+
     private val teenStart = numbers(1 to "احد احدي", 2 to "اثنا اثني اثنتا اثنتي") + arabic.filterValues { it in 3..9 }
     private val arabicParts = mapOf("نص" to 2, "نصف" to 2, "ربع" to 4, "ثلث" to 3)
     private val englishParts = mapOf("half" to 2, "quarter" to 4)

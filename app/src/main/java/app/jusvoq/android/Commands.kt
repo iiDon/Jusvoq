@@ -51,8 +51,9 @@ data class Command(
 class BadLine(message: String) : Exception(message)
 
 object Lines {
+    // "dial" and "chat" come only from [ContactLookup]. [parse] does not know them, so no model can write them.
     val ACTING = setOf("settings", "open", "link", "click", "hold", "type", "press", "scroll", "drag", "alarm", "timer", "set", "do",
-        "torch", "volume", "media")
+        "torch", "volume", "media", "dial", "chat")
     val KEYS = setOf(
         "back", "home", "recents", "notifications", "quick_settings", "enter", "lock", "power_menu", "screenshot",
         "volume_up", "volume_down", "close_shade",

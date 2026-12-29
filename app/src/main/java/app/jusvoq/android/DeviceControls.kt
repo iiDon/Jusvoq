@@ -210,6 +210,21 @@ internal object LocalReply {
         return if (english) said.en else said.ar
     }
 
+    /** What the history keeps about a contact request: the name as the user said it, never the number or the saved name. */
+    fun contactNote(request: ContactRequest, ok: Boolean) =
+        (if (request.chat) "WhatsApp chat with" else "dialer for") + " \"${request.name}\": " + when {
+            !ok -> "blocked or unverified"
+            request.chat -> "requested, destination unverified, nothing sent"
+            else -> "number filled in, not called"
+        }
+
+    /** Null when the opened chat is its own answer. [failure] is null after a success. */
+    fun contact(request: ContactRequest, failure: String?, english: Boolean): String? {
+        if (failure != null) return failed("open ", failure, english)
+        if (request.chat) return null
+        return if (english) "The number is ready. Press the call button to call." else "الرقم جاهز، اضغط زر الاتصال."
+    }
+
     /** Null when the general "couldn't verify" sentence says enough. */
     fun failed(line: String, error: String, english: Boolean): String? {
         val open = line.startsWith("open ")
