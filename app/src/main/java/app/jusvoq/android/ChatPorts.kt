@@ -5,6 +5,8 @@ import org.json.JSONObject
 
 /** The model transport a chat session talks to. [Brain] is the real one. */
 internal interface ChatModel {
+    /** Past screens of the same request stay in place, so the provider can reuse what it already read. Never in a private session. */
+    val keepsScreens: Boolean get() = false
     suspend fun chat(system: String, turns: List<Turn>, tools: JSONArray, jpeg: String?, guard: ReadOnlyTurn?): Turn
     suspend fun transcribe(wav: String): String
 }
@@ -17,7 +19,10 @@ internal interface ChatHands {
     fun presence(): Any? = null
     /** Names a complete "open" request may use without a model. Read from memory, so partial words may ask too. */
     val appNames: AppNames get() = AppNames.NONE
+    /** For a chat it holds nothing that changes with every request. That part is [now]. */
     fun systemPrompt(text: Boolean = false): String
+    /** The time, as the app's own line for one user request. Null in a read-only session. */
+    fun now(): String? = null
     fun tools(text: Boolean = false): JSONArray
     suspend fun seen(): String
     suspend fun picture(): String?

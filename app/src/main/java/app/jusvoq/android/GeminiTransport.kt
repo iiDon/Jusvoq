@@ -200,16 +200,69 @@ internal suspend fun geminiStream(
  */
 internal const val MAX_OUTPUT_TOKENS = 16_384
 
+/** Marks a payload whose past must stay as it was sent. Only [ResponsesApi] reads it. */
+internal const val APPEND_ONLY = "append_only"
+
+/** The app's own line before a user turn of such a payload. */
+internal const val APP_LINE = "app_line"
+
+/** On a text part of such a payload: everything up to here comes back unchanged in the next request. */
+internal const val BREAKPOINT = "breakpoint"
+
+/** Stands before the newest picture, and stays without it in later requests. */
+internal const val PICTURE_MARKER = "[picture of the screen at this step]"
+
+/**
+ * How many characters of screens one request keeps before all old ones are dropped together. That is about ten
+ * ordinary screens, so most requests never drop any, and still only some 6,000 tokens and a third of one picture's
+ * upload. More would mostly be numbers that [ScreenReader] refuses, because it knows the last three screens only.
+ */
+internal const val KEPT_TEXT = 24_000
+
+/** How long the screen of this turn is, or null when it has none. */
+private fun Turn.screenSize(): Int? {
+    val parts = content.optJSONArray("parts") ?: JSONArray()
+    val screens = (0 until parts.length()).mapNotNull {
+        parts.getJSONObject(it).optJSONObject("functionResponse")?.optJSONObject("response")?.takeIf { r -> r.has("screen") }?.optString("screen")
+    } + listOfNotNull(observation)
+    return if (screens.isEmpty()) null else screens.sumOf { it.length }
+}
+
+/**
+ * The first turn that still shows its screen. It moves only when [KEPT_TEXT] is full, not with every step.
+ * A last turn without a screen of its own keeps none, or an old one would pass for the current one.
+ */
+private fun firstKept(turns: List<Turn>): Int {
+    if (turns.lastOrNull()?.screenSize() == null) return turns.lastIndex
+    var from = 0
+    var size = 0
+    turns.forEachIndexed { i, turn ->
+        val more = turn.screenSize() ?: return@forEachIndexed
+        if (size + more > KEPT_TEXT) { from = i; size = 0 }
+        size += more
+    }
+    return from
+}
+
+/**
+ * The app's one transcript format. Normally only the last turn shows a screen. With [append] a request repeats the one
+ * before it and adds to the end, because a provider's prompt cache ends at the first change. Only the newest picture is
+ * ever sent, after a marker that stays. Never for a private session.
+ */
 internal fun geminiRequest(
     system: String, turns: List<Turn>, tools: JSONArray, jpeg: String?, model: String, vision: Boolean, medium: Boolean,
+    append: Boolean = false,
 ): String {
     val contents = JSONArray()
+    val from = if (append) firstKept(turns) else turns.lastIndex
+    val now = turns.lastOrNull { it.now != null }?.now
+    val markers = ArrayList<JSONObject>()
     turns.forEachIndexed { i, t ->
         val c = JSONObject(t.content.toString())
         val parts = c.optJSONArray("parts") ?: return@forEachIndexed
         for (k in 0 until parts.length()) {
             val p = parts.getJSONObject(k)
-            if (i < turns.lastIndex) p.optJSONObject("functionResponse")?.optJSONObject("response")?.let {
+            if (i < from) p.optJSONObject("functionResponse")?.optJSONObject("response")?.let {
                 if (it.has("screen")) it.put("screen", "(old screen, gone)")
             }
             // A signature belongs to the model that wrote it; another model gets the documented stand-in.
@@ -218,17 +271,26 @@ internal fun geminiRequest(
         // Keep screen labels separate from literal user text, even when a user
         // types a string that resembles the observation prefix.
         if (t.observation != null) {
-            if (i == turns.lastIndex) parts.put(JSONObject().put("text", t.observation))
+            if (i >= from) parts.put(JSONObject().put("text", t.observation))
             else if (parts.length() == 0) parts.put(JSONObject().put("text", "(old screen, gone)"))
         }
-        if (i == turns.lastIndex && vision && jpeg != null) {
-            parts.put(JSONObject().put("text", "[picture of the screen now]"))
-            parts.put(JSONObject().put("inline_data", JSONObject().put("mime_type", "image/jpeg").put("data", jpeg)))
-        }
+        val picture = if (i == turns.lastIndex && vision && jpeg != null)
+            JSONObject().put("inline_data", JSONObject().put("mime_type", "image/jpeg").put("data", jpeg)) else null
+        if (!append && picture != null) parts.put(JSONObject().put("text", "[picture of the screen now]")).put(picture)
+        if (append && t.now != null) c.put(APP_LINE, t.now)
         contents.put(c)
+        if (append && (picture != null || i < turns.lastIndex && t.pictured)) {
+            val marker = JSONObject().put("text", PICTURE_MARKER).also(markers::add)
+            contents.put(JSONObject().put("role", "user").put("parts", JSONArray().put(marker).apply { picture?.let(::put) }))
+        }
     }
-    return JSONObject()
-        .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", system))))
+    // The last request ended its reusable part at the marker before this one, and the next one will look for this one.
+    // A request without a picture needs none: the provider marks the end of its last message by itself.
+    markers.takeLast(2).forEach { it.put(BREAKPOINT, true) }
+    // Last in the instructions, so everything before the time stays the same from one request to the next.
+    val rules = if (append || now == null) system else "$system\n$now"
+    return JSONObject().apply { if (append) put(APPEND_ONLY, true) }
+        .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", rules))))
         .put("contents", contents)
         .put("tools", JSONArray().put(JSONObject().put("functionDeclarations", tools)))
         .put("generationConfig", JSONObject().put("maxOutputTokens", MAX_OUTPUT_TOKENS)
