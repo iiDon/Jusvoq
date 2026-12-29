@@ -26,6 +26,7 @@ internal class Brain(
     /** Fixed for the session, like its access. Only [chat] searches: the planner, the judge and Gemini never do. */
     private val access = Call.access
     private val searchProfile = Profile.current(prefs)
+    override val keepsScreens get() = (plan != null || adapter?.keepsScreens == true) && !access.readOnly
     val searchesWeb get() = plan != null && WebSearch.allowed(searchProfile, access)
 
     /** The user's ChatGPT plan, only for [plan] during a Gemini Live call. Everything else stays with Gemini. */
@@ -63,9 +64,14 @@ internal class Brain(
     /** A provider without Gemini's fallback model. */
     private suspend fun direct(model: String, body: String, guard: ReadOnlyTurn?, onText: (String) -> Unit = {},
         search: Boolean = false): JSONObject {
-        if (plan == null) return adapter!!.complete(http, body, prefs, onText)
+        if (plan == null) return adapter!!.complete(http, body, prefs, ::count, onText)
         if (prefs.provider != CHATGPT) throw ActionFailed("Model settings changed. Restart the session.")
-        return plan.complete(http, JSONObject(body), model, { guard?.requireCurrent() }, onText, search)
+        return plan.complete(http, JSONObject(body), model, { guard?.requireCurrent() }, onText, search, ::count)
+    }
+
+    /** Debug builds only, and numbers only: shows how much of a request the provider had already read. */
+    private fun count(usage: TokenUsage) {
+        if (BuildConfig.DEBUG) android.util.Log.d("JusvoqUsage", usage.toString())
     }
 
     private suspend fun once(model: String, body: String): JSONObject = geminiOnce(
@@ -83,7 +89,7 @@ internal class Brain(
             val frame = jpeg.takeIf { prefs.vision }
             val model = adapter?.model ?: prefs.plannerModel
             val search = plan != null && WebSearch.allowed(searchProfile, access, guard)
-            val reply = sendIfCurrent(guard, { request(system, turns, tools, frame, model) }) { direct(model, it, guard, search = search) }
+            val reply = sendIfCurrent(guard, { request(system, turns, tools, frame, model, keepsScreens && guard == null) }) { direct(model, it, guard, search = search) }
             return Turn(reply, model, sources = if (search) ResponsesApi.sources(reply) else emptyList())
         }
         var last: GeminiBusy? = null
@@ -116,8 +122,10 @@ internal class Brain(
         throw ActionFailed(last!!.message!!)
     }
 
-    private fun request(system: String, turns: List<Turn>, tools: JSONArray, jpeg: String?, model: String): String {
-        return geminiRequest(system, turns, tools, jpeg, model, prefs.vision, prefs.deepThinking || (gemini && model == prefs.fastModel))
+    private fun request(
+        system: String, turns: List<Turn>, tools: JSONArray, jpeg: String?, model: String, append: Boolean = false,
+    ): String {
+        return geminiRequest(system, turns, tools, jpeg, model, prefs.vision, prefs.deepThinking || (gemini && model == prefs.fastModel), append)
     }
 
     /** What the user said, in their own words. Empty for noise. */

@@ -15,8 +15,16 @@ import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** One entry of the conversation, as the API wants it, and which model wrote it. [sources] are only for the screen. */
-class Turn(val content: JSONObject, val model: String?, val observation: String? = null, val sources: List<Source> = emptyList())
+/**
+ * One entry of the conversation, as the API wants it, and which model wrote it. [sources] are only for the screen.
+ * [pictured] says that a picture was sent with it, never which one. [now] is the app's own line with the time.
+ */
+class Turn(
+    val content: JSONObject, val model: String?, val observation: String? = null, val sources: List<Source> = emptyList(),
+    val pictured: Boolean = false, val now: String? = null,
+) {
+    fun pictured(sent: Boolean) = Turn(content, model, observation, sources, sent, now)
+}
 
 /**
  * The call without a voice: the user talks, a stronger text model hears the recording itself, works, and writes back.
@@ -50,7 +58,7 @@ internal class Chat(
     private class Look(val window: Any, val screen: String, val jpeg: String?, val at: Long)
 
     /** A model request made from a partial transcript. It never acts: only [turn] runs tools, after the final words. */
-    private class Early(val key: String, val lines: Int, val look: Deferred<Look?>, val reply: Deferred<Result<Turn>?>) {
+    private class Early(val key: String, val words: String, val now: String?, val lines: Int, val look: Deferred<Look?>, val reply: Deferred<Result<Turn>?>) {
         fun cancel() { reply.cancel(); look.cancel() }
     }
 
@@ -89,6 +97,7 @@ internal class Chat(
         dropEarly()
         val before = history()
         val lines = synchronized(log) { log.size }
+        val now = agent.now()
         val look = scope.async {
             try {
                 agent.window()?.let { window ->
@@ -99,10 +108,10 @@ internal class Chat(
                 }
             } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
         }
-        early = Early(key, lines, look, scope.async {
+        early = Early(key, words, now, lines, look, scope.async {
             look.await()?.let { seen ->
                 try {
-                    val user = userTurn(JSONArray().put(words(words)), seen.screen)
+                    val user = userTurn(JSONArray().put(words(words)), seen.screen, now)
                     Result.success(brain.chat(agent.systemPrompt(text = true), before + user, agent.tools(text = true), seen.jpeg, null))
                 } catch (e: CancellationException) { throw e } catch (e: Exception) { Result.failure(e) }
             }
@@ -125,8 +134,8 @@ internal class Chat(
         return ready
     }
 
-    private fun userTurn(parts: JSONArray, screen: String) =
-        Turn(JSONObject().put("role", "user").put("parts", parts), null, "[the screen now]\n" + screen)
+    private fun userTurn(parts: JSONArray, screen: String, now: String?) = Turn(JSONObject().put("role", "user").put("parts", parts), null,
+        (if (brain.keepsScreens) "[screen at this step, it replaces every earlier one]\n" else "[the screen now]\n") + screen, now = now)
 
     @Synchronized
     fun hear(pcm: ByteArray) {
@@ -352,7 +361,9 @@ internal class Chat(
             age < 10_000 && ready.key == EarlyCue.key(first.optJSONObject(0)?.optString("text").orEmpty()) &&
                 ready.lines == synchronized(log) { log.size } && !(it.isCompleted && (it.isCancelled || it.await()?.isSuccess != true))
         }
-        now += userTurn(first, screen)
+        // An early answer continues from exactly what the model was sent: the same words and time.
+        now += if (ready != null && reply != null) userTurn(JSONArray().put(words(ready.words)), screen, ready.now).pictured(look?.jpeg != null)
+            else userTurn(first, screen, agent.now())
         val system = agent.systemPrompt(text = true)
         val tools = agent.tools(text = true)
         val toolScope = ToolScope(tools)
@@ -365,8 +376,11 @@ internal class Chat(
             val revision = pendingEnd.snapshot()
             // A private session never shares a picture, whatever the hands would offer.
             val prepared = if (step == 1) reply?.await() else null
-            val out = prepared?.getOrThrow() ?: brain.chat(system, before + now, tools,
-                if (readOnly) null else shot.takeIf { step == 1 } ?: agent.picture(), guard)
+            val out = prepared?.getOrThrow() ?: run {
+                val jpeg = if (readOnly) null else shot.takeIf { step == 1 } ?: agent.picture()
+                now[now.lastIndex] = now.last().pictured(jpeg != null)
+                brain.chat(system, before + now, tools, jpeg, guard)
+            }
             guard?.requireCurrent()
             // A correction during inference supersedes every pending tool, including hang-up.
             if (corrected()) {

@@ -35,20 +35,32 @@ internal object ResponsesApi {
     /** GPT-6 models call tools through this API only. Older saved models keep Chat Completions. */
     fun required(model: String) = major(model) >= 6
 
+    private val version = Regex("gpt-(\\d+)(?:\\.(\\d+))?(?:-.*)?")
+
+    /** GPT-5.6 and later accept explicit cache breakpoints (developers.openai.com/api/docs/guides/prompt-caching). */
+    fun breakpoints(model: String): Boolean {
+        val (major, minor) = version.matchEntire(model)?.destructured ?: return false
+        return (major.toIntOrNull() ?: 0) * 1000 + (minor.toIntOrNull() ?: 0) >= 5006
+    }
+
     /** Every reasoning GPT since 5 documents low and medium, except the pro and chat variants. */
     fun reasons(model: String) = major(model) >= 5 && "-pro" !in model && "chat" !in model
 
     /**
      * [payload] is the app's one transcript format. Only fields a ChatGPT plan request accepts are written.
      * [search] adds OpenAI's web search beside the phone tools, never to a request without them.
+     * An [APPEND_ONLY] payload carries its rules in a first developer message: from GPT-6.2 on, top-level instructions
+     * are read after the input and never cached (developers.openai.com/api/docs/guides/prompt-caching).
+     * [breakpoints] marks where its reusable parts end. Without it only the marks are missing, the layout is the same.
      */
     fun encode(
         payload: JSONObject, model: String, vision: Boolean, reasoning: Boolean = reasons(model), search: Boolean = false,
+        breakpoints: Boolean = breakpoints(model),
     ): JSONObject {
         val input = JSONArray()
-        val body = JSONObject().put("model", model).put("store", false).put("stream", true)
-            .put("instructions", payload.getJSONObject("systemInstruction").getJSONArray("parts").getJSONObject(0).getString("text"))
-            .put("input", input)
+        val rules = payload.getJSONObject("systemInstruction").getJSONArray("parts").getJSONObject(0).getString("text")
+        val body = JSONObject().put("model", model).put("store", false).put("stream", true).put("input", input)
+        if (payload.optBoolean(APPEND_ONLY)) input.put(developer(rules, breakpoints)) else body.put("instructions", rules)
         if (reasoning) {
             val level = payload.optJSONObject("generationConfig")?.optJSONObject("thinkingConfig")?.optString("thinkingLevel")
             body.put("reasoning", JSONObject().put("effort", if (level == "medium") "medium" else "low"))
@@ -69,10 +81,18 @@ internal object ResponsesApi {
             if (search) body.getJSONArray("tools").put(WebSearch.tool())
         }
         for (turn in payload.getJSONArray("contents").objects()) {
-            if (turn.getString("role") == "model") model(turn, input) else user(turn, vision, input)
+            turn.optString(APP_LINE).takeIf { it.isNotEmpty() }?.let { input.put(developer(it)) }
+            if (turn.getString("role") == "model") model(turn, input) else user(turn, vision, input, breakpoints)
         }
         return body
     }
+
+    /** For the rules, with their framed context data, and the time. Never for a request, a screen or a tool result. */
+    private fun developer(text: String, breakpoint: Boolean = false) = JSONObject().put("type", "message").put("role", "developer")
+        .put("content", JSONArray().put(text(text, breakpoint)))
+
+    private fun text(text: String, breakpoint: Boolean) = JSONObject().put("type", "input_text").put("text", text)
+        .apply { if (breakpoint) put("prompt_cache_breakpoint", JSONObject().put("mode", "explicit")) }
 
     fun declared(payload: JSONObject): List<JSONObject> =
         payload.optJSONArray("tools")?.optJSONObject(0)?.optJSONArray("functionDeclarations")?.objects().orEmpty()
@@ -94,7 +114,7 @@ internal object ResponsesApi {
         }
     }
 
-    private fun user(turn: JSONObject, vision: Boolean, input: JSONArray) {
+    private fun user(turn: JSONObject, vision: Boolean, input: JSONArray, breakpoints: Boolean) {
         val content = JSONArray()
         for (part in turn.getJSONArray("parts").objects()) {
             when {
@@ -110,7 +130,7 @@ internal object ResponsesApi {
                         .put("image_url", "data:image/jpeg;base64,${data.getString("data")}"))
                 }
                 part.optString("text").isNotBlank() ->
-                    content.put(JSONObject().put("type", "input_text").put("text", part.getString("text")))
+                    content.put(text(part.getString("text"), breakpoints && part.optBoolean(BREAKPOINT)))
             }
         }
         if (content.length() > 0) input.put(JSONObject().put("type", "message").put("role", "user").put("content", content))
@@ -174,6 +194,17 @@ internal object ResponsesApi {
     private fun JSONArray.objects() = (0 until length()).map(::getJSONObject)
 }
 
+/** Token counts of one response, and nothing else from it. */
+internal class TokenUsage(val input: Int, val cached: Int, val output: Int) {
+    override fun toString() = "input=$input cached=$cached output=$output"
+
+    companion object {
+        fun of(usage: JSONObject?): TokenUsage? = usage?.let {
+            TokenUsage(it.optInt("input_tokens"), it.optJSONObject("input_tokens_details")?.optInt("cached_tokens") ?: 0, it.optInt("output_tokens"))
+        }
+    }
+}
+
 /** A refusal by the server. Holds the facts support needs and never the server's own message, which may quote the request. */
 internal class ResponsesError(val status: Int, code: String, param: String, requestId: String) :
     ActionFailed(if (status > 0) "Provider HTTP $status" else "Model response failed") {
@@ -212,6 +243,8 @@ internal class ResponsesReader(
     private val items = java.util.TreeMap<Int, Item>()
     private var speaking: Item? = null
     private var size = 0
+    var usage: TokenUsage? = null
+        private set
 
     private fun invalid(): Nothing = throw ActionFailed("Invalid model response")
 
@@ -278,6 +311,7 @@ internal class ResponsesReader(
         if (!response.isNull("error") || !response.isNull("incomplete_details") ||
             (!response.isNull("status") && response.opt("status") != "completed") || items.values.any { it.done == null }
         ) throw ActionFailed("Incomplete model response")
+        usage = TokenUsage.of(response.optJSONObject("usage"))
         // The final snapshot can omit its output. When it lists tool calls they must be the ones that were streamed.
         val output = response.optJSONArray("output") ?: return
         if (output.length() == 0) return
@@ -292,6 +326,7 @@ internal class ResponsesReader(
 /** One request and its stream. Never retried here: text may already have run as commands. */
 internal suspend fun responsesStream(
     http: OkHttpClient, request: Request, allowTools: Boolean, onText: (String) -> Unit = {}, allowSearch: Boolean = false,
+    onUsage: (TokenUsage) -> Unit = {},
 ): JSONObject = withContext(Dispatchers.IO) {
     val call = http.newBuilder().followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false)
         .readTimeout(40, TimeUnit.SECONDS).callTimeout(120, TimeUnit.SECONDS).build().newCall(request)
@@ -307,6 +342,7 @@ internal suspend fun responsesStream(
                 ensureActive()
                 if (reader.accept(source.nextEvent())) break
             }
+            reader.usage?.let(onUsage)
             reader.result()
         }
     } catch (_: EOFException) {
