@@ -30,6 +30,7 @@ internal class Chat(
     private val speak: (String) -> Unit,
     private val trace: (String) -> Unit,
     private val pendingEnd: PendingEnd,
+    private val clock: () -> Long = { System.nanoTime() / 1_000_000 },
     private val hangUp: (PendingEnd.Ticket) -> Unit,
 ) {
     private class Said(
@@ -37,7 +38,16 @@ internal class Chat(
         val text: Deferred<String>,
         val command: ScrollContext.Attempt? = null,
         val speech: SpeechDraft.Final? = null,
+        val early: Early? = null,
     )
+
+    /** What was on the screen while the user was still speaking. */
+    private class Look(val window: Any, val screen: String, val jpeg: String?, val at: Long)
+
+    /** A model request made from a partial transcript. It never acts: only [turn] runs tools, after the final words. */
+    private class Early(val key: String, val lines: Int, val look: Deferred<Look?>, val reply: Deferred<Result<Turn>?>) {
+        fun cancel() { reply.cancel(); look.cancel() }
+    }
 
     private val readOnly = agent.readOnly
     private val scrolls = ScrollContext(android.os.SystemClock::elapsedRealtime) {
@@ -46,13 +56,73 @@ internal class Chat(
     private val waiting = ArrayDeque<Said>()
     private val log = ArrayList<Line>() // this call so far
     private var work: Job? = null
+    private var early: Early? = null
+    private var cycle: Any? = null
+    private var asked = 0 // early requests of this cycle
 
     val busy get() = work?.isActive == true
 
     private fun words(t: String) = JSONObject().put("text", t)
 
+    /**
+     * [words] stopped changing but are not final. Look and ask the model now, so its answer may be ready in time.
+     * Nothing here touches the phone. A private session never does this, and an utterance does it at most twice.
+     */
+    @Synchronized
+    fun prepare(cycle: Any, words: String) {
+        if (readOnly || !Call.active || busy || waiting.isNotEmpty()) return
+        val key = EarlyCue.key(words)
+        val request = SpeechDraft.Prepared(words)
+        // Local commands need no model, and one word is rarely the whole request.
+        if (' ' !in key || request.stop || request.unfinished || request.repeat || request.command != null) return
+        if (cycle !== this.cycle) { this.cycle = cycle; asked = 0 }
+        if (asked >= MAX_EARLY) return
+        asked++
+        dropEarly()
+        val before = history()
+        val lines = synchronized(log) { log.size }
+        val look = scope.async {
+            try {
+                agent.window()?.let { window ->
+                    val at = clock()
+                    val screen = agent.seen()
+                    val jpeg = agent.picture()
+                    Look(window, screen, jpeg, at).takeIf { agent.window() == window }
+                }
+            } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
+        }
+        early = Early(key, lines, look, scope.async {
+            look.await()?.let { seen ->
+                try {
+                    val user = userTurn(JSONArray().put(words(words)), seen.screen)
+                    Result.success(brain.chat(agent.systemPrompt(text = true), before + user, agent.tools(text = true), seen.jpeg, null))
+                } catch (e: CancellationException) { throw e } catch (e: Exception) { Result.failure(e) }
+            }
+        })
+    }
+
+    /** The words changed or the cycle ended. A request that the final words already took over is kept. */
+    @Synchronized
+    fun dropEarly() {
+        early?.cancel()
+        early = null
+    }
+
+    /** Hands the early work to the final words. Different words keep only the look. */
+    private fun takeEarly(text: String): Early? {
+        val ready = early ?: return null
+        early = null
+        if (busy || waiting.isNotEmpty()) { ready.cancel(); return null }
+        if (ready.key != EarlyCue.key(text)) ready.reply.cancel()
+        return ready
+    }
+
+    private fun userTurn(parts: JSONArray, screen: String) =
+        Turn(JSONObject().put("role", "user").put("parts", parts), null, "[the screen now]\n" + screen)
+
     @Synchronized
     fun hear(pcm: ByteArray) {
+        dropEarly()
         pendingEnd.invalidate()
         LaunchWatch.cancelCurrent()
         scrolls.clear()
@@ -75,24 +145,29 @@ internal class Chat(
         // New input is a correction: never answer a prompt for the superseded request.
         LaunchWatch.cancelCurrent()
         val text = request.text
+        val ready = if (speech == null) null else takeEarly(text)
+        dropEarly()
         show(text)
         if (request.stop) {
+            ready?.cancel()
             stop()
             agent.stop()
             return
         }
         if (!readOnly && request.unfinished) {
             // A trailing pause supersedes the queued command without authorizing a new action.
+            ready?.cancel()
             stop()
             clarify(interrupted = false)
             return
         }
         val command = if (readOnly) null else scrolls.begin(request, prefs.guide, busy)
         if (!readOnly && command == null && request.repeat) {
+            ready?.cancel()
             clarify(busy)
             return
         }
-        add(Said(JSONArray().put(words(text)), scope.async { text }, command, speech))
+        add(Said(JSONArray().put(words(text)), scope.async { text }, command, speech, ready))
     }
 
     private fun clarify(interrupted: Boolean) {
@@ -134,6 +209,8 @@ internal class Chat(
         pendingEnd.invalidate()
         LaunchWatch.cancelCurrent()
         scrolls.clear()
+        dropEarly()
+        waiting.forEach { it.early?.cancel() }
         waiting.clear()
         work?.cancel()
         work = null
@@ -158,6 +235,7 @@ internal class Chat(
             } catch (e: Exception) {
                 reply = if (prefs.english) "Request failed. Check the provider settings." else "صار خطأ: ${e.javaClass.simpleName}"
             } finally {
+                heard.forEach { it.early?.cancel() }
                 phase(Phase.Acting, Phase.Listening)
                 withContext(NonCancellable) { keep(heard, done, reply, guard) }
             }
@@ -207,8 +285,17 @@ internal class Chat(
                 ?: if (prefs.english) "I couldn't verify that step."
                 else "ما قدرت أتأكد من تنفيذ الخطوة."
         }
-        now += Turn(JSONObject().put("role", "user").put("parts", first), null,
-            "[the screen now]\n" + agent.seen())
+        val screen = agent.seen()
+        // Early work counts only when the same window still shows exactly the same elements.
+        val ready = heard.singleOrNull()?.early
+        val look = ready?.look?.await()?.takeIf { it.window == agent.window() && it.screen == screen }
+        val age = look?.let { clock() - it.at } ?: Long.MAX_VALUE
+        val shot = look?.jpeg.takeIf { age < 3_000 }
+        val reply = ready?.reply?.takeIf {
+            age < 10_000 && ready.key == EarlyCue.key(first.optJSONObject(0)?.optString("text").orEmpty()) &&
+                ready.lines == synchronized(log) { log.size } && !(it.isCompleted && (it.isCancelled || it.await()?.isSuccess != true))
+        }
+        now += userTurn(first, screen)
         val system = agent.systemPrompt(text = true)
         val tools = agent.tools(text = true)
         val toolScope = ToolScope(tools)
@@ -218,7 +305,9 @@ internal class Chat(
         for (step in 1..40) {
             val revision = pendingEnd.snapshot()
             // A private session never shares a picture, whatever the hands would offer.
-            val out = brain.chat(system, before + now, tools, if (readOnly) null else agent.picture(), guard)
+            val prepared = if (step == 1) reply?.await() else null
+            val out = prepared?.getOrThrow() ?: brain.chat(system, before + now, tools,
+                if (readOnly) null else shot.takeIf { step == 1 } ?: agent.picture(), guard)
             guard?.requireCurrent()
             // A correction during inference supersedes every pending tool, including hang-up.
             if (corrected()) {
@@ -240,24 +329,36 @@ internal class Chat(
                 pendingEnd.schedule(revision, null, guard)?.let(hangUp)
                 return text
             }
+            // The model chose every call from the same screen. They run in order until one fails or needs reading.
+            val steps = ReplySteps()
+            var stands = true
+            var unseen = false
+            var last: JSONObject? = null
             for ((index, c) in calls.withIndex()) {
                 val call = ToolCall(c.optString("id"), c.optString("name"), c.optJSONObject("args") ?: JSONObject())
                 val result = if (!accepted) {
                     JSONObject().put("ok", false).put("error",
                         "No tools ran. Use only the offered tools and request end_call separately.")
-                } else if (index == 0 && !corrected()) {
+                } else if (stands && !corrected()) {
                     if (completed.has(call)) CompletedCalls.refusal() else {
                         dispatch()
-                        kotlinx.coroutines.withContext(ChatInputGuard(::corrected)) { agent.run(call) }
+                        steps.last = index == calls.lastIndex
+                        withContext(ChatInputGuard(::corrected) + steps) { agent.run(call) }
                             .also { completed.add(call) }
                     }
                 } else JSONObject().put("ok", false).put("error", "Not executed. Review the latest request and screen before choosing another step.")
+                stands = stands && nextStepStands(call.name, result)
+                if (result.has("screen")) unseen = false
+                else if (!steps.last && call.name in setOf("act", "settings") && result.optBoolean("ok")) unseen = true
+                last = result
                 trace("${call.name} ${call.args} -> ${result.toString().take(500)}")
                 done += "${call.name} ${call.args.toString().take(120)}: ${result.optString("error").ifEmpty { result.optJSONArray("done")?.join(", ") ?: result.optString("element", "ok") }.take(160)}"
                 val r = JSONObject().put("name", call.name).put("response", result)
                 if (call.id.isNotEmpty()) r.put("id", call.id)
                 back.put(JSONObject().put("functionResponse", r))
             }
+            // The reply ended early after a step that skipped its look. The model must still see where it got to.
+            if (unseen) last?.put("screen", agent.seen())
             listen(back)
             if (back.length() == 0) {
                 if (text.isNotEmpty() || step >= 3) return text
@@ -294,5 +395,8 @@ internal class Chat(
         if (!readOnly && prefs.drawing && prefs.quiet && (reply.length > 110 || '\n' in reply)) runCatching { agent.write(reply) }
     }
 
-    private companion object { const val SILENT = "[silent]" }
+    private companion object {
+        const val SILENT = "[silent]"
+        const val MAX_EARLY = 2
+    }
 }

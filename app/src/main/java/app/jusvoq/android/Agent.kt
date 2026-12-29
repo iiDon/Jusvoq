@@ -136,7 +136,13 @@ internal class Agent(
             }
             "draw" -> draw(lines(a))
             "screen" -> JSONObject().put("ok", true).put("screen", look())
-            "find" -> find(a.optString("target"), a.optString("mark"), a.optString("label"), a.optString("list"), a.optBoolean("exact"))
+            "find" -> {
+                val steps = currentCoroutineContext()[ReplySteps]
+                steps?.searching = true
+                try {
+                    find(a.optString("target"), a.optString("mark"), a.optString("label"), a.optString("list"), a.optBoolean("exact"))
+                } finally { steps?.searching = false }
+            }
             "check" -> check(a.optString("question"))
             "say" -> {
                 showCaption(a.optString("text"))
@@ -223,6 +229,7 @@ internal class Agent(
                 "done", "note" -> "ok"
                 else -> {
                     val clean = if (prefs.silent && c.ink != null) c.copy(ink = c.ink.copy(text = "")) else c
+                    currentCoroutineContext()[ReplySteps]?.let { control().requirePlanned(clean, it) }
                     control().perform(clean, prefs.confirmRisky)
                 }
             }.also { timing?.returned() }
@@ -231,7 +238,10 @@ internal class Agent(
 
     private suspend fun act(lines: List<String>): JSONObject {
         val launches = PhoneControl.instance?.launchWatch?.generation
-        return actionBatch(lines, screen = { look(it, launches) }) { execute(it) }
+        val steps = currentCoroutineContext()[ReplySteps]
+        val last = steps?.last != false
+        steps?.more = !last || lines.size > 1
+        return actionBatch(lines, screen = { look(it, launches) }, lookAfterSuccess = last) { execute(it) }
             .also { if (BuildConfig.DEBUG) PhoneControl.instance?.noteLaunchReturn() }
     }
 
@@ -357,6 +367,14 @@ internal class Agent(
     private val visionEnabled get() = !readOnly && prefs.vision
 
     override suspend fun picture(): String? = if (!visionEnabled) null else PhoneControl.instance?.withScreenshot(access, 2500, ::jpeg)
+
+    override fun window(): Any? = if (readOnly) null else runCatching { PhoneControl.instance?.scrollWindow() }.getOrNull()
+
+    /** Reads the app names once, before the first request needs them. */
+    fun warm() {
+        if (readOnly || guide) return
+        try { apps() } catch (_: RuntimeException) { /* The first request reads them again. */ }
+    }
 
     /** The gate's question to the fast model, in screen pixels. */
     suspend fun risky(x: Int, y: Int): Boolean {

@@ -3,10 +3,14 @@ package app.jusvoq.android
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** Stop on the first refused or malformed step. Only model calls consume a post-action screen. */
+/**
+ * Stop on the first refused or malformed step. Only model calls consume a post-action screen, and with
+ * [lookAfterSuccess] off only a failure does, because the next call of the same reply follows at once.
+ */
 internal suspend fun actionBatch(
     lines: List<String>,
     screen: (suspend (afterNavigation: Boolean) -> String)?,
+    lookAfterSuccess: Boolean = true,
     execute: suspend (Command) -> String,
 ): JSONObject {
     val done = JSONArray()
@@ -25,7 +29,7 @@ internal suspend fun actionBatch(
             break
         }
     }
-    if (screen != null) {
+    if (screen != null && (lookAfterSuccess || !out.getBoolean("ok"))) {
         val afterNavigation = done.length() == lines.size && when (last?.verb) {
             "click", "settings", "open" -> true
             "press" -> last.text == "back"

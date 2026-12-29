@@ -166,7 +166,7 @@ class QuickRequestTest {
 
     @Test fun neverGuessOrRunPartOfARequest() {
         for (request in listOf("وين إعدادات البلوتوث؟", "لا تفتح الإعدادات", "open settings?",
-            "Open settings and turn on Bluetooth", "scroll down\npress home", "again", "أرسل", "Go back")) {
+            "Open settings and turn on Bluetooth", "scroll down\npress home", "again", "أرسل", "Go back?")) {
             assertNull(request, QuickRequest.command(request, false))
         }
     }

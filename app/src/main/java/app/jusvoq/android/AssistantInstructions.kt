@@ -40,7 +40,10 @@ internal object AssistantInstructions {
             appendLine("Output command lines only, no prose or fences. Each line executes immediately. End the batch after a screen change. At most six certain steps, then await fresh evidence.")
             appendLine("note \"old value\" keeps task context. Finish with done \"verified result or blocker\".")
         } else {
-            appendLine("One declared tool at a time. Await its result. screen refreshes stale evidence. find uses UI language. end_call only for explicit goodbye or hang-up.")
+            appendLine(if (live || mode.guide) "One declared tool at a time. Await its result."
+                else "Send every step already certain from this screen in one reply: lines of one act, or several calls in order. " +
+                    "They stop at the first failure or stale target. Send, pay, delete and grant steps go alone, after checking their evidence.")
+            appendLine("screen refreshes stale evidence. find uses UI language. end_call only for explicit goodbye or hang-up.")
             appendLine("For a known full UI label use find(target=label, exact=true) to search locally. If missing, inspect the returned screen before trying a visual description. Never retry a duplicate blindly.")
             if (live && !mode.silent && quiet) appendLine("Use say for a short reply or clarification. Never echo the same reply twice.")
             if (!mode.guide) {

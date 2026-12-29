@@ -213,6 +213,34 @@ class ScreenReader(private val service: PhoneControl) {
         }
     }
 
+    /**
+     * A number that changes when the active window's visible elements do, or null while it shows nothing readable.
+     * Unlike [read], it keeps no text and never touches the element numbers, so it is safe during a transition.
+     */
+    fun fingerprint(): Int? {
+        if (Call.access.readOnly || service.isLocked()) return null
+        val root = service.rootInActiveWindow ?: return null
+        if (root.packageName == service.packageName) return null
+        var hash = root.windowId
+        var named = false
+        var budget = 500
+        val box = Rect()
+        fun visit(n: AccessibilityNodeInfo, depth: Int) {
+            if (--budget < 0 || depth > 60 || !n.isVisibleToUser) return
+            val label = ownLabel(n)
+            if (label.isNotEmpty()) named = true
+            if (label.isNotEmpty() || n.isClickable || n.isEditable || n.isScrollable) {
+                n.getBoundsInScreen(box)
+                @Suppress("DEPRECATION")
+                val state = (if (n.isChecked) 1 else 0) + (if (n.isSelected) 2 else 0) + (if (n.isEnabled) 4 else 0)
+                hash = ((hash * 31 + label.hashCode()) * 31 + box.hashCode()) * 31 + state
+            }
+            for (i in 0 until n.childCount) n.getChild(i)?.let { visit(it, depth + 1) }
+        }
+        visit(root, 0)
+        return hash.takeIf { named }
+    }
+
     private fun selectedRoot(target: String): AccessibilityNodeInfo? {
         val (w, h) = service.screenSize()
         val windows = service.windows

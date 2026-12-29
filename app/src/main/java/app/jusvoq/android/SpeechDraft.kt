@@ -3,7 +3,7 @@ package app.jusvoq.android
 /**
  * One recognition cycle. Recognizer callbacks arrive on the main thread, but the cycle stays correct
  * if a cancel, mute or session close lands from another thread: a cycle yields at most one final.
- * Partial text never leaves this class.
+ * Partial text never leaves this class. [EarlyCue] sees it separately, and nothing it starts can act.
  */
 internal class SpeechDraft(private val now: () -> Long) {
     private var pending: Prepared? = null
