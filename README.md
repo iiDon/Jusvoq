@@ -87,6 +87,8 @@ During an active chat session, try **Scroll down**, **Go back**, **Go home**, or
 
 The same works for **Open WhatsApp** (the exact name of one installed app), **Turn on the flashlight**, **Turn up the volume**, **Mute the sound**, **Pause the music**, **Next song**, **Open notifications** and **Show recent apps**. Jusvoq reports the flashlight and volume as Android confirms them. It can send “next song” but cannot confirm that the track changed. Questions and combined requests still go to the model. Gemini Live processes streaming microphone input directly.
 
+Requests with a clear number work too: **Set a timer for 10 minutes**, **Timer for an hour and a half**, **Set the volume to 30 percent** or **Max volume**. Jusvoq hands the timer to your clock app and cannot confirm that it is running. A named timer, an alarm, a correction or an unclear number goes to the model.
+
 Scrolling uses the app's own controls where it offers them, and a swipe otherwise. You can also ask to jump to something further down the page, set a slider such as brightness to a percentage, or use an app's own item actions such as **Archive**. Sensitive ones still ask first.
 
 For other requests, a chat model can start preparing its answer while you finish speaking and send several clear steps at once. Jusvoq acts only after your final words, checks each target again and stops at the first step that fails. Sensitive actions still ask for confirmation.

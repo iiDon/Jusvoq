@@ -187,8 +187,9 @@ object Lines {
                 Command(verb, text = text().orEmpty(), ms = h.toLong() * 60 + m.toLong())
             }
             "timer" -> {
-                val s = q.removeFirstOrNull()?.let(::num)?.takeIf { it in 1..86_400 } ?: need("a number of seconds")
-                Command(verb, text = text().orEmpty(), ms = s.toLong())
+                // Not [num]: its limit is made for places on the screen and would stop at 10,000 seconds.
+                val s = q.removeFirstOrNull()?.toDoubleOrNull()?.let(Math::round)?.takeIf { it in 1..86_400 } ?: need("a number of seconds")
+                Command(verb, text = text().orEmpty(), ms = s)
             }
             "set" -> {
                 val t = element(q) ?: need("a slider (#N) and a percentage")

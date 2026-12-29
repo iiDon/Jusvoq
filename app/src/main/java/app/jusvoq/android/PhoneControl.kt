@@ -638,9 +638,9 @@ class PhoneControl : AccessibilityService() {
         else intent.putExtra(AlarmClock.EXTRA_LENGTH, c.ms.toInt())
         val baseline = lastChange
         pulse()
-        try { startActivity(intent) } catch (_: Exception) { throw ActionFailed("the clock app does not accept this: set it by hand in the Clock app") }
+        try { startActivity(intent) } catch (_: Exception) { throw ActionFailed(CLOCK_REFUSED) }
         settle(baseline = baseline)
-        return if (alarm) "gave the clock app an alarm for %02d:%02d".format(java.util.Locale.ROOT, c.ms / 60, c.ms % 60) else "gave the clock app a timer of ${c.ms} seconds"
+        return if (alarm) "gave the clock app an alarm for %02d:%02d".format(java.util.Locale.ROOT, c.ms / 60, c.ms % 60) else LocalReply.timerReceipt(c.ms)
     }
 
     private suspend fun openUrl(url: String): String {
@@ -1227,6 +1227,7 @@ class PhoneControl : AccessibilityService() {
         // Lists report a movement about every 100 ms, so a shorter silence already means that they stopped.
         private const val SCROLL_QUIET = 180L
         internal const val LOCKED = "Ask the user to unlock the phone."
+        internal const val CLOCK_REFUSED = "the clock app does not accept this: set it by hand in the Clock app"
         internal const val PROMPT_START = "Permission request pending."
         private const val PROMPT_PENDING = "$PROMPT_START Ask the user to respond, then inspect the screen."
         private const val HIDDEN_ADVICE = "Android hides the window in front from Jusvoq, " +
