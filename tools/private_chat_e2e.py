@@ -6,12 +6,16 @@ only allowed app. Use python tools/private_chat_e2e.py with no credentials.
 For --keyguard, keep Settings selected. A throwaway PIN is set and always removed.
 For --keyboard, select only Jusvoq fixture and enable the software keyboard.
 The fixture opens an empty editor. No typing or credentials are required.
+For --dropped, keep Settings selected, in either app language. It changes the window during a request and
+reads Jusvoq's own transcript: one fixed sentence when the window changed, none when the request was stopped,
+replaced or muted or the phone was locked. A folder after it saves one capture of the sentence.
 Only pass counts are printed. No screen data is recorded.
 """
 import argparse
 import contextlib
 import asyncio
 import json
+import pathlib
 import queue
 import re
 import threading
@@ -369,6 +373,101 @@ def call_active():
     return b".CallService" in adb("shell", "dumpsys", "activity", "services", APP)
 
 
+DROPPED = ("The screen changed, so I dropped that request. Ask again.", "تغيّرت الشاشة، فتركت طلبك. اطلبه مرة ثانية.")
+COMPOSER = ("Type a request", "اكتب طلبك")
+HELD = "Held reply that must never appear"
+
+
+def lines_after(texts, asked):
+    """What the transcript shows below the user's newest [asked] line, up to the text field."""
+    if asked not in texts:
+        raise AssertionError("the request is not in the transcript")
+    rest = texts[len(texts) - texts[::-1].index(asked):]
+    return rest[:next((i for i, text in enumerate(rest) if text in COMPOSER), len(rest))]
+
+
+def transcript_after(asked):
+    import a11y_audit
+    adb("shell", "am", "start", "-W", "-n", APP + "/app.jusvoq.android.MainActivity")
+    wait_for_focus(b"app.jusvoq.android.debug/")
+    return lines_after([n.text for n in a11y_audit.parse(a11y_audit.dump()) if n.text], asked)
+
+
+def dropped_notice(server, pid, folder):
+    fixture = lambda: (adb("shell", "am", "start", "-W", "-n", "app.jusvoq.fixture/app.jusvoq.fixture.SideTest"),
+                       wait_for_focus(b"app.jusvoq.fixture/"))
+
+    def say(*extra):
+        adb("shell", "am", "broadcast", "-a", "app.jusvoq.android.ASK", "-p", APP, *extra)
+
+    def relock():
+        adb("shell", "input", "keyevent", "KEYCODE_SLEEP", timeout=3)
+        wait_for_power(b"Asleep")
+        adb("shell", "input", "keyevent", "KEYCODE_WAKEUP", timeout=3)
+        wait_for_power(b"Awake")
+        adb("shell", "wm", "dismiss-keyguard", timeout=3)
+
+    def gesture():
+        # The user's own swipe to the launcher.
+        w, h = map(int, re.findall(rb"(\d+)x(\d+)", adb("shell", "wm", "size"))[-1])
+        adb("shell", "input", "swipe", str(w // 2), str(h - 5), str(w // 2), str(h // 3), "150")
+
+    def request(asked, *steps):
+        settings()
+        wait_for_focus(b"com.android.settings/")
+        release, sent = held_turn(server, asked)
+        try:
+            for step in steps:
+                step()
+                time.sleep(.5)
+        finally:
+            release.put({"text": HELD})
+        sent.wait(4)
+        time.sleep(1)
+
+    checks = 0
+    for index in range(3):
+        asked = f"fixtureDropped{index}"
+        count = replies(pid)
+        request(asked, fixture)
+        if folder and not index:
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / "dropped.png").write_bytes(adb("exec-out", "screencap", "-p"))
+        assert server.calls.empty(), "a dropped request was sent again"
+        shown = transcript_after(asked)
+        assert len(shown) == 1 and shown[0] in DROPPED, f"expected only the fixed sentence, got {len(shown)} lines"
+        settings()
+        wait_for_windows()
+        probe(server, f"fixtureNext{index}", visible=True)
+        assert transcript_after(f"fixtureNext{index}") == ["Synthetic reply"], "the next request was not answered"
+        checks += 2
+        print(f"dropped {index}: said once, next answered, reply log +{replies(pid) - count}", flush=True)
+
+    def silent(name, asked, *steps):
+        request(asked, *steps)
+        while not server.calls.empty():  # Only the replacing request may still ask.
+            payload, release, _ = server.calls.get()
+            assert name == "replaced", "unexpected request"
+            assert SETTINGS_MARKER not in json.dumps(payload)
+            release.put(200)
+            time.sleep(1)
+        shown = transcript_after(asked)
+        assert HELD not in " ".join(shown), "the held reply appeared"
+        return any(text in DROPPED for text in shown)
+
+    touched = silent("touch", "fixtureTouch", gesture)
+    print("switch by touch:", "says it" if touched else "stays silent", flush=True)
+    for name, *steps in (("stopped", lambda: say("--es", "text", "stop"), fixture),
+                         ("replaced", lambda: say("--es", "text", "fixtureReplacement"), fixture),
+                         ("locked", relock),
+                         # Last: this debug hook cannot unmute.
+                         ("muted", lambda: say("--ez", "mute", "true"), fixture)):
+        assert not silent(name, "fixtureSilent-" + name, *steps), f"the sentence appeared after a {name} request"
+        checks += 1
+        print(name + ": silent", flush=True)
+    return checks
+
+
 def keyguard_boundary(server, pid):
     """A secure PIN keyguard hides the selected app, and a turn spanning it stays silent."""
     settings()
@@ -490,7 +589,7 @@ def sleep_boundary(server, pid):
     assert replies(pid) == count + 1 and server.calls.empty(), "unexpected response after wake"
 
 
-def exercise(server, keyboard, keyguard=False):
+def exercise(server, keyboard, keyguard=False, dropped=None):
     adb("shell", "am", "start", "-W", "-n", APP + "/app.jusvoq.android.MainActivity",
         "--es", "ws", "ws://127.0.0.1:8765/chat")
     time.sleep(3)
@@ -502,6 +601,10 @@ def exercise(server, keyboard, keyguard=False):
         keyboard_boundary(server, pid)
         assert adb("shell", "pidof", APP).decode().strip() == pid
         return
+    if dropped is not None:
+        checks = dropped_notice(server, pid, dropped or None)
+        assert adb("shell", "pidof", APP).decode().strip() == pid
+        return checks
     if keyguard:
         silent_lock_boundary(server, pid)
         keyguard_boundary(server, pid)
@@ -545,6 +648,8 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--keyboard", action="store_true", help="Restrict to Jusvoq fixture")
     mode.add_argument("--keyguard", action="store_true", help="Set and remove a throwaway QA PIN")
+    mode.add_argument("--dropped", nargs="?", const="", type=lambda v: v and pathlib.Path(v), metavar="FOLDER",
+                      help="Check the sentence for a request dropped by a window change")
     args = parser.parse_args()
     if not __debug__:
         raise RuntimeError("Assertions must be enabled")
@@ -558,7 +663,7 @@ def main():
             adb("reverse", "tcp:8766", "tcp:28766")
             # The PIN is set before the call, like a phone that already has one.
             with keyguard_qa.secure_lock() if args.keyguard else contextlib.nullcontext():
-                exercise(server, args.keyboard, args.keyguard)
+                checks = exercise(server, args.keyboard, args.keyguard, args.dropped)
         finally:
             adb("shell", "am", "force-stop", APP)
             if args.keyboard:
@@ -567,6 +672,9 @@ def main():
             server.shutdown()
     assert not server.unexpected_route.is_set(), "unexpected provider route"
     assert before == memory_state(), "unexpected persistent write"
+    if args.dropped is not None:
+        print(f"{checks}/{checks} dropped request checks passed")
+        return
     print("4/4 private keyboard checks passed" if args.keyboard else
           "9/9 private keyguard checks passed" if args.keyguard else "17/17 private chat checks passed")
 

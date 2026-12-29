@@ -1199,3 +1199,19 @@ class DelegatedTaskTest(unittest.TestCase):
     def test_the_newest_task_decides(self):
         self.assertEqual("stopped", e2e.task_state({"tasks": ["#1 done: a", "#2 stopped: running: b"]}))
         self.assertIsNone(e2e.task_state({"tasks": []}))
+
+
+class DroppedRequestTest(unittest.TestCase):
+    def test_only_lines_below_the_newest_request_count(self):
+        import private_chat_e2e as chat
+        texts = ["Listening", "ask", "old", "ask", chat.DROPPED[0], "Type a request", "Mute"]
+        self.assertEqual([chat.DROPPED[0]], chat.lines_after(texts, "ask"))
+        self.assertEqual([], chat.lines_after(["ask", "اكتب طلبك"], "ask"))
+        with self.assertRaises(AssertionError):
+            chat.lines_after(["Listening"], "ask")
+
+    def test_the_sentences_are_the_apps_own(self):
+        import private_chat_e2e as chat
+        source = Path(__file__).resolve().parent.parent / "app/src/main/java/app/jusvoq/android/Chat.kt"
+        for sentence in chat.DROPPED:
+            self.assertIn(f'"{sentence}"', source.read_text(encoding="utf-8"))
