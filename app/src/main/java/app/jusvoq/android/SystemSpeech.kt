@@ -34,19 +34,19 @@ internal class SystemSpeech(
     }, onEarly, onEarlyDrop)
 
     /** [offline] asks for offline recognition only, which fails when the phone has no offline data for the language. */
-    private class Recognizer(val offline: Boolean, val create: () -> SpeechRecognizer)
+    private class Recognizer(val name: String, val offline: Boolean, val create: () -> SpeechRecognizer)
 
     /** Offline first, then the phone's default service, then Google's. Other apps' recognizers are never picked. */
     private val recognizers: List<Recognizer> = buildList {
         if (Build.VERSION.SDK_INT >= 31 && SpeechRecognizer.isOnDeviceRecognitionAvailable(context))
-            add(Recognizer(true) { SpeechRecognizer.createOnDeviceSpeechRecognizer(context) })
+            add(Recognizer("device", true) { SpeechRecognizer.createOnDeviceSpeechRecognizer(context) })
         if (SpeechRecognizer.isRecognitionAvailable(context)) {
-            if (isEmpty()) add(Recognizer(true) { SpeechRecognizer.createSpeechRecognizer(context) })
-            add(Recognizer(false) { SpeechRecognizer.createSpeechRecognizer(context) })
+            if (isEmpty()) add(Recognizer("default", true) { SpeechRecognizer.createSpeechRecognizer(context) })
+            add(Recognizer("default", false) { SpeechRecognizer.createSpeechRecognizer(context) })
         }
         val services = context.packageManager.queryIntentServices(Intent(RecognitionService.SERVICE_INTERFACE), 0).map { it.serviceInfo }
         for (name in GOOGLE) services.firstOrNull { it.packageName == name && it.exported }?.let { service ->
-            add(Recognizer(false) { SpeechRecognizer.createSpeechRecognizer(context, ComponentName(service.packageName, service.name)) })
+            add(Recognizer(name, false) { SpeechRecognizer.createSpeechRecognizer(context, ComponentName(service.packageName, service.name)) })
         }
     }
     private val ladder = RecognizerLadder(recognizers.size)
@@ -57,6 +57,19 @@ internal class SystemSpeech(
         now = android.os.SystemClock::elapsedRealtime,
         // Some recognizers deliver a final or error without onEndOfSpeech.
         onInputEnded = { Call.level.value = 0f },
+    )
+
+    // Each start of a recognizer that opens the microphone itself can play a tone. So from Android 13 we keep one quiet
+    // microphone open, and start a recognizer on its sound only when someone speaks.
+    private val sound = OwnSound(ignoring)
+    private var mic: SpeechMic? = null
+    private var micLost = false
+    private val gate = VoiceGate(
+        now = android.os.SystemClock::elapsedRealtime,
+        onVoice = { main.post(listenAgain) },
+        onIgnored = { main.post(::useItsMicrophone) },
+        onFinished = { main.postDelayed(noAnswer, 10_000) },
+        onLevel = { Call.level.value = it },
     )
     private var voice: TextToSpeech? = null
     private var closed = false
@@ -86,18 +99,73 @@ internal class SystemSpeech(
         }.getOrNull()
     }
 
-    private val listenAgain = Runnable {
-        if (listenEnabled && canHear()) runCatching {
+    private val listenAgain: Runnable = Runnable {
+        if (!listenEnabled || !canHear()) return@Runnable
+        val own = ownSoundFor()
+        if (own == null) closeMic()
+        else {
+            gate.open()
+            if (mic == null) mic = SpeechMic(gate) { lost -> main.post { micLost(lost) } }.also { it.start() }
+            if (!gate.arm() && !sound.untested(own)) return@Runnable // the gate calls back when someone speaks
+        }
+        runCatching {
             cycles.start { input, cycle ->
-                input.setRecognitionListener(Listener(cycle))
-                input.startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                val request = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                     putExtra(RecognizerIntent.EXTRA_LANGUAGE, language.toLanguageTag())
                     putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                     putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                     putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, recognizers[ladder.step].offline)
-                })
+                }
+                if (Build.VERSION.SDK_INT >= 33 && own != null) SoundPipe().let { gate.attach(it); it.addTo(request) }
+                input.setRecognitionListener(Listener(cycle))
+                input.startListening(request)
             }
-        }.onFailure { failed(RecognizerLadder.NOT_STARTED) }
+        }.onFailure {
+            val again = soundEnded(words = false, RecognizerLadder.NOT_STARTED)
+            cycles.interrupt()
+            if (again) restart() else failed(RecognizerLadder.NOT_STARTED)
+        }
+    }
+
+    /** The current recognizer's name when it should listen to our microphone, null when it must use its own. */
+    private fun ownSoundFor() =
+        if (Build.VERSION.SDK_INT < 33 || micLost) null else recognizers.getOrNull(ladder.step)?.name?.takeIf(sound::usable)
+
+    private fun closeMic() {
+        gate.pause()
+        mic?.stop()
+        mic = null
+    }
+
+    private fun micLost(lost: SpeechMic) {
+        if (closed || lost !== mic) return
+        micLost = true
+        pauseInput()
+        closeMic()
+        restart(0)
+    }
+
+    /** The recognizer opened the microphone itself. Leave it to it, and let this cycle go on. */
+    private fun useItsMicrophone() {
+        if (closed || !gate.ignored()) return
+        ownSoundFor()?.let(sound::ignores)
+        closeMic()
+    }
+
+    /** All sound was handed over long ago, and still no result or error came. */
+    private val noAnswer: Runnable = Runnable {
+        if (closed || cycles.draft == null || !gate.attached) return@Runnable
+        ownSoundFor()?.let(sound::hung)
+        pauseInput()
+        restart(0)
+    }
+
+    /** True when the same recognizer should try again with its own microphone. */
+    private fun soundEnded(words: Boolean, error: Int?): Boolean {
+        val ended = gate.end(words)
+        main.removeCallbacks(noAnswer) // after end(), which is the last moment it can be posted
+        if (ended == null) return false
+        return ownSoundFor()?.let { sound.ended(it, ended, words, error) } == true
     }
 
     private fun restart(delay: Long = 350) {
@@ -109,7 +177,7 @@ internal class SystemSpeech(
         if (muted == value || closed) return
         muted = value
         // Unmuting is also how the user asks for another try after speech input stopped.
-        if (value) pauseInput() else { ladder.reset(); restart() }
+        if (value) { pauseInput(); closeMic() } else { micLost = false; ladder.reset(); restart() }
     }
 
     fun speak(text: String) {
@@ -141,6 +209,7 @@ internal class SystemSpeech(
         closed = true
         cue.discard()
         main.removeCallbacksAndMessages(null)
+        closeMic()
         cycles.interrupt()
         voice?.shutdown()
         voice = null
@@ -168,11 +237,14 @@ internal class SystemSpeech(
     private fun pauseInput() {
         main.removeCallbacks(listenAgain)
         cue.discard()
+        gate.pause()
+        main.removeCallbacks(noAnswer)
+        Call.level.value = 0f
         if (cycles.draft != null) cycles.interrupt()
     }
 
     fun interrupt() {
-        if (cycles.draft == null) return
+        if (cycles.draft == null && mic == null) return
         pauseInput()
         restart()
     }
@@ -187,6 +259,8 @@ internal class SystemSpeech(
             }
             RecognizerLadder.Next.GiveUp -> {
                 cycles.interrupt()
+                closeMic()
+                Call.level.value = 0f
                 unavailable(error)
             }
         }
@@ -194,15 +268,19 @@ internal class SystemSpeech(
 
     private inner class Listener(private val cycle: SpeechDraft) : RecognitionListener {
         private val route = SpeechRoute(cycles, cycle, ::canHear, onText)
+        private var words = false
 
         override fun onPartialResults(partialResults: Bundle?) {
             val text = first(partialResults)
             route.partial(text)
+            if (!text.isNullOrBlank()) words = true
             if (route.hears()) cue.partial(cycle, text)
         }
 
         override fun onResults(results: Bundle?) {
-            if (!route.result(first(results))) return
+            val text = first(results)
+            if (!route.result(text)) return
+            soundEnded(words || !text.isNullOrBlank(), error = null)
             // The final words have taken over a matching early request by now. Any other one is wrong.
             cue.discard()
             understood()
@@ -212,19 +290,24 @@ internal class SystemSpeech(
         override fun onError(error: Int) {
             if (!route.error()) return
             cue.discard()
-            failed(error)
+            if (soundEnded(words, error)) restart(0) else failed(error)
         }
-        override fun onReadyForSpeech(params: Bundle?) = Unit
+        override fun onReadyForSpeech(params: Bundle?) { if (route.live) gate.ready() }
         override fun onBeginningOfSpeech() = Unit
-        override fun onRmsChanged(rmsdB: Float) { if (route.hears()) Call.level.value = (rmsdB / 12).coerceIn(0f, 1f) }
+        override fun onRmsChanged(rmsdB: Float) { if (route.hears() && !gate.attached) Call.level.value = (rmsdB / 12).coerceIn(0f, 1f) }
         override fun onBufferReceived(buffer: ByteArray?) = Unit
         override fun onEndOfSpeech() {
-            if (route.live) Call.level.value = 0f
+            if (route.live) {
+                Call.level.value = 0f
+                gate.finish()
+            }
             if (route.hears()) cue.speechEnded()
         }
         override fun onEvent(eventType: Int, params: Bundle?) = Unit
     }
     private companion object {
+        /** Services that ignored our sound. Kept while the app runs, so the next session need not find out again. */
+        val ignoring = mutableSetOf<String>()
         val GOOGLE = listOf("com.google.android.googlequicksearchbox", "com.google.android.tts")
     }
 }

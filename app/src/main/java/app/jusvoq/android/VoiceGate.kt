@@ -1,0 +1,201 @@
+package app.jusvoq.android
+
+/**
+ * Sits between our own microphone and the speech recognizer. While nobody talks it only remembers the last moment, so
+ * silence never starts a recognizer. When someone talks it asks for one and hands over their first words too.
+ * Sound stays in memory, at most [WAITING] pieces of it. The microphone thread calls [hear], the main thread the rest.
+ */
+internal class VoiceGate(
+    private val now: () -> Long,
+    private val onVoice: () -> Unit,
+    private val onIgnored: () -> Unit,
+    private val onFinished: () -> Unit,
+    private val onLevel: (Float) -> Unit,
+) {
+    /** Where the recognizer reads our sound. No call may block. */
+    interface Sink {
+        /** Takes all of [pcm] or nothing. */
+        fun offer(pcm: ByteArray): Boolean
+        /** Bytes the recognizer has not read yet. */
+        fun unread(): Int
+        /** No more sound will come. What was offered can still be read. */
+        fun finish()
+        fun close()
+    }
+
+    /** [taken] is null when there was no sound to read yet. */
+    class Ended(val taken: Boolean?, val voiced: Boolean)
+
+    /** Changes each time listening starts again. Sound recorded before that is never used. */
+    @Volatile var epoch = 0L
+        private set
+    private var open = false
+    private var armed = false
+    private var talking = false
+    private var loud = 0
+    private var quiet = 0
+    private var floor = 120.0 // how loud this room is when nobody talks
+    private var recent = 0.0
+    private val waiting = ArrayDeque<ByteArray>()
+
+    private var sink: Sink? = null
+    private var feeding = false
+    private var voiced = false
+    private var taken = false
+    private var reported = false
+    private var written = 0L
+    private var pieces = 0
+    private var firstAt = 0L
+    private var movedAt = 0L
+    private var readyAt: Long? = null
+
+    /** True while a recognizer cycle runs on our sound. */
+    @get:Synchronized val attached get() = sink != null
+
+    @Synchronized
+    fun open() {
+        if (open) return
+        open = true
+        epoch++
+    }
+
+    /** Stops at once and forgets everything heard so far. */
+    @Synchronized
+    fun pause() {
+        open = false
+        armed = false
+        talking = false
+        loud = 0
+        waiting.clear()
+        detach()
+    }
+
+    /** True when someone is already talking. Otherwise [onVoice] tells when they start. */
+    @Synchronized
+    fun arm(): Boolean {
+        armed = !talking
+        return talking
+    }
+
+    /** A recognizer cycle starts. It gets the waiting sound first. */
+    @Synchronized
+    fun attach(to: Sink) {
+        detach()
+        if (!open) return to.close()
+        sink = to
+        feeding = true
+        armed = false
+        voiced = false
+        taken = false
+        reported = false
+        written = 0
+        pieces = 0
+        movedAt = now()
+        readyAt = null
+    }
+
+    /** The recognizer says it is listening. */
+    @Synchronized
+    fun ready() { if (sink != null && readyAt == null) readyAt = now() }
+
+    /** The recognizer listens but reads nothing: it must be using the microphone itself. */
+    @Synchronized
+    fun ignored(): Boolean {
+        val since = readyAt ?: return false
+        return sink != null && !taken && written > 0 && now() - maxOf(since, firstAt) >= IGNORED_MS
+    }
+
+    /** This sentence is over. Later sound waits for the next cycle. */
+    @Synchronized
+    fun finish() {
+        if (!feeding) return
+        feeding = false
+        talking = waiting.size > BEFORE
+        loud = 0
+        sink?.finish()
+        onFinished()
+    }
+
+    /** The cycle is over. Null when it did not run on our sound. */
+    @Synchronized
+    fun end(words: Boolean): Ended? {
+        val last = sink ?: return null
+        checkTaken(last)
+        val result = Ended(if (written == 0L) null else taken, voiced)
+        // Steady noise is not a voice. Without this it would start one cycle after another.
+        if (!words && recent > floor) floor = recent
+        if (feeding) {
+            talking = waiting.size > BEFORE
+            loud = 0
+        }
+        detach()
+        return result
+    }
+
+    /** [pcm] is 40 ms of 16 kHz sound, recorded after [at] was read from [epoch]. */
+    @Synchronized
+    fun hear(pcm: ByteArray, at: Long) {
+        if (!open || at != epoch) return
+        val level = CallAudio.loudness(pcm)
+        onLevel((level / 4000).toFloat().coerceIn(0f, 1f))
+        // More sensitive than Ears: a wrong guess here costs one silent cycle, a missed voice costs a request.
+        val voice = level > (floor * 2).coerceIn(150.0, 1200.0)
+        recent += (level - recent) * 0.1
+        if (!talking) floor += (level - floor) * (if (level < floor) 0.1 else 0.01)
+        loud = if (voice) loud + 1 else 0
+        quiet = if (voice) 0 else quiet + 1
+        if (loud >= 2) talking = true
+        waiting.addLast(pcm)
+        if (feeding) feed()
+        val keep = if (talking || feeding) WAITING else BEFORE
+        while (waiting.size > keep) waiting.removeFirst()
+        if (talking && armed && !feeding) {
+            armed = false
+            onVoice()
+        }
+    }
+
+    private fun feed() {
+        val to = sink ?: return
+        val time = now()
+        pieces++
+        if (talking) voiced = true
+        while (waiting.isNotEmpty() && to.offer(waiting.first())) {
+            if (written == 0L) firstAt = time
+            written += waiting.removeFirst().size
+            movedAt = time
+        }
+        checkTaken(to)
+        if (!reported && ignored()) {
+            reported = true
+            onIgnored()
+            return
+        }
+        val over = when {
+            pieces >= LONGEST -> true
+            waiting.isNotEmpty() -> time - movedAt >= STUCK_MS
+            talking -> quiet >= SENTENCE_END
+            else -> pieces >= SILENCE
+        }
+        if (over) finish()
+    }
+
+    private fun checkTaken(from: Sink) { if (!taken && written > 0) taken = from.unread() < written }
+
+    private fun detach() {
+        feeding = false
+        sink?.close()
+        sink = null
+    }
+
+    companion object {
+        // In pieces of 40 ms.
+        const val BEFORE = 12 // the moment before the voice, so the first letter is not lost
+        const val WAITING = 250
+        const val SENTENCE_END = 38 // the recognizer normally notices the end before this
+        const val SILENCE = 200
+        const val LONGEST = 1500
+        const val IGNORED_MS = 2000L
+        const val STUCK_MS = 3000L
+    }
+}
