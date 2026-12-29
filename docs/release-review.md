@@ -1,6 +1,6 @@
 # Android release review
 
-**29 December 2026 · Keep Alpha 29 in testing.** [Alpha 29](https://github.com/iiDon/Jusvoq/releases/tag/v0.2.0-alpha29) adds [sign-in with a ChatGPT plan](https://github.com/iiDon/Jusvoq/pull/276), moves Gemini calls to [Gemini Live 1 and Gemini Helium](https://github.com/iiDon/Jusvoq/pull/273), [asks chat models earlier and runs several clear steps from one reply](https://github.com/iiDon/Jusvoq/pull/274), and [refreshes the screens](https://github.com/iiDon/Jusvoq/pull/269). See [the release checklist](https://github.com/iiDon/Jusvoq/issues/13).
+**29 December 2026 · Keep Alpha 30 in testing.** [Alpha 30](https://github.com/iiDon/Jusvoq/releases/tag/v0.2.0-alpha30) fixes [a crash at the end of a call](https://github.com/iiDon/Jusvoq/pull/291) that affected every earlier release, and [requests lost after a quick tap on Send](https://github.com/iiDon/Jusvoq/pull/299). It [starts from the assistant key, a Quick Settings tile or the app icon](https://github.com/iiDon/Jusvoq/pull/291), runs [clear requests without a model](https://github.com/iiDon/Jusvoq/pull/292), including [timers and an exact volume](https://github.com/iiDon/Jusvoq/pull/296), lets the user [interrupt a spoken reply](https://github.com/iiDon/Jusvoq/pull/293) and [choose its voice and speed](https://github.com/iiDon/Jusvoq/pull/294), and adds [web search on a ChatGPT plan](https://github.com/iiDon/Jusvoq/pull/295). See [the release checklist](https://github.com/iiDon/Jusvoq/issues/13).
 
 | Area | Evidence | Remaining work |
 | --- | --- | --- |
@@ -14,13 +14,13 @@
 
 ## مراجعة إصدار أندرويد
 
-**قرار 29 ديسمبر 2026 هو إبقاء Alpha 29 تجريبيًا.** يضيف الإصدار تسجيل الدخول باشتراك ChatGPT، وينقل مكالمات Gemini إلى Gemini Live 1 وGemini Helium، ويبدأ نموذج الدردشة بتجهيز رده قبل نهاية كلامك دون تنفيذ أي خطوة قبلها، وينفّذ عدة خطوات واضحة من رد واحد، ويحدّث الواجهة. لا يزال التحقق من صفحة الإنترنت والعودة منها يتعذّر أحيانًا لغياب عناصر الشاشة عن خدمة الوصول.
+**قرار 29 ديسمبر 2026 هو إبقاء Alpha 30 تجريبيًا.** يصلح الإصدار انهيارًا عند إنهاء المكالمة كان في كل الإصدارات السابقة، وضياع الطلب المكتوب عند الضغط السريع على زر الإرسال. ويبدأ الجلسة من زر المساعد أو الإعدادات السريعة أو أيقونة التطبيق، وينفّذ الطلبات الواضحة مثل فتح تطبيق أو ضبط مؤقت دون انتظار النموذج، ويسمح بمقاطعة الرد المنطوق واختيار صوته وسرعته، ويضيف البحث في الإنترنت مع اشتراك ChatGPT. لا يزال التحقق من صفحة الإنترنت والعودة منها يتعذّر أحيانًا لغياب عناصر الشاشة عن خدمة الوصول.
 
 ### التحقق من التحديث واستعادة التطبيق
 
-1. نزّل ملف التثبيت وملف `SHA256SUMS.txt` من [صفحة Alpha 29](https://github.com/iiDon/Jusvoq/releases/tag/v0.2.0-alpha29).
+1. نزّل ملف التثبيت وملف `SHA256SUMS.txt` من [صفحة Alpha 30](https://github.com/iiDon/Jusvoq/releases/tag/v0.2.0-alpha30).
 2. اتبع [خطوات التحقق](release-verification.md#check-integrity-and-identity) لمقارنة بصمة الملف وبصمة شهادة التوقيع. توقّف إذا اختلفت البصمة أو ظهر أكثر من موقّع.
-3. للتحديث من Alpha 28، ثبّت الملف فوق النسخة السابقة ثم تحقّق من الملف الشخصي واللغة وطريقة الرد والأذونات بعد إعادة التشغيل.
+3. للتحديث من Alpha 29، ثبّت الملف فوق النسخة السابقة ثم تحقّق من الملف الشخصي واللغة وطريقة الرد والأذونات بعد إعادة التشغيل.
 4. إذا واجهت مشكلة، أوقف المكالمة واحتفظ بالتطبيق وبياناته إلى أن يتوفّر تحديث مصحّح بنفس التوقيع ورقم إصدار أعلى. قد يؤدي حذف التطبيق إلى فقدان الإعدادات والسجل ومفاتيح التشفير.
 
 ما زال تأخير فتح التطبيقات مع خيار إذن الإشعارات يتجاوز الهدف على محاكي أندرويد 13. تشمل الفحوص المتبقية قفل الشاشة الآمن، وقارئ الشاشة، والنماذج المباشرة، والأذونات والصوت على الهواتف الفعلية.
