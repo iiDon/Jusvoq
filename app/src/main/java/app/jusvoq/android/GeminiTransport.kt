@@ -17,7 +17,7 @@ import java.io.IOException
 // An SSE message is committed by the blank line, never by EOF or a single data line.
 private const val MAX_EVENT_BYTES = 2_000_000L
 
-private suspend fun okio.BufferedSource.nextEvent(): JSONObject {
+internal suspend fun okio.BufferedSource.nextEvent(): JSONObject {
     val data = StringBuilder()
     var remaining = MAX_EVENT_BYTES
     while (true) {

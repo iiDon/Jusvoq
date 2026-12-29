@@ -30,7 +30,7 @@ class ModelChoicesTest {
     @Test fun knownProvidersOfferOnlyRelevantChoicesWithTheirExistingDefaults() {
         for (service in ProviderPreset.entries) {
             val choices = service.choices(ModelRole.Planner)
-            if (service == ProviderPreset.Custom) {
+            if (service == ProviderPreset.Custom || service == ProviderPreset.ChatGPT) {
                 assertTrue(choices.isEmpty())
             } else {
                 assertEquals(service.planner, choices.first().id)
@@ -72,11 +72,39 @@ class ModelChoicesTest {
             .copy(endpoint = "https://example.org/v1", planner = "private/model-v2")
         val open = drafts.switch(custom, custom.service(), ProviderPreset.OpenAI)
         assertEquals(ProviderPreset.OpenAI.base, open.endpoint)
-        assertEquals("gpt-4.1-mini", open.planner)
+        assertEquals("gpt-6.1-terra", open.planner)
         val kimi = drafts.switch(open, open.service(), ProviderPreset.Kimi)
         assertEquals(ProviderPreset.Kimi.planner, kimi.planner)
         val restored = drafts.switch(kimi.copy(guide = true), kimi.service(), ProviderPreset.Custom)
         assertEquals(custom.copy(guide = true), Profile.fromJson(restored.toJson()))
         assertEquals(original.copy(guide = true), drafts.switch(restored, restored.service(), ProviderPreset.Gemini))
+    }
+
+    @Test fun chatGptIsSeparateFromTheOpenAiKeyAndBringsItsOwnFastModel() {
+        val first = Profile("everyday").onChatGpt(emptyList())
+        assertEquals(ProviderPreset.ChatGPT, first.service())
+        assertNotEquals(ProviderPreset.OpenAI.adapter, first.provider)
+        assertEquals("gpt-6.1-terra" to "gpt-6-luna", first.planner to first.fast)
+        assertTrue(first.text)
+        val back = ProviderDrafts().switch(first, ProviderPreset.ChatGPT, ProviderPreset.Gemini)
+        assertEquals(Prefs.DEFAULT_PLANNER to Prefs.DEFAULT_FAST, back.planner to back.fast)
+        assertEquals(first, Profile.fromJson(JSONObject(first.toJson().toString())))
+    }
+
+    @Test fun onlyBuiltInChatGptDefaultsAdaptToTheAccountsModels() {
+        val models = listOf(ModelChoice("x-large", "X"), ModelChoice("gpt-6.2-sol", "Sol"))
+        val adapted = Profile("everyday").onChatGpt(models)
+        assertEquals("gpt-6.2-sol" to "gpt-6.2-sol", adapted.planner to adapted.fast)
+        assertEquals("x-large", Profile("everyday").onChatGpt(models.take(1)).planner)
+        val picked = Profile("everyday").onChatGpt(emptyList()).copy(planner = "mine")
+        assertEquals("mine", picked.withAvailableDefaults(models).planner)
+        val key = Profile("k", provider = "openai", endpoint = ProviderPreset.OpenAI.base, planner = "gpt-6.1-terra")
+        assertEquals(key, key.withAvailableDefaults(models))
+    }
+
+    @Test fun savedProfilesKeepTheirOlderModel() {
+        val saved = Profile("mine", "Mine", provider = "anthropic", endpoint = ProviderPreset.Claude.base, planner = "claude-sonnet-4-6")
+        assertEquals("claude-sonnet-4-6", Profile.fromJson(saved.toJson()).planner)
+        assertTrue(ProviderPreset.Claude.choices(ModelRole.Planner).none { it.id == saved.planner })
     }
 }

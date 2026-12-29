@@ -18,13 +18,17 @@ internal class Brain(
     private val http = http.newBuilder().followRedirects(false).followSslRedirects(false)
         .pingInterval(0, TimeUnit.SECONDS).readTimeout(40, TimeUnit.SECONDS).build()
 
-    private val adapter = if (base == URL && prefs.provider != "gemini") {
+    private val plan = if (base == URL && prefs.provider == CHATGPT) {
+        ChatGptPlan(prefs.chatGpt, prefs.vision) { prefs.english }
+    } else null
+    private val adapter = if (base == URL && prefs.provider != "gemini" && plan == null) {
         PlannerProvider(prefs.provider, prefs.endpoint, prefs.plannerModel, prefs.vision)
     } else null
+    private val gemini = plan == null && adapter == null
 
     private fun geminiKey(): String {
         if (base != URL) return "test"
-        if (adapter != null || prefs.provider != "gemini") throw ActionFailed("Restart after changing providers")
+        if (!gemini || prefs.provider != "gemini") throw ActionFailed("Restart after changing providers")
         return prefs.apiKey
     }
 
@@ -47,9 +51,8 @@ internal class Brain(
 
     /** Sends the request and gives every piece of text to [onText]. When a model is overloaded, the other one steps in. */
     private suspend fun stream(model: String, body: String, onText: (String) -> Unit) {
-        if (adapter != null) {
-            val parts = adapter.complete(http, body, prefs).getJSONArray("parts")
-            for (i in 0 until parts.length()) onText(parts.getJSONObject(i).optString("text"))
+        if (!gemini) {
+            direct(model, body, null, onText)
             return
         }
         val other = if (model == prefs.fastModel) prefs.plannerModel else prefs.fastModel
@@ -57,6 +60,13 @@ internal class Brain(
             Request.Builder().url("$base/models/$id:streamGenerateContent?alt=sse")
                 .header("x-goog-api-key", geminiKey()).post(body.toRequestBody("application/json".toMediaType())).build()
         }, onText = onText)
+    }
+
+    /** A provider without Gemini's fallback model. */
+    private suspend fun direct(model: String, body: String, guard: ReadOnlyTurn?, onText: (String) -> Unit = {}): JSONObject {
+        if (plan == null) return adapter!!.complete(http, body, prefs, onText)
+        if (prefs.provider != CHATGPT) throw ActionFailed("Model settings changed. Restart the session.")
+        return plan.complete(http, JSONObject(body), model, { guard?.requireCurrent() }, onText)
     }
 
     private suspend fun once(model: String, body: String): JSONObject = geminiOnce(
@@ -70,12 +80,11 @@ internal class Brain(
     override suspend fun chat(
         system: String, turns: List<Turn>, tools: JSONArray, jpeg: String?, guard: ReadOnlyTurn?,
     ): Turn {
-        if (adapter != null) {
+        if (!gemini) {
             val frame = jpeg.takeIf { prefs.vision }
-            val reply = sendIfCurrent(guard, { request(system, turns, tools, frame, adapter.model) }) {
-                adapter.complete(http, it, prefs)
-            }
-            return Turn(reply, adapter.model)
+            val model = adapter?.model ?: prefs.plannerModel
+            val reply = sendIfCurrent(guard, { request(system, turns, tools, frame, model) }) { direct(model, it, guard) }
+            return Turn(reply, model)
         }
         var last: GeminiBusy? = null
         val rateLimited = mutableSetOf<String>()
@@ -108,12 +117,12 @@ internal class Brain(
     }
 
     private fun request(system: String, turns: List<Turn>, tools: JSONArray, jpeg: String?, model: String): String {
-        return geminiRequest(system, turns, tools, jpeg, model, prefs.vision, prefs.deepThinking || model == prefs.fastModel)
+        return geminiRequest(system, turns, tools, jpeg, model, prefs.vision, prefs.deepThinking || (gemini && model == prefs.fastModel))
     }
 
     /** What the user said, in their own words. Empty for noise. */
     override suspend fun transcribe(wav: String): String {
-        if (adapter != null) return ""
+        if (!gemini) return ""
         val system = "Write down exactly what the person close to the microphone says, in their own language and dialect (mostly Saudi Arabic, with English app names). " +
             "Do not answer, translate or tidy it. Noise, music, a TV or a cough gives an empty text. " + """Answer only JSON: {"text": "..."}"""
         val parts = JSONArray().put(JSONObject().put("inline_data", JSONObject().put("mime_type", "audio/wav").put("data", wav)))
@@ -149,7 +158,7 @@ internal class Brain(
 
     /** Looks at the picture for something described by its appearance. Returns its element number, or 0. */
     suspend fun locate(what: String, jpeg: String?, screen: String, sheet: Boolean): Int {
-        if (sheet && adapter != null && !prefs.vision) return 0
+        if (sheet && !gemini && !prefs.vision) return 0
         val out = StringBuilder()
         val system = "You find one thing on a phone screen. You get its picture and the numbered elements with their centres " +
             "(0-1000 grid, 0 0 is top-left). An icon belongs to the element whose row or button contains it: compare the icon's real shape in the " +
@@ -163,7 +172,7 @@ internal class Brain(
 
     /** Fast judge for a press on something without a readable name. An unclear answer counts as risky. */
     suspend fun risky(jpeg: String?, x: Int, y: Int): Boolean = try {
-        if (adapter != null && !prefs.vision) true else kotlinx.coroutines.withTimeout(4000) {
+        if (!gemini && !prefs.vision) true else kotlinx.coroutines.withTimeout(4000) {
             check("Would pressing the point $x $y (0-1000 grid, 0 0 is top-left) pay, buy, transfer money, delete something, send a message, post publicly, share private information or grant a permission? Answer yes if visibility or risk is uncertain.", jpeg, "(not readable)")
                 .optString("answer") != "no"
         }
@@ -212,7 +221,7 @@ internal class Brain(
                     val writer = launch {
                         val commands = PlannerLines { lines.trySend(it) }
                         try {
-                            val payload = body(plannerPrompt(), context, jpeg, "low", json = false)
+                            val payload = body(plannerPrompt(), context, jpeg, if (plan != null && prefs.deepThinking) "medium" else "low", json = false)
                             timing?.requesting()
                             stream(prefs.plannerModel, payload, commands::append)
                             commands.finish()

@@ -8,6 +8,8 @@ Run `./gradlew :app:testDebugUnitTest` from the repository root. ProviderParityT
 | Gemini chat | Action schema, image omission, blocked feedback, ambiguous candidates, optional call ID validation, unexpected tool results, thought-tagged calls, trailing data, byte-split bodies, a cut at every byte, 429 and 503 retry after a completed tool and cancellation mid-body | Untested |
 | Gemini streaming planner | Byte fragments including Arabic UTF-8, thought filtering, quota fallback, 5xx fallback, cancellation (also while a read is blocked), early EOF, a dropped connection or in-band 429, 500 and 503 after a completed command, empty finish reasons, unexpected tool results, blocked feedback and candidate changes | Untested |
 | OpenAI | Action schema, tool round trip, text-only request, endpoint, refusal and choice-index checks, byte-split mixed Arabic and English arguments, a body cut at every byte, no streaming request, 429 and 503 after a completed tool, cancellation mid-body, unoffered tools and unusable arguments | Untested |
+| OpenAI GPT-6 models | Responses API on OpenAI's own endpoint only, with the same request and event checks as ChatGPT plan. Saved GPT-4.1 profiles keep Chat Completions | Untested |
+| ChatGPT plan | Sign-in, ID token checks, refresh, revocation, model list and streaming Responses against a local server, described [below](#chatgpt-plan) | Untested |
 | Claude | Action schema, tool round trip, text-only request, endpoint, and the same fragment, cut, quota, cancellation, vision-off and tool-scope fixtures as OpenAI | Untested |
 | Kimi | OpenAI-compatible schema, text-only request, endpoint and the OpenAI fragment, cut, quota, cancellation and tool-scope fixtures | Untested |
 | Qwen Singapore | OpenAI-compatible schema, text-only request, workspace endpoint and the OpenAI fragment, cut, quota, cancellation and tool-scope fixtures | Untested |
@@ -36,6 +38,26 @@ A delegated planner that fails after some commands ran (quota, lost connection, 
 The Live emulator fixture sends a settings request, cancels another ID, resumes the socket and reuses both IDs. The client must reject both and accept a fresh screen request. Each call remembers up to 4,096 request IDs, with 64 additional slots reserved for cancellation and hang-up IDs. Missing, oversized (over 256 characters), duplicate and over-limit IDs cannot trigger a model hang-up. Manual stop remains immediate. The fixture checks reconnect, replay, cancellation and a spoken correction during a delayed hang-up. This protects against delivery of the same ID twice. A new ID for the same user intent still requires a fresh screen check by the model.
 
 `ProviderRecoveryTest` adds offline fixtures for every route: bodies split into tiny pieces, cut tool responses, 429 and 503 after a completed tool, and cancellation mid-body. A cut tool call releases no tool and starts no second request. `ChatRetryTest` runs the real chat loop and refuses a tool call whose ID, name and arguments match one already completed in the same user request. A gateway that reuses an ID for a genuinely new identical step gets an "already done" reply.
+
+## ChatGPT plan
+
+The `chatgpt` provider follows OpenAI's [open-source sign-in](https://developers.openai.com/siwc/token-sharing-open-source/sign-in), [inference](https://developers.openai.com/siwc/token-sharing-open-source/models-and-inference) and [preview limitation](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations) pages. Function tools are grouped in one `namespace` tool, as [Defining namespaces](https://developers.openai.com/api/docs/guides/function-calling#defining-namespaces) describes. There is no fallback to an API key or another provider.
+
+`ChatGptSessionTest` signs in through a real loopback listener and a local copy of the token, key, model and revocation endpoints. It covers:
+
+- the authorization parameters, PKCE, a fresh state and nonce for each attempt, and reuse of the issued client ID and host ID
+- requests to the listener with a wrong path, host, state or repeated parameter, which are refused while the real sign-in goes on
+- every ID token check: signature, key, algorithm, issuer, audience, expiry, nonce and subject. A rejected sign-in is revoked and not stored
+- declined consent, missing plan permission, a different account, cancellation, the time limit and a failed save
+- an early request from unfinished speech that overlaps the final one: one shared refresh, and dropping the early one closes only its own connection
+- one refresh for many requests, both tokens replaced in one write, a refresh that outlives a stopped task, and final errors kept apart from temporary ones
+- sign-out with and without confirmed revocation
+
+`ResponsesApiTest` checks the request fields, that planner commands arrive before the reply ends, a stream cut after every event, invalid and repeated tool calls, error messages, cancellation and the private window check before each send. `PrivateChatBoundaryTest` runs its full matrix on this route.
+
+The offline tests cannot show that OpenAI accepts the requests, that a given phone browser returns to the app, or how long Android keeps the app running during a slow sign-in. Check those with a real account and record only the outcome.
+
+Claude's 5.x models always think before they answer. For those the request sets low effort and a 16,384 token limit, because thinking counts toward the limit. Older saved Claude models are sent the same request as before.
 
 ## Live validation record
 

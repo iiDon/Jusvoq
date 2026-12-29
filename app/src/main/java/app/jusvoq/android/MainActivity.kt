@@ -211,7 +211,29 @@ private fun Home(state: CallState, server: String?, resumes: Int, p: Prefs, lang
     val preview = p.preview
     val readOnly = preview || restrictedPackage != null
     val profile = remember(refresh) { Profile.current(p) }
-    val key = remember(refresh, server) { server != null || p.providerKey.isNotEmpty() }
+    val plan by p.chatGpt.state.collectAsState()
+    val onPlan = profile.provider == CHATGPT
+    val key = if (onPlan) server != null || plan.status == PlanStatus.Ready
+        else remember(refresh, server) { server != null || p.providerKey.isNotEmpty() }
+    fun usePlan() {
+        val next = profile.onChatGpt(p.chatGpt.models.value)
+        if (next.custom) p.saveProfiles(p.customProfiles().filterNot { it.id == next.id } + next)
+        next.applyTo(p)
+        refresh++
+    }
+    // Signing in from this screen is the whole choice, so nothing else has to be saved.
+    var connecting by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(connecting, plan.status) {
+        if (connecting && !plan.working) {
+            connecting = false
+            if (plan.status == PlanStatus.Ready) usePlan()
+        }
+    }
+    var welcomed by remember { mutableStateOf(p.planWelcomed) }
+    if (onPlan && plan.status == PlanStatus.Ready && !welcomed) PlanWelcome {
+        welcomed = true
+        p.planWelcomed = true
+    }
     val ready = key && mic && state.controlReady
     var profiles by remember { mutableStateOf(false) }
     var permissionDetails by remember { mutableStateOf(false) }
@@ -301,12 +323,16 @@ private fun Home(state: CallState, server: String?, resumes: Int, p: Prefs, lang
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             if (ready) {
                 ProfileCard(profile, preview, restrictedPackage) { profiles = true }
+                if (onPlan) plan.problem.let { if (it == null) PlanInUse() else PlanNotice(it, plan.detail) }
             } else {
                 Surface(shape = RoundedCornerShape(28.dp), color = colors.surface,
                     border = BorderStroke(1.dp, colors.outlineVariant)) {
                     Column(Modifier.padding(vertical = 6.dp)) {
-                        Step(Glyph.Key, tr("Connect a model", "ربط النموذج"), tr("Your key is encrypted here.", "مفتاحك مشفّر على جهازك."),
+                        Step(Glyph.Key, tr("Connect a model", "ربط النموذج"), tr("Your ChatGPT plan or an API key.", "اشتراكك في ChatGPT أو مفتاح API."),
                             key, next = !key, click = settings)
+                        if (!key) Box(Modifier.padding(start = 15.dp, end = 15.dp, bottom = 14.dp)) {
+                            ChatGptConnection(p, begin = { connecting = true }, use = ::usePlan)
+                        }
                         StepDivider()
                         Step(Glyph.Mic, tr("Microphone", "الميكروفون"),
                             if (micSettings) tr("Allow microphone access in App info → Permissions.",
@@ -651,6 +677,11 @@ private fun Session(s: CallState, p: Prefs) {
                 }
             }
             if (s.error.isNotBlank()) ErrorPanel(tr(s.error.en, s.error.ar))
+            if (p.provider == CHATGPT) {
+                val plan by p.chatGpt.state.collectAsState()
+                val problem = plan.problem
+                if (problem != null) PlanNotice(problem, plan.detail) else if (!compact) PlanInUse()
+            }
             TextField(draft, { draft = it }, Modifier.fillMaxWidth(), maxLines = if (compact) 1 else 3,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                 keyboardActions = KeyboardActions(onSend = { send() }),

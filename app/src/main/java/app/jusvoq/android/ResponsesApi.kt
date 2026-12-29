@@ -1,0 +1,320 @@
+package app.jusvoq.android
+
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
+import org.json.JSONArray
+import org.json.JSONException
+import org.json.JSONObject
+import java.io.EOFException
+import java.io.IOException
+import java.util.concurrent.TimeUnit
+
+/**
+ * OpenAI's Responses API, used for a ChatGPT plan and for GPT-6 models with an API key.
+ * Request and event shapes: developers.openai.com/api/docs/guides/function-calling and
+ * developers.openai.com/api/reference/resources/responses/streaming-events.
+ */
+internal object ResponsesApi {
+    /** Function tools travel in one namespace: a ChatGPT plan request rejects them at the top level. */
+    const val NAMESPACE = "phone"
+
+    /** Reasoning items and message phases must go back exactly as the model wrote them during a tool round trip. */
+    private const val REPLAY = "responses_output"
+
+    private val family = Regex("gpt-(\\d+)(?:[.-].*)?")
+
+    private fun major(model: String) = family.matchEntire(model)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+
+    /** GPT-6 models call tools through this API only. Older saved models keep Chat Completions. */
+    fun required(model: String) = major(model) >= 6
+
+    /** Every reasoning GPT since 5 documents low and medium, except the pro and chat variants. */
+    fun reasons(model: String) = major(model) >= 5 && "-pro" !in model && "chat" !in model
+
+    /** [payload] is the app's one transcript format. Only fields a ChatGPT plan request accepts are written. */
+    fun encode(payload: JSONObject, model: String, vision: Boolean, reasoning: Boolean = reasons(model)): JSONObject {
+        val input = JSONArray()
+        val body = JSONObject().put("model", model).put("store", false).put("stream", true)
+            .put("instructions", payload.getJSONObject("systemInstruction").getJSONArray("parts").getJSONObject(0).getString("text"))
+            .put("input", input)
+        if (reasoning) {
+            val level = payload.optJSONObject("generationConfig")?.optJSONObject("thinkingConfig")?.optString("thinkingLevel")
+            body.put("reasoning", JSONObject().put("effort", if (level == "medium") "medium" else "low"))
+        }
+        val declarations = declared(payload)
+        if (declarations.isNotEmpty()) {
+            val tools = JSONArray()
+            for (tool in declarations) {
+                tools.put(JSONObject().put("type", "function").put("name", tool.getString("name"))
+                    .put("description", tool.optString("description"))
+                    .put("parameters", tool.optJSONObject("parameters")
+                        ?: JSONObject().put("type", "object").put("properties", JSONObject()))
+                    // The schemas have optional fields, which strict mode does not allow.
+                    .put("strict", false))
+            }
+            body.put("tools", JSONArray().put(JSONObject().put("type", "namespace").put("name", NAMESPACE)
+                .put("description", "Tools that read and operate the user's phone.").put("tools", tools)))
+        }
+        for (turn in payload.getJSONArray("contents").objects()) {
+            if (turn.getString("role") == "model") model(turn, input) else user(turn, vision, input)
+        }
+        return body
+    }
+
+    fun declared(payload: JSONObject): List<JSONObject> =
+        payload.optJSONArray("tools")?.optJSONObject(0)?.optJSONArray("functionDeclarations")?.objects().orEmpty()
+
+    private fun model(turn: JSONObject, input: JSONArray) {
+        turn.optJSONArray(REPLAY)?.let { items ->
+            items.objects().forEach(input::put)
+            return
+        }
+        for (part in turn.getJSONArray("parts").objects()) {
+            val call = part.optJSONObject("functionCall")
+            if (call != null) {
+                input.put(JSONObject().put("type", "function_call").put("call_id", call.getString("id"))
+                    .put("namespace", NAMESPACE).put("name", call.getString("name"))
+                    .put("arguments", call.getJSONObject("args").toString()))
+            } else if (part.optString("text").isNotBlank()) {
+                input.put(JSONObject().put("type", "message").put("role", "assistant").put("content", part.getString("text")))
+            }
+        }
+    }
+
+    private fun user(turn: JSONObject, vision: Boolean, input: JSONArray) {
+        val content = JSONArray()
+        for (part in turn.getJSONArray("parts").objects()) {
+            when {
+                part.has("functionResponse") -> {
+                    val result = part.getJSONObject("functionResponse")
+                    input.put(JSONObject().put("type", "function_call_output").put("call_id", result.getString("id"))
+                        .put("output", result.getJSONObject("response").toString()))
+                }
+                part.has("inline_data") -> {
+                    val data = part.getJSONObject("inline_data")
+                    if (data.getString("mime_type") != "image/jpeg") throw ActionFailed("Use text input for this provider")
+                    if (vision) content.put(JSONObject().put("type", "input_image").put("detail", "auto")
+                        .put("image_url", "data:image/jpeg;base64,${data.getString("data")}"))
+                }
+                part.optString("text").isNotBlank() ->
+                    content.put(JSONObject().put("type", "input_text").put("text", part.getString("text")))
+            }
+        }
+        if (content.length() > 0) input.put(JSONObject().put("type", "message").put("role", "user").put("content", content))
+    }
+
+    /** Copies the documented fields only, so an unknown field in a reply is never sent back. */
+    private fun replay(item: JSONObject) = JSONObject().apply {
+        for (key in listOf("type", "id", "status", "role", "phase", "content", "summary", "encrypted_content",
+            "call_id", "namespace", "name", "arguments")) {
+            if (!item.isNull(key)) put(key, item.get(key))
+        }
+    }
+
+    fun result(items: List<JSONObject>): JSONObject {
+        val parts = JSONArray()
+        val ids = mutableSetOf<String>()
+        val calls = items.any { it.optString("type") == "function_call" }
+        // A progress note before the real answer is not part of the answer.
+        val answered = !calls && items.any { it.optString("phase") == "final_answer" }
+        var spoke = false
+        for (item in items) when (item.optString("type")) {
+            "message" -> {
+                val text = messageText(item)
+                if (text.isNotEmpty() && !(answered && item.optString("phase") == "commentary")) {
+                    parts.put(JSONObject().put("text", if (spoke) "\n$text" else text))
+                    spoke = true
+                }
+            }
+            "function_call" -> {
+                val id = item.opt("call_id") as? String
+                val name = item.opt("name") as? String
+                if (id.isNullOrBlank() || !ids.add(id) || name.isNullOrBlank()) throw ActionFailed("Invalid tool call")
+                if (!item.isNull("namespace") && item.opt("namespace") != NAMESPACE) throw ActionFailed("Invalid tool call")
+                val args = modelObject(item.opt("arguments") as? String ?: throw ActionFailed("Invalid tool call"))
+                parts.put(JSONObject().put("functionCall", JSONObject().put("id", id).put("name", name).put("args", args)))
+            }
+        }
+        if (parts.length() == 0) throw ActionFailed("Empty model response")
+        return JSONObject().put("role", "model").put("parts", parts).put(REPLAY, JSONArray(items.map(::replay)))
+    }
+
+    fun messageText(item: JSONObject): String {
+        val content = item.optJSONArray("content") ?: throw ActionFailed("Invalid model response")
+        return content.objects().joinToString("") {
+            when (it.optString("type")) {
+                "output_text" -> it.opt("text") as? String ?: throw ActionFailed("Invalid model response")
+                "refusal" -> throw ActionFailed("Model declined the request")
+                else -> throw ActionFailed("Invalid model response")
+            }
+        }
+    }
+
+    private fun JSONArray.objects() = (0 until length()).map(::getJSONObject)
+}
+
+/** A refusal by the server. Holds the facts support needs and never the server's own message, which may quote the request. */
+internal class ResponsesError(val status: Int, code: String, param: String, requestId: String) :
+    ActionFailed(if (status > 0) "Provider HTTP $status" else "Model response failed") {
+    val code = clean(code)
+    val param = clean(param)
+    val requestId = clean(requestId)
+
+    /** Safe to show: a status, a machine code and a request ID. */
+    val detail get() = listOf(if (status > 0) "HTTP $status" else "", code, requestId).filter(String::isNotEmpty).joinToString(" · ")
+
+    private fun clean(s: String) = s.takeIf { it.length <= 100 && safe.matches(it) }.orEmpty()
+
+    companion object {
+        private val safe = Regex("[A-Za-z0-9_.\\[\\]-]+")
+
+        /** Not every refusal has an error object: admission can answer {"detail": "..."}. */
+        fun of(status: Int, body: String, requestId: String): ResponsesError {
+            val error = runCatching { JSONObject(body) }.getOrNull()?.let { it.optJSONObject("error") ?: it }
+            return ResponsesError(status, error?.opt("code") as? String ?: "", error?.opt("param") as? String ?: "", requestId)
+        }
+    }
+}
+
+/**
+ * Reads the events of one response. Text reaches [onText] as it arrives. Tool calls are only in [result],
+ * which exists after response.completed and only when every item was finished.
+ */
+internal class ResponsesReader(private val allowTools: Boolean, private val onText: (String) -> Unit = {}) {
+    private class Item(val type: String) {
+        val streamed = StringBuilder()
+        var done: JSONObject? = null
+    }
+
+    private val items = java.util.TreeMap<Int, Item>()
+    private var speaking: Item? = null
+    private var size = 0
+
+    private fun invalid(): Nothing = throw ActionFailed("Invalid model response")
+
+    private fun JSONObject.index(): Int = (opt("output_index") as? Int)?.takeIf { it >= 0 } ?: invalid()
+
+    private fun open(index: Int, type: String): Item {
+        if (type !in setOf("message", "reasoning", "function_call")) invalid()
+        if (type == "function_call" && !allowTools) throw ActionFailed("Unexpected planner tool call")
+        return items.getOrPut(index) { Item(type) }.also { if (it.type != type || it.done != null) invalid() }
+    }
+
+    private fun say(item: Item, text: String) {
+        if (text.isEmpty()) return
+        size += text.length
+        if (size > 1_000_000) throw ActionFailed("Provider response too large")
+        // Two messages are two lines. Without this the end of one command joins the start of the next.
+        val last = speaking
+        // That line break also commits the first message's last line, so the first message must be finished.
+        if (last != null && last !== item && last.done == null) invalid()
+        if (last != null && last !== item && !last.streamed.endsWith("\n")) onText("\n")
+        speaking = item
+        item.streamed.append(text)
+        onText(text)
+    }
+
+    /** True once the response is complete. Any other ending throws. */
+    fun accept(event: JSONObject): Boolean {
+        when (event.optString("type")) {
+            "response.output_item.added" -> {
+                val index = event.index()
+                if (items.containsKey(index)) invalid()
+                open(index, (event.optJSONObject("item") ?: invalid()).optString("type"))
+            }
+            "response.output_text.delta" -> say(open(event.index(), "message"), event.opt("delta") as? String ?: invalid())
+            "response.refusal.delta", "response.refusal.done" -> throw ActionFailed("Model declined the request")
+            "response.output_item.done" -> finish(event.index(), event.optJSONObject("item") ?: invalid())
+            "response.completed" -> {
+                complete(event.optJSONObject("response") ?: invalid())
+                return true
+            }
+            "response.incomplete", "response.cancelled" -> throw ActionFailed("Incomplete model response")
+            "response.failed" -> throw failure(event.optJSONObject("response")?.optJSONObject("error"))
+            "error" -> throw failure(event.optJSONObject("error") ?: event)
+        }
+        return false
+    }
+
+    private fun failure(error: JSONObject?) =
+        ResponsesError(0, error?.opt("code") as? String ?: "", error?.opt("param") as? String ?: "", "")
+
+    private fun finish(index: Int, value: JSONObject) {
+        val item = open(index, value.optString("type"))
+        if (!value.isNull("status") && value.opt("status") != "completed") throw ActionFailed("Incomplete model response")
+        if (item.type == "message") {
+            if (value.has("role") && value.opt("role") != "assistant") throw ActionFailed("Unexpected model response role")
+            val text = ResponsesApi.messageText(value)
+            if (item.streamed.isEmpty()) say(item, text) else if (!item.streamed.contentEquals(text)) invalid()
+        }
+        item.done = value
+    }
+
+    private fun complete(response: JSONObject) {
+        if (!response.isNull("error") || !response.isNull("incomplete_details") ||
+            (!response.isNull("status") && response.opt("status") != "completed") || items.values.any { it.done == null }
+        ) throw ActionFailed("Incomplete model response")
+        // The final snapshot can omit its output. When it lists tool calls they must be the ones that were streamed.
+        val output = response.optJSONArray("output") ?: return
+        if (output.length() == 0) return
+        val listed = (0 until output.length()).mapNotNull(output::optJSONObject)
+            .filter { it.optString("type") == "function_call" }.map { it.optString("call_id") }
+        if (listed != items.values.filter { it.type == "function_call" }.map { it.done!!.optString("call_id") }) invalid()
+    }
+
+    fun result() = ResponsesApi.result(items.values.map { it.done ?: invalid() })
+}
+
+/** One request and its stream. Never retried here: text may already have run as commands. */
+internal suspend fun responsesStream(
+    http: OkHttpClient, request: Request, allowTools: Boolean, onText: (String) -> Unit = {},
+): JSONObject = withContext(Dispatchers.IO) {
+    val call = http.newBuilder().followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false)
+        .readTimeout(40, TimeUnit.SECONDS).callTimeout(120, TimeUnit.SECONDS).build().newCall(request)
+    val watcher = launch(start = CoroutineStart.UNDISPATCHED) { try { awaitCancellation() } finally { call.cancel() } }
+    var answered = false
+    try {
+        call.execute().use { response ->
+            answered = true
+            if (!response.isSuccessful) throw refused(response)
+            val reader = ResponsesReader(allowTools) { ensureActive(); onText(it) }
+            val source = response.body.source()
+            while (true) {
+                ensureActive()
+                if (reader.accept(source.nextEvent())) break
+            }
+            reader.result()
+        }
+    } catch (_: EOFException) {
+        ensureActive()
+        throw ActionFailed("Incomplete model response")
+    } catch (_: JSONException) {
+        ensureActive()
+        throw ActionFailed("Invalid model response")
+    } catch (_: IOException) {
+        ensureActive()
+        throw if (answered) ActionFailed("Provider connection interrupted") else ProviderOffline()
+    } finally {
+        watcher.cancel()
+    }
+}
+
+/** No answer arrived at all, so nothing was started by this request. */
+internal class ProviderOffline : ActionFailed("Provider connection failed")
+
+private fun refused(response: Response): ResponsesError {
+    // The status alone is enough when the body cannot be read.
+    val body = runCatching {
+        val source = response.body.source()
+        source.request(64_000)
+        source.buffer.readUtf8(minOf(source.buffer.size, 64_000L))
+    }.getOrDefault("")
+    return ResponsesError.of(response.code, body, response.header("x-request-id").orEmpty())
+}

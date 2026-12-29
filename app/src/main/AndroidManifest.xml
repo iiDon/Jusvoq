@@ -36,11 +36,22 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- The "Return to Jusvoq" link in the browser after a ChatGPT sign-in. It only opens the app and carries nothing. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="${applicationId}" android:host="signed-in" />
+            </intent-filter>
         </activity>
         <service
             android:name=".CallService"
             android:exported="false"
             android:foregroundServiceType="microphone" />
+        <service
+            android:name=".SignInService"
+            android:exported="false"
+            android:foregroundServiceType="shortService" />
         <service
             android:name=".PhoneControl"
             android:exported="false"
