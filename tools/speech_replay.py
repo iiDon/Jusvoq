@@ -36,6 +36,17 @@ def focus():
                  if b"mCurrentFocus=" in line), b"")
 
 
+def settled_focus(look=focus, sleep=time.sleep):
+    """The focused window. While a page opens, WindowManager can briefly report none, so only that is
+    looked at again. A different window is returned at once and fails the check."""
+    for _ in range(10):
+        window = look()
+        if window.strip() and not window.strip().endswith(b"=null"):
+            break
+        sleep(.1)
+    return window
+
+
 def wait(check):
     end = time.monotonic() + 5
     while not check():
@@ -147,7 +158,7 @@ def exercise(server, rounds, *, saver_only=False):
             verify_change(previous, dispatches(), final=False)
             assert event(final + "-" + lang)
             wait(idle)
-            assert destination in focus(), "wrong corrected destination"
+            assert destination in settled_focus(), "wrong corrected destination"
             current = dispatches()
             verify_change(previous, current, final=True)
             assert not current[-1][2], "stale destination draft reused"

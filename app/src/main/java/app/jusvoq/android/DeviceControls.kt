@@ -50,11 +50,11 @@ internal object DeviceActions {
     const val VOLUME_KEPT = "Android did not accept the change, media volume is"
     const val MUTED = "media is muted"
     const val PLAYING = "media is playing"
-    const val ALREADY_PLAYING = "sent play, media was already playing"
+    const val ALREADY_PLAYING = "sent play, media may already have been playing"
     const val NOT_PLAYING = "sent play, but nothing started playing. Open a media app first"
     const val PAUSED = "media paused"
     const val NOTHING_TO_PAUSE = "sent pause, no media is playing"
-    const val STILL_PLAYING = "sent pause, but media is still playing"
+    const val PAUSE_UNVERIFIED = "sent pause, stop unverified"
     const val UNVERIFIED = "unverified while Jusvoq is speaking"
     const val TRACK_UNVERIFIED = "track change unverified"
     const val TRACK_SILENT = "but no media is playing"
@@ -138,7 +138,9 @@ internal object DeviceActions {
             changed && play -> PLAYING
             changed -> if (before) PAUSED else NOTHING_TO_PAUSE
             m.ownVoice -> "sent $key, $UNVERIFIED"
-            else -> throw ActionFailed(if (play) NOT_PLAYING else STILL_PLAYING)
+            play -> throw ActionFailed(NOT_PLAYING)
+            // A paused browser holds its silent stream open for about 10 seconds, so this proves nothing.
+            else -> PAUSE_UNVERIFIED
         }
     }
 }
@@ -154,11 +156,10 @@ internal object LocalReply {
         DeviceActions.VOLUME_FIXED to Said("This device has a fixed volume.", "مستوى الصوت ثابت في هذا الجهاز."),
         DeviceActions.MUTED to Said("Media muted.", "كتمت صوت الوسائط."),
         DeviceActions.PLAYING to Said("Playing.", "اشتغل."),
-        DeviceActions.ALREADY_PLAYING to Said("Something was already playing.", "فيه شي شغال من قبل."),
+        DeviceActions.ALREADY_PLAYING to Said("Sent. Something may already have been playing.", "أرسلت الأمر. ممكن فيه شي كان شغال من قبل."),
         DeviceActions.NOT_PLAYING to Said("Nothing started playing. Open a media app first.", "ما اشتغل شي. افتح تطبيق الصوت أول."),
         DeviceActions.PAUSED to Said("Paused.", "وقفته."),
         DeviceActions.NOTHING_TO_PAUSE to Said("Nothing is playing.", "ما فيه شي شغال."),
-        DeviceActions.STILL_PLAYING to Said("I sent pause, but it is still playing.", "أرسلت أمر الإيقاف، بس الصوت لسا شغال."),
     )
     private val percent = Regex("(\\d+)%$")
 
