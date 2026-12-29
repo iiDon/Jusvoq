@@ -152,6 +152,9 @@ class Board(context: Context) : View(context) {
             pointer.rest(width / 2f, homeY)
             if (captionLayout != null || pointer.visible) invalidate()
         }
+    /** In our own app the pointer has nothing to show and would only cover the conversation. */
+    var pointerHidden = false
+        set(v) { if (field != v) { field = v; invalidate() } }
     private val homeY get() = captionTop + pointerHome(d, plain.textSize, sited)
     /** Space the caption takes below [captionTop], 0 without one. */
     val captionHeight get() = captionLayout?.let { it.height + CAPTION_FRAME_DP * d } ?: 0f
@@ -351,7 +354,7 @@ class Board(context: Context) : View(context) {
             if (layer >= 0) c.restoreToCount(layer)
         }
         if (expiryChanged) rescheduleCheck()
-        val next = pointer.draw(c, now, animate)
+        val next = if (pointerHidden) -1L else pointer.draw(c, now, animate)
         if (next == 0L) moving = true else if (next > 0) { removeCallbacks(later); postDelayed(later, next) }
         if (moving) postInvalidateOnAnimation()
     }
