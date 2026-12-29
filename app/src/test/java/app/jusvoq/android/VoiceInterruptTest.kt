@@ -15,7 +15,7 @@ class VoiceInterruptTest {
     }
 
     /** One reply in a room. [echo] is how much of it the microphone hears, [late] by how many pieces of 40 ms. */
-    private class Room(private val echo: Double, private val late: Int = 2, headset: Boolean = false, seed: Int = 1) {
+    private class Room(private val echo: Double, private val late: Int = 2, headset: Boolean = false, seed: Int = 1, pace: Double = 1.0) {
         var time = 1_000L
         var stops = 0
         val gate = VoiceGate({ time }, { stops++ }, {}, {}, {})
@@ -24,8 +24,8 @@ class VoiceInterruptTest {
         val reply = buildList {
             while (size < 500) {
                 val word = random.nextInt(1500, 9000)
-                repeat(random.nextInt(4, 12)) { add((word * random.nextDouble(0.5, 1.0)).toInt()) }
-                repeat(random.nextInt(0, 6)) { add(20) }
+                repeat((random.nextInt(4, 12) / pace).toInt().coerceAtLeast(1)) { add((word * random.nextDouble(0.5, 1.0)).toInt()) }
+                repeat((random.nextInt(0, 6) / pace).toInt()) { add(20) }
             }
         }
         private val known = ReplySound { time }
@@ -78,6 +78,20 @@ class VoiceInterruptTest {
             val room = Room(echo, late, seed = seed)
             room.play(520) // also a little past the end of the known sound
             assertEquals("echo $echo, late $late, seed $seed", 0, room.stops)
+        }
+    }
+
+    @Test fun aFasterOrSlowerReplyIsNoDifferent() {
+        for (speed in ReplySpeed.entries) for (seed in 1..10) {
+            for (echo in listOf(0.02, 0.3, 1.0)) {
+                val alone = Room(echo, seed = seed, pace = speed.factor.toDouble())
+                alone.play(520)
+                assertEquals("$speed, echo $echo, seed $seed", 0, alone.stops)
+            }
+            val room = Room(echo = 0.02, seed = seed, pace = speed.factor.toDouble())
+            room.play(100)
+            room.play(ReplyEar.SPEAKER + 2, user = 6000)
+            assertEquals("$speed, seed $seed", 1, room.stops)
         }
     }
 
