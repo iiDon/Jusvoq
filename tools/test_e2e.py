@@ -1230,3 +1230,37 @@ class SettledFocusTest(unittest.TestCase):
 
     def test_a_focus_that_stays_empty_is_returned_empty(self):
         self.assertEqual(b"mCurrentFocus=null", self.look(b"mCurrentFocus=null")[0])
+
+
+class StaleHangUpTest(unittest.TestCase):
+    def judge(self, active, reply=10.0, front=None, stop=None):
+        import private_chat_e2e as chat
+        return chat.judge_end({"reply": reply, "front": front, "stop": stop}, active)
+
+    def test_a_call_that_goes_on_after_the_switch_is_valid_at_any_speed(self):
+        for front in (9.95, 10.05, 11.8):
+            self.assertEqual("valid", self.judge(True, front=front))
+        self.assertEqual("late", self.judge(True), "no other app came to the front")
+
+    def test_a_hang_up_after_the_app_must_have_noticed_the_switch_fails(self):
+        for stop in (10.31, 12.2):
+            self.assertEqual("failed", self.judge(False, front=9.95, stop=stop))
+        self.assertEqual("failed", self.judge(False, reply=None, front=9.9, stop=10.3), "a dropped answer may not end the call")
+
+    def test_a_switch_at_the_wrong_moment_is_not_scored(self):
+        self.assertEqual("early", self.judge(True, reply=None, front=9.9))
+        self.assertEqual("late", self.judge(False, front=10.98, stop=10.57))
+        self.assertEqual("late", self.judge(False, stop=10.31))
+        self.assertEqual("close", self.judge(False, front=10.88, stop=12.18), "a slow emulator, measured")
+
+    def test_events_come_from_the_device_log(self):
+        import private_chat_e2e as chat
+        log = (b"--------- beginning of events\n"
+               b"  1798570000.120  673  700 I input_focus: [Focus leaving 1a com.android.settings/x,reason=y]\n"
+               b"  1798570000.200 3641 3700 D JusvoqPrivateFixture: reply\n"
+               b"  1798570000.250  673  700 I input_focus: [Focus entering 2b app.jusvoq.fixture/app.jusvoq.fixture.SideTest,reason=y]\n"
+               b"  1798570000.510  673  690 I am_foreground_service_stop: [0,app.jusvoq.android.debug/app.jusvoq.android.CallService,1]\n")
+        with patch.object(chat, "adb", return_value=log):
+            self.assertEqual({"reply": 1798570000.2, "front": 1798570000.25, "stop": 1798570000.51}, chat.device_events("0"))
+        with patch.object(chat, "adb", return_value=b""):
+            self.assertEqual({"reply": None, "front": None, "stop": None}, chat.device_events("0"))
