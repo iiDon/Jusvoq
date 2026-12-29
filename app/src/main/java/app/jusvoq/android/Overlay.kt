@@ -80,6 +80,10 @@ class Overlay(private val context: PhoneControl) {
                 }
             }
             island = controls
+            controls.onBottom = { bottom ->
+                stage?.captionTop = bottom
+                main.post(::moveAnswer)
+            }
             controls.show(MainActivity.visible)
             controls.render(Call.state.value)
         }
@@ -87,7 +91,7 @@ class Overlay(private val context: PhoneControl) {
 
     fun syncVisibility() {
         island?.setSessionVisible(MainActivity.visible)
-        if (MainActivity.visible) stage?.caption("")
+        showCaption(Call.state.value)
     }
 
     private fun detach(view: View) {
@@ -106,8 +110,16 @@ class Overlay(private val context: PhoneControl) {
     fun render(s: CallState) {
         main.post {
             island?.render(s)
-            stage?.caption(if (s.silent || MainActivity.visible) "" else s.caption)
+            showCaption(s)
         }
+    }
+
+    /** The assistant's reply under the island. Not twice when the answer card already has the same words. */
+    private fun showCaption(s: CallState) {
+        if (s.caption.isEmpty()) answerWords = ""
+        val repeated = s.caption.isNotEmpty() && s.caption in answerWords
+        stage?.caption(s.caption, s.phase == Phase.Speaking, s.silent || repeated || MainActivity.visible)
+        moveAnswer()
     }
 
     fun point(x: Int, y: Int) { main.post { stage?.point(x.toFloat(), y.toFloat()) } }
@@ -141,8 +153,11 @@ class Overlay(private val context: PhoneControl) {
     private var asking = 0 // open questions
     private var answer: LinearLayout? = null
     private var answerParams: LayoutParams? = null
+    private var answerWords = "" // of the last card, also after it closed
+    private var captionRoom = 0 // the card moves down for a caption, but not back under a finger
 
     private fun closeAnswer() {
+        captionRoom = 0
         answer?.let(::detach)
         answer = null
     }
@@ -182,16 +197,38 @@ class Overlay(private val context: PhoneControl) {
         }
         answer = view
         answerParams = p
+        answerWords = Call.plain(text)
+        showCaption(Call.state.value)
     }
 
-    /** Keeps the card on the half of the screen without drawings. */
+    /** The card opens at the top, or at the bottom when a drawing is there, unless the bottom has more. */
     private fun placeAnswer() {
         val v = answer ?: return
         val p = answerParams ?: return
-        val top = stage?.let { it.marksIn(0f, 0.45f) < it.marksIn(0.55f, 1f) } == true
+        val top = stage?.marksIn(0f, 0.45f).let { it == null || it == 0 || it < (stage?.marksIn(0.55f, 1f) ?: 0) }
         p.gravity = (if (top) Gravity.TOP else Gravity.BOTTOM) or Gravity.CENTER_HORIZONTAL
-        p.y = dp(if (top) 60 else 32)
-        wm.updateViewLayout(v, p)
+        p.y = if (top) -1 else dp(32) // -1: moveAnswer sets it
+        if (top) moveAnswer() else update(v, p)
+    }
+
+    /** Keeps a card at the top below the island and the caption. */
+    private fun moveAnswer() {
+        val v = answer ?: return
+        val p = answerParams ?: return
+        if (p.gravity and Gravity.VERTICAL_GRAVITY_MASK != Gravity.TOP) return
+        captionRoom = maxOf(captionRoom, stage?.captionHeight?.toInt() ?: 0)
+        val y = (island?.bottom ?: 0f).toInt() + dp(12) + captionRoom
+        if (p.y == y) return
+        p.y = y
+        update(v, p)
+    }
+
+    private fun update(v: View, p: LayoutParams) {
+        try {
+            wm.updateViewLayout(v, p)
+        } catch (_: RuntimeException) {
+            // Android removed the window on token revocation.
+        }
     }
 
     private val english get() = Prefs(context).english

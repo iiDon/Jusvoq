@@ -10,6 +10,7 @@
     <queries>
         <package android:name="com.android.permissioncontroller" />
         <package android:name="com.google.android.permissioncontroller" />
+        <intent><action android:name="com.samsung.accessibility.installed_service" /></intent>
         <intent><action android:name="android.speech.RecognitionService" /></intent>
         <intent><action android:name="android.intent.action.TTS_SERVICE" /></intent>
         <intent>

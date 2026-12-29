@@ -13,8 +13,8 @@ import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.os.SystemClock
-import android.text.Layout
 import android.text.StaticLayout
+import android.text.TextDirectionHeuristics
 import android.text.TextPaint
 import android.util.TypedValue
 import android.view.View
@@ -127,15 +127,21 @@ class Board(context: Context) : View(context) {
     private var current: Mark? = null // the one being painted
     private var labelIn = 1f // how far its label has appeared
     private val pointer = Pointer(d)
-    private var caption = ""
-    private var lastCaption = ""
+    private val caption = CaptionState()
+    private var captionLayout: StaticLayout? = null
+    /** Top of the caption: just under the call island. */
+    var captionTop = 0f
+        set(v) { if (field != v) { field = v; if (captionLayout != null) invalidate() } }
+    /** Space the caption takes below [captionTop], 0 without one. */
+    val captionHeight get() = captionLayout?.let { it.height + 28 * d } ?: 0f
     private val later = Runnable { invalidate() } // one planned redraw at most: they must not pile up
-    private val clearCaption = Runnable { caption = ""; invalidate() }
+    private val clearCaption = Runnable { caption.clear(); layoutCaption() }
 
     private fun sp(v: Float) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, v, resources.displayMetrics)
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
+        layoutCaption()
         if (oldw <= 0 || oldh <= 0) return
         // Old pixels and cropped icon offsets no longer identify the same content.
         pointer.reset()
@@ -168,13 +174,39 @@ class Board(context: Context) : View(context) {
         postInvalidateOnAnimation()
     }
 
-    fun caption(t: String) {
-        if (t == lastCaption) return
-        lastCaption = t
-        caption = t
-        invalidate()
+    /** The assistant's reply. It stays while [talking], then long enough to finish reading. */
+    fun caption(t: String, talking: Boolean, hidden: Boolean) {
+        val before = caption.shown
+        val clearIn = caption.update(t, talking, hidden) ?: return
         removeCallbacks(clearCaption)
-        postDelayed(clearCaption, 5000)
+        if (clearIn != CaptionState.HOLD) postDelayed(clearCaption, clearIn)
+        if (caption.shown != before) layoutCaption()
+    }
+
+    /** At most three lines, keeping the newest words. */
+    private fun layoutCaption() {
+        val text = caption.shown
+        val room = minOf(width - 64 * d, 440 * d).toInt()
+        captionLayout = if (text.isEmpty() || room <= 0) null else {
+            val way = if (CaptionState.rtl(text)) TextDirectionHeuristics.RTL else TextDirectionHeuristics.LTR
+            fun lay(t: String) = StaticLayout.Builder.obtain(t, 0, t.length, plain, room).setTextDirection(way).build()
+            lay(CaptionState.newest(text) { lay(it).lineCount <= 3 })
+        }
+        invalidate()
+    }
+
+    private fun drawCaption(c: Canvas) {
+        val l = captionLayout ?: return
+        val w = (0 until l.lineCount).maxOf { l.getLineWidth(it) }
+        val left = (width - w) / 2
+        val top = captionTop + 18 * d
+        val r = RectF(left - 16 * d, top - 10 * d, left + w + 16 * d, top + l.height + 10 * d)
+        fill.color = PanelColors.CAPTION
+        c.drawRoundRect(r, 18 * d, 18 * d, fill)
+        line.color = PanelColors.CAPTION_EDGE // its shape stays visible over a dark app
+        line.strokeWidth = d
+        c.drawRoundRect(r, 18 * d, 18 * d, line)
+        c.withTranslation(left - (if (l.getParagraphDirection(0) < 0) l.width - w else 0f), top) { l.draw(this) }
     }
 
     // ---- drawings
@@ -254,6 +286,7 @@ class Board(context: Context) : View(context) {
         val animate = ValueAnimator.areAnimatorsEnabled()
         var moving = false
         var expiryChanged = false
+        drawCaption(c) // first, so it never hides a drawing or the pointer
         for (m in marks) {
             if (!animate && m.animate) {
                 m.animate = false
@@ -278,19 +311,11 @@ class Board(context: Context) : View(context) {
         if (expiryChanged) rescheduleCheck()
         val next = pointer.draw(c, now, animate)
         if (next == 0L) moving = true else if (next > 0) { removeCallbacks(later); postDelayed(later, next) }
-        if (caption.isNotBlank()) {
-            val shown = if (caption.length > 130) "…" + caption.takeLast(130) else caption
-            val l = layout(shown, plain, width - (64 * d).toInt(), Layout.Alignment.ALIGN_CENTER)
-            val top = height - l.height - 96 * d
-            fill.color = PanelColors.CAPTION
-            c.drawRoundRect(16 * d, top - 12 * d, width - 16 * d, top + l.height + 12 * d, 18 * d, 18 * d, fill)
-            c.withTranslation(32 * d, top) { l.draw(this) }
-        }
         if (moving) postInvalidateOnAnimation()
     }
 
-    private fun layout(t: String, p: TextPaint, w: Int, a: Layout.Alignment = Layout.Alignment.ALIGN_NORMAL) =
-        StaticLayout.Builder.obtain(t, 0, t.length, p, w.coerceAtLeast(1)).setAlignment(a).build()
+    private fun layout(t: String, p: TextPaint, w: Int) =
+        StaticLayout.Builder.obtain(t, 0, t.length, p, w.coerceAtLeast(1)).build()
 
     /** Draws one mark; true while it is still being drawn. */
     private fun paint(c: Canvas, m: Mark, age: Long): Boolean {
