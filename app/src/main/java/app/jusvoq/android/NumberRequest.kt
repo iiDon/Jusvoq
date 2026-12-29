@@ -25,7 +25,7 @@ internal object NumberRequest {
     private val glued = Regex("(?<=[0-9])(?=\\p{L})|(?<=\\p{L})(?=[0-9])")
 
     /** One spelling for letters that speech and keyboards mix, plain digits, and "و20" or "5min" as two words. */
-    private fun fold(key: String) = buildString {
+    internal fun fold(key: String) = buildString {
         for (c in key) append(when (c) {
             'ة' -> 'ه'
             'ى', 'ئ' -> 'ي'

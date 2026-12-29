@@ -26,6 +26,8 @@ internal interface ChatHands {
     suspend fun run(call: ToolCall): JSONObject
     suspend fun shortcut(attempt: ScrollContext.Attempt, beforeDispatch: () -> Unit): JSONObject
     suspend fun write(answer: String)
+    /** The answer to a question about the phone itself. Reads only and never waits for an action. Null: ask the model. */
+    fun answer(question: PhoneQuestion, english: Boolean): String? = null
     fun stop()
 }
 

@@ -78,6 +78,7 @@ internal class Chat(
         val key = EarlyCue.key(words)
         val request = SpeechDraft.Prepared(words).withApps(agent.appNames)
         // Local commands need no model, and one word is rarely the whole request.
+        if (request.question != null || request.pausedQuestion) return
         if (' ' !in key || request.stop || request.unfinished || request.repeat || request.command != null) return
         if (cycle !== this.cycle) { this.cycle = cycle; asked = 0 }
         if (asked >= MAX_EARLY) return
@@ -147,8 +148,9 @@ internal class Chat(
     private fun accept(words: SpeechDraft.Prepared, speech: SpeechDraft.Final?) {
         val request = if (readOnly) words else words.withApps(agent.appNames)
         pendingEnd.invalidate()
-        // New input is a correction: never answer a prompt for the superseded request.
-        LaunchWatch.cancelCurrent()
+        val answer = if (readOnly) null else request.question?.let { agent.answer(it, prefs.english) }
+        // Other new input is a correction: never answer a prompt for the superseded request.
+        if (answer == null) LaunchWatch.cancelCurrent()
         val text = request.text
         val ready = if (speech == null) null else takeEarly(text)
         dropEarly()
@@ -159,7 +161,14 @@ internal class Chat(
             agent.stop()
             return
         }
-        if (!readOnly && request.unfinished) {
+        if (answer != null) {
+            // It changes nothing, so running work goes on and is not corrected by it.
+            ready?.cancel()
+            if (!busy) scrolls.clear()
+            tell(text, answer)
+            return
+        }
+        if (!readOnly && (request.unfinished || request.pausedQuestion && !busy)) {
             // A trailing pause supersedes the queued command without authorizing a new action.
             ready?.cancel()
             stop()
@@ -173,6 +182,19 @@ internal class Chat(
             return
         }
         add(Said(JSONArray().put(words(text)), scope.async { text }, command, speech, ready, presence()))
+    }
+
+    /** Said, shown and kept like any other reply, so a follow-up question makes sense. */
+    private fun tell(question: String, answer: String) {
+        val lines = listOf(Line(true, question), Line(false, answer))
+        synchronized(log) { log += lines }
+        // Saving encrypts and writes a file.
+        scope.launch { memory.add(lines) }
+        if (prefs.silent || !Call.active) return
+        if (!prefs.quiet) speak(answer)
+        Call.endLine()
+        Call.transcript(false, answer)
+        Call.endLine()
     }
 
     private fun presence() = if (readOnly) agent.presence() else null

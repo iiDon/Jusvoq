@@ -75,7 +75,10 @@ internal object DeviceActions {
         return if (on) TORCH_ON else TORCH_OFF
     }
 
-    private fun Volume.percent() = if (max <= 0) 0 else (level * 100f / max).roundToInt()
+    /** What an unmute gives when the volume was at zero before, so there is nothing to restore. */
+    private const val AUDIBLE = 30
+
+    internal fun Volume.percent() = if (max <= 0) 0 else (level * 100f / max).roundToInt()
 
     private suspend fun within(ms: Long, check: () -> Boolean): Boolean =
         withTimeoutOrNull(ms) { while (!check()) delay(40); true } == true
@@ -93,7 +96,11 @@ internal object DeviceActions {
             }
             "unmute" -> {
                 v.mute(false)
-                if (!within(400) { !v.muted && v.level > 0 }) v.kept()
+                val heard = { !v.muted && v.level > 0 }
+                if (!within(400, heard)) {
+                    v.set((v.max * AUDIBLE / 100f).roundToInt().coerceIn(maxOf(v.min, 1), v.max))
+                    if (!within(400, heard)) v.kept()
+                }
             }
             else -> {
                 val percent = wanted.toInt()
@@ -233,6 +240,9 @@ internal class DeviceControls(private val context: Context) {
     }
 
     fun step(up: Boolean) = DeviceActions.step(up, volume)
+
+    /** Media volume in percent, zero while muted. */
+    val level get() = with(DeviceActions) { volume.percent() }
 
     private suspend fun torch(on: Boolean): String {
         val cameras = context.getSystemService(CameraManager::class.java)
