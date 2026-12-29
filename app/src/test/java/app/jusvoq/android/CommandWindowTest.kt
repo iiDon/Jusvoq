@@ -6,7 +6,7 @@ import org.junit.Test
 
 class CommandWindowTest {
     @Test fun screenInputChecksCurrentWindowExactlyOnce() {
-        val commands = listOf("click", "hold", "type", "drag", "scroll").map { Command(it) } +
+        val commands = listOf("click", "hold", "type", "drag", "scroll", "set", "do").map { Command(it) } +
             Lines.parse("press enter")
         for (command in commands) {
             var reads = 0
@@ -18,7 +18,7 @@ class CommandWindowTest {
     }
 
     @Test fun navigationAndNonInputCommandsSkipTheExtraWindowCheck() {
-        val commands = listOf("settings battery", "open \"Settings\"", "press back", "press home", "wait 100")
+        val commands = listOf("settings battery", "open \"Settings\"", "press back", "press home", "press close_shade", "wait 100")
         for (line in commands) {
             assertFalse(Lines.parse(line).blockedByPrivateScreen { error("Unexpected window read") })
         }

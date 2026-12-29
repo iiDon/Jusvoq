@@ -245,6 +245,36 @@ class ScreenReader(private val service: PhoneControl) {
         return hash.takeIf { named }
     }
 
+    /**
+     * The one thing with this exact name that the page in front holds outside the visible part of a list, or null.
+     * Lists that move sideways are left alone: their other pages can be other tabs.
+     */
+    fun offScreen(name: String): Element? {
+        if (Call.access.readOnly || service.isLocked()) return null
+        val root = service.rootInActiveWindow ?: return null
+        if (root.packageName == service.packageName || isController(root.packageName)) return null
+        val key = Rules.norm(name)
+        if (key.isEmpty()) return null
+        val found = ArrayList<Element>()
+        var budget = 700
+        fun visit(n: AccessibilityNodeInfo, inList: Boolean, depth: Int) {
+            if (--budget < 0 || depth > 60 || found.size > 1 || n.isScrollable && sideways(n)) return
+            val seen = n.isVisibleToUser
+            if (inList && !seen && !n.isPassword && lists(n, android.R.id.accessibilityActionShowOnScreen)) {
+                val label = ownLabel(n)
+                if (Rules.norm(label) == key) {
+                    found += Element(0, n, label, Rect(), "")
+                    return
+                }
+            }
+            val list = if (n.isScrollable) seen else inList
+            for (i in 0 until n.childCount) n.getChild(i)?.let { visit(it, list, depth + 1) }
+        }
+        visit(root, false, 0)
+        // An unfinished search cannot promise that the name is the only one.
+        return found.singleOrNull()?.takeIf { budget >= 0 }
+    }
+
     private fun selectedRoot(target: String): AccessibilityNodeInfo? {
         val (w, h) = service.screenSize()
         val windows = service.windows
@@ -289,7 +319,8 @@ class ScreenReader(private val service: PhoneControl) {
         val own = ownLabel(n)
         if (own.isNotEmpty() && texts.length < 6000) texts.append(own).append('\n')
         // Text inside a clickable row is already part of that row's label.
-        if (actionable || n.isScrollable || (own.isNotEmpty() && !covered)) {
+        // A slider is rarely clickable or named itself, and nothing else would list it.
+        if (actionable || n.isScrollable || isSlider(n) || (own.isNotEmpty() && !covered)) {
             val box = Rect().also(n::getBoundsInScreen)
             val inside = box.centerX() in 0 until w && box.centerY() in 0 until h
             if (!box.isEmpty && inside) {
@@ -308,6 +339,7 @@ class ScreenReader(private val service: PhoneControl) {
         val kind = when {
             n.isPassword -> "password-field"
             n.isEditable -> "field"
+            isSlider(n) -> "slider"
             n.isCheckable -> "switch"
             n.isClickable -> "button"
             n.isScrollable -> if (sideways(n)) "sideways-list" else "list"
@@ -319,8 +351,10 @@ class ScreenReader(private val service: PhoneControl) {
             if (n.isSelected) append(" selected")
             if (n.isFocused && n.isEditable) append(" focused")
             if (!n.isEnabled) append(" disabled")
+            if (isSlider(n)) n.rangeInfo?.let { append(" ${NativeActions.percent(it.current, it.min, it.max)}%") }
+            if (n.isEnabled && !n.isPassword) append(NativeActions.describe(actions(n)))
         }
-        val text = label.replace('\n', ' ').take(140)
+        val text = (if (kind == "slider") sliderName(n) else label).replace('\n', ' ').take(140)
         // A list rarely has a name of its own: its first items tell which one it is.
         val inside = if (kind != "sideways-list") "" else (0 until minOf(n.childCount, 6)).asSequence().mapNotNull { n.getChild(it) }
             .map { fullLabel(it).substringBefore(" · ").take(24) }.filter { it.isNotEmpty() }.take(3)
@@ -346,6 +380,22 @@ class ScreenReader(private val service: PhoneControl) {
             val b = Rect().also(n::getBoundsInScreen)
             return b.width() > b.height() * 2.5f
         }
+
+        internal fun actions(n: AccessibilityNodeInfo) = n.actionList.map { NodeAction(it.id, it.label?.toString().orEmpty()) }
+
+        fun lists(n: AccessibilityNodeInfo, action: Int) = n.actionList.any { it.id == action }
+
+        fun isSlider(n: AccessibilityNodeInfo) =
+            n.rangeInfo != null && !n.isPassword && lists(n, android.R.id.accessibilityActionSetProgress)
+
+        /**
+         * A slider without words of its own goes by its label, or by the words around it. Only shown and checked, never
+         * used as its label: then a search for those words would match both the text and the slider.
+         */
+        @Suppress("DEPRECATION") // its replacement needs a newer Android than ours
+        fun sliderName(n: AccessibilityNodeInfo): String = elementLabel(n).ifEmpty { null }
+            ?: n.labeledBy?.let(::ownLabel)?.ifEmpty { null }
+                ?: generateSequence(n.parent) { it.parent }.take(2).map { fullLabel(it) }.firstOrNull { it.isNotEmpty() }?.take(140).orEmpty()
 
         fun ownLabel(n: AccessibilityNodeInfo): String {
             if (n.isPassword) return n.hintText?.toString() ?: "password"

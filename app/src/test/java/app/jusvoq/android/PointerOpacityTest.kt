@@ -1,6 +1,7 @@
 package app.jusvoq.android
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PointerOpacityTest {
@@ -29,6 +30,13 @@ class PointerOpacityTest {
         }
     }
 
+    @Test fun thePointerLandsBeforeAFastPhoneChangesTheScreen() {
+        assertEquals(90L, flightMs(0f))
+        assertTrue(flightMs(400f) <= 160)
+        assertEquals(210L, flightMs(3000f))
+        assertTrue("seen from its first frame", pointerOpacity(0, 500, true) >= .3f)
+    }
+
     @Test fun disabledAnimationIsFullyVisibleUntilExpiry() {
         assertEquals(1f, pointerOpacity(0, 120, false), 0f)
         assertEquals(1f, pointerOpacity(119, 1, false), 0f)
@@ -37,7 +45,7 @@ class PointerOpacityTest {
     }
 
     @Test fun animatedPointerRetainsEntranceAndExitFades() {
-        assertEquals(.5f, pointerOpacity(80, 500, true), 0f)
+        assertEquals(.5f, pointerOpacity(30, 500, true), 0f)
         assertEquals(1f, pointerOpacity(500, 0, true), 0f)
         assertEquals(.5f, pointerOpacity(650, -150, true), 0f)
         assertEquals(0f, pointerOpacity(810, -310, true), 0f)

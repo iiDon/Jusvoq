@@ -39,6 +39,7 @@ class Pointer(private val d: Float) {
     private var time = 0L
     private var arc = true
     private val tap = TapRipple()
+    private val wave = TapRipple() // an action without a place, such as Back
     private var last = 0L // last time it had something to do
     private var drawing = false
     private var shown = 0L // when it last became visible
@@ -80,8 +81,22 @@ class Pointer(private val d: Float) {
         y = -1f
         time = 0L
         tap.clear()
+        wave.clear()
         away = true
         drawing = false
+    }
+
+    /**
+     * Something happened that has no place on the screen, such as Back or opening an app: a soft ring around the
+     * pointer where it already is. It never moves to an icon and never does the small push of a tap.
+     */
+    fun pulse(homeX: Float, homeY: Float) {
+        if (x < 0) { x = homeX; y = homeY }
+        val now = SystemClock.uptimeMillis()
+        drawing = false
+        wave.startFlight()
+        wave.land(now)
+        wake(now)
     }
 
     /** The first flight in this viewport comes out of the island at [fromX], [fromY]. */
@@ -90,7 +105,7 @@ class Pointer(private val d: Float) {
         if (x < 0) { x = fromX; y = fromY }
         begin(tx, ty, now)
         val far = hypot(tx - x, ty - y)
-        time = (170 + far / d * 0.3f).toLong().coerceAtMost(380)
+        time = flightMs(far / d)
         // Arc over the straight way, always bending up the screen.
         val lift = minOf(far * 0.16f, 70 * d)
         cx = (sx + ex) / 2 + (if (far > 1) abs(ey - sy) / far * lift else 0f)
@@ -184,6 +199,8 @@ class Pointer(private val d: Float) {
             ripple(c, r)
             if (r < 0.35f) grow *= 1 - 0.16f * sin(Math.PI * r / 0.35f).toFloat() // a small push
         }
+        val w = wave.progress(now, animate)
+        if (w in 0f..1f) circle(c, (16 + 26 * (1 - (1 - w).pow(3))) * d, 2.4f * d, 210 * (1 - w), BODY * d)
         val idle = now - last
         val rest = if (drawing) DRAW_REST else REST
         val show = pointerOpacity(now - shown, rest - idle, animate)
@@ -201,7 +218,7 @@ class Pointer(private val d: Float) {
         c.drawCircle(18f, 18f, 5.25f, rim)
         c.drawCircle(18f, 18f, 5.25f, dot)
         c.restoreToCount(layer)
-        return if (time > 0 || r in 0f..1f || show < 1f || idle >= rest) 0 else rest - idle
+        return if (time > 0 || r in 0f..1f || w in 0f..1f || show < 1f || idle >= rest) 0 else rest - idle
     }
 
     /** A ribbon of light behind it, thin and clear at its far end. */
@@ -231,14 +248,14 @@ class Pointer(private val d: Float) {
     }
 
     /** One ring of the ripple over its thin halo, both fading together. [alpha] is 0..255. */
-    private fun circle(c: Canvas, radius: Float, width: Float, alpha: Float) {
+    private fun circle(c: Canvas, radius: Float, width: Float, alpha: Float, off: Float = 0f) {
         under.color = InkHalo.DARK
         under.alpha = (Color.alpha(InkHalo.DARK) * alpha / 255).toInt()
         under.strokeWidth = width + 2 * InkHalo.WIDTH_DP * d
-        c.drawCircle(x, y, radius, under)
+        c.drawCircle(x + off, y + off, radius, under)
         ring.alpha = alpha.toInt()
         ring.strokeWidth = width
-        c.drawCircle(x, y, radius, ring)
+        c.drawCircle(x + off, y + off, radius, ring)
     }
 
     private fun blend(a: Int, b: Int, t: Float): Int {
@@ -246,16 +263,21 @@ class Pointer(private val d: Float) {
         return Color.rgb(ch(16), ch(8), ch(0))
     }
 
-    private companion object {
-        const val REST = 20_000L
-        const val DRAW_REST = 120L
-        const val JOIN = 0.35f
-        const val TAIL = 0.45f // ribbon length, as a share of the flight
-        const val BLUE = PointerColors.BLUE
-        const val VIOLET = PointerColors.VIOLET
-        const val PINK = PointerColors.PINK
-        const val RING_BLUE = PointerColors.RING_BLUE
-        const val RING_SKY = PointerColors.RING_SKY
+    internal companion object {
+        /** Given as both coordinates for an action that has no place on the screen. */
+        const val NOWHERE = -1
+        /** Where it first appears without a target: below the island and a caption of three lines, to cover neither. */
+        const val HOME_DP = 190f
+        private const val REST = 20_000L
+        private const val DRAW_REST = 120L
+        private const val JOIN = 0.35f
+        private const val BODY = 12f // from the tip to the middle of the arrowhead, in dp
+        private const val TAIL = 0.45f // ribbon length, as a share of the flight
+        private const val BLUE = PointerColors.BLUE
+        private const val VIOLET = PointerColors.VIOLET
+        private const val PINK = PointerColors.PINK
+        private const val RING_BLUE = PointerColors.RING_BLUE
+        private const val RING_SKY = PointerColors.RING_SKY
     }
 }
 
@@ -286,9 +308,15 @@ internal class TapRipple {
     }
 }
 
+/**
+ * How long the flight to a target takes. The press does not wait for it and a fast phone changes the screen about
+ * 100-200 ms after the press, so a slower pointer would land on the next screen.
+ */
+internal fun flightMs(dp: Float): Long = (90 + dp * 0.16f).toLong().coerceAtMost(210)
+
 /** Static pointers stay fully visible until expiry, with no extra animation frames. */
 internal fun pointerOpacity(visibleMs: Long, remainingMs: Long, animate: Boolean): Float = when {
     !animate -> if (remainingMs > 0L) 1f else 0f
     remainingMs < 0L -> (1f + remainingMs / 300f).coerceAtLeast(0f)
-    else -> (visibleMs / 160f).coerceIn(0.05f, 1f)
+    else -> (visibleMs / 60f).coerceIn(0.3f, 1f)
 }

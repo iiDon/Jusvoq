@@ -5,8 +5,9 @@ internal object ScrollReceipt {
     fun confirmed(direction: String) = "scrolled $direction"
 
     // Labels can update and accessibility nodes can reorder without any vertical movement.
-    fun vertical(direction: String, beforeY: List<Int>, afterY: List<Int>): String =
-        if (beforeY.isNotEmpty() && afterY.isNotEmpty() && beforeY.sorted() != afterY.sorted()) {
+    // [seen]: the list itself reported moving this way. Equal rows can land on the same places after a full page.
+    fun vertical(direction: String, beforeY: List<Int>, afterY: List<Int>, seen: Boolean = false): String =
+        if (seen || beforeY.isNotEmpty() && afterY.isNotEmpty() && beforeY.sorted() != afterY.sorted()) {
             confirmed(direction)
         } else {
             "swiped $direction, movement unverified. Inspect the screen before repeating."

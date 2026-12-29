@@ -36,6 +36,9 @@ open class ActionFailed(message: String) : Exception(message)
 /** Stopped for a permission prompt that may be in front. The next action must check for it again. */
 internal class PromptStop(message: String) : ActionFailed(message)
 
+/** Something is not in this page's tree, or the app cannot bring it on screen. Paging can still find it. */
+internal class NotReachable(message: String) : ActionFailed(message)
+
 /** The hands and eyes: reads the screen, takes pictures of it, taps and types. Idle outside a call. */
 class PhoneControl : AccessibilityService() {
     private val prefs by lazy { Prefs(this) }
@@ -139,6 +142,10 @@ class PhoneControl : AccessibilityService() {
         if (quietWindows) return
         epochs.onWindowEvent(event.eventType, event.packageName?.toString(), Call.access.restrictedPackage)
         if (event.packageName != packageName) lastChange = SystemClock.uptimeMillis()
+        val watch = scrollWatch
+        if (watch != null && !watch.moved && event.eventType == AccessibilityEvent.TYPE_VIEW_SCROLLED &&
+            NativeActions.moved(watch.direction, event.scrollDeltaX, event.scrollDeltaY) && event.source == watch.node
+        ) watch.moved = true
         // Debug benchmark only: when the window list first shows the demo without focus.
         val traced = lostTrace
         if (traced != null && event.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED && focusOf(traced) != Focus.TARGET) {
@@ -361,6 +368,7 @@ class PhoneControl : AccessibilityService() {
             "hold" -> press(c.target!!, confirmRisky, long = true)
             "type" -> type(c, confirmRisky)
             "scroll" -> scroll(c)
+            "set", "do" -> own(c, confirmRisky)
             "drag" -> {
                 val a = place(c.target!!)
                 val z = place(c.to!!)
@@ -488,6 +496,7 @@ class PhoneControl : AccessibilityService() {
             // NEW_TASK alone can resume the last subpage instead of the requested destination.
             val intent = Intent(target).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
             try {
+                pulse()
                 startActivity(intent)
             } catch (e: RuntimeException) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
@@ -514,6 +523,7 @@ class PhoneControl : AccessibilityService() {
             launchReturn = true
             android.util.Log.d("JusvoqLaunch", "dispatch ${SystemClock.elapsedRealtimeNanos()}")
         }
+        pulse()
         startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         // A splash window can already report the destination package while its content is still empty.
         val end = SystemClock.uptimeMillis() + 12_000
@@ -618,14 +628,18 @@ class PhoneControl : AccessibilityService() {
         if (c.text.isNotBlank()) intent.putExtra(AlarmClock.EXTRA_MESSAGE, c.text)
         if (alarm) intent.putExtra(AlarmClock.EXTRA_HOUR, (c.ms / 60).toInt()).putExtra(AlarmClock.EXTRA_MINUTES, (c.ms % 60).toInt())
         else intent.putExtra(AlarmClock.EXTRA_LENGTH, c.ms.toInt())
+        val baseline = lastChange
+        pulse()
         try { startActivity(intent) } catch (_: Exception) { throw ActionFailed("the clock app does not accept this: set it by hand in the Clock app") }
-        settle()
+        settle(baseline = baseline)
         return if (alarm) "gave the clock app an alarm for %02d:%02d".format(java.util.Locale.ROOT, c.ms / 60, c.ms % 60) else "gave the clock app a timer of ${c.ms} seconds"
     }
 
     private suspend fun openUrl(url: String): String {
         if (!Rules.urlAllowed(url)) throw ActionFailed("this kind of link is not allowed")
         val before = rootInActiveWindow?.packageName
+        val baseline = lastChange
+        pulse()
         try {
             startActivity(Intent(Intent.ACTION_VIEW, url.toUri()).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         } catch (_: Exception) {
@@ -633,13 +647,14 @@ class PhoneControl : AccessibilityService() {
         }
         val end = SystemClock.uptimeMillis() + 2500
         while (SystemClock.uptimeMillis() < end && rootInActiveWindow?.packageName == before) delay(60)
-        settle()
+        settle(baseline = baseline)
         return "opened link"
     }
 
     /** The element a target names (a visible text gets up to 3 s to appear), or null for plain X Y. */
     private suspend fun resolve(t: Target): Element? = when (t) {
         is Target.At -> null
+        is Target.Named -> named(t.text).first
         is Target.Ref -> {
             val e = reader.element(t.id) ?: throw ActionFailed("element #${t.id} is gone: look at the new screen")
             if (!e.node.refresh() || !e.node.isVisibleToUser) throw ActionFailed("element #${t.id} is no longer on screen")
@@ -650,20 +665,34 @@ class PhoneControl : AccessibilityService() {
             }
             Element(e.id, e.node, e.label, Rect().also(e.node::getBoundsInScreen), e.line)
         }
-        is Target.Named -> named(t.text)
     }
 
-    private suspend fun named(target: String): Element {
+    /** An element together with the screen it is on. A name was just looked up there, so that needs no second read. */
+    private suspend fun target(c: Command): Pair<Element, Snapshot> {
+        val t = c.target
+        if (t !is Target.Named) return (t?.let { resolve(it) } ?: throw ActionFailed("Choose an element")) to reader.read()
+        if (c.verb == "set") {
+            // The words often belong to a text beside the slider.
+            val screen = reader.read()
+            val sliders = screen.elements.filter { ScreenReader.isSlider(it.node) }
+            val i = Rules.pick(t.text, sliders.map { ScreenReader.sliderName(it.node) }) ?: throw ActionFailed("several sliders match \"${t.text}\": use #N")
+            if (i >= 0) return sliders[i] to screen
+        }
+        return named(t.text)
+    }
+
+    private suspend fun named(target: String): Pair<Element, Snapshot> {
         val start = SystemClock.uptimeMillis()
         while (true) {
             // The previous screen may still be showing, so give a better match time to appear.
             val loose = SystemClock.uptimeMillis() - start > 1500
-            val all = reader.read().elements
+            val screen = reader.read()
+            val all = screen.elements
             // Prefer things that can be pressed over plain text with the same words.
             for (group in listOf(all.filter { it.node.isClickable || it.node.isEditable }, all)) {
                 val i = Rules.pick(target, group.map { it.label }, loose)
                     ?: throw ActionFailed("several elements match \"$target\": use #N")
-                if (i >= 0) return group[i]
+                if (i >= 0) return group[i] to screen
             }
             if (SystemClock.uptimeMillis() - start > 3000) throw ActionFailed("\"$target\" is not on screen")
             delay(150)
@@ -671,22 +700,22 @@ class PhoneControl : AccessibilityService() {
     }
 
     private suspend fun press(t: Target, confirmRisky: Boolean, long: Boolean, retry: Boolean = true): String {
-        val e = resolve(t)
+        val found = if (t is Target.Named) named(t.text) else null
+        val e = found?.first ?: resolve(t)
         val p = if (e != null) Place(e.box, e.node) else place(t)
         val x = p.x.toInt()
         val y = p.y.toInt()
-        val screen = reader.read()
+        // Before reading and checking the screen: the user sees at once what is about to be pressed, and the
+        // pointer is there before the press changes the screen.
+        overlay.point(x, y)
+        val screen = found?.second ?: reader.read()
         // For X Y presses, the smallest element under the point tells us what it is.
         val under = e ?: screen.elements.filter { it.box.contains(x, y) && it.label.isNotEmpty() && !it.node.isScrollable }
             .minByOrNull { it.box.width().toLong() * it.box.height() }
         val label = under?.label.orEmpty()
-        overlay.point(x, y) // before the gate: the user sees at once what is about to be pressed
         val window = under?.node?.windowId ?: rootInActiveWindow?.windowId
-        val confirmed = gate(label, screen, x, y, confirmRisky)
-        currentCoroutineContext().ensureActive()
-        if (!Call.active || privateScreen() || (rootInActiveWindow?.packageName?.toString().orEmpty() != screen.app && reader.read().app != screen.app)) {
-            throw ActionFailed("The screen changed. Inspect it again.")
-        }
+        val said = local("Press \"${label.take(80)}\"", "الضغط على \"${label.take(80)}\"")
+        val confirmed = approve(said, listOf(label), screen, x, y, confirmRisky)
         if (under != null && !validPress(under, window, x, y, confirmed)) {
             // A settings subtitle may load between lookup and action. Resolve the unique
             // name once more, in the same window, and repeat every safety check.
@@ -747,16 +776,26 @@ class PhoneControl : AccessibilityService() {
         return reason == "valid"
     }
 
-    /** True when the user explicitly confirmed this press. */
-    private suspend fun gate(label: String, screen: Snapshot, x: Int, y: Int, confirmRisky: Boolean): Boolean {
-        val what = if (prefs.english) "Press \"${label.take(80)}\"" else "الضغط على \"${label.take(80)}\""
+    /** The gate, and then proof that the same app is still in front. True when the user explicitly confirmed. */
+    private suspend fun approve(what: String, names: List<String>, screen: Snapshot, x: Int, y: Int, confirmRisky: Boolean): Boolean {
+        val confirmed = gate(what, names, screen, x, y, confirmRisky)
+        currentCoroutineContext().ensureActive()
+        if (!Call.active || privateScreen() || (rootInActiveWindow?.packageName?.toString().orEmpty() != screen.app && reader.read().app != screen.app)) {
+            throw ActionFailed("The screen changed. Inspect it again.")
+        }
+        return confirmed
+    }
+
+    /** [names]: the element's label, then the action's own name if it has one. Any of them can make it sensitive. */
+    private suspend fun gate(what: String, names: List<String>, screen: Snapshot, x: Int, y: Int, confirmRisky: Boolean): Boolean {
+        val asks = Rules.ask(names, screen.texts)
         when {
             isController(rootInActiveWindow?.packageName) -> ask(what)
-            Rules.needsConfirm(label, screen.texts) -> ask(what)
-            Rules.isSend(label) -> if (!overlay.confirmSend(what)) throw ActionFailed("the user cancelled $what")
+            asks == Rules.Ask.CONFIRM -> ask(what)
+            asks == Rules.Ask.SEND -> if (!overlay.confirmSend(what)) throw ActionFailed("the user cancelled $what")
             // Nothing here can be checked by name, so a person decides.
             screen.hidden -> ask(local("Press on an unreadable window", "الضغط على نافذة يخفيها أندرويد (مثل طلب صلاحية)"))
-            confirmRisky && label.isEmpty() && judgeRisk?.invoke(x, y) != false ->
+            confirmRisky && names.first().isEmpty() && judgeRisk?.invoke(x, y) != false ->
                 ask(local("Press an unidentified button", "الضغط على زر غير معروف"))
             else -> return false
         }
@@ -797,18 +836,25 @@ class PhoneControl : AccessibilityService() {
             val x = e.box.centerX()
             val y = e.box.centerY()
             overlay.point(x, y)
-            beforeTouch()
-            e.node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
-            val t = generateSequence(e.node) { it.parent }.take(6).firstOrNull { it.isClickable }
-            if (t?.performAction(AccessibilityNodeInfo.ACTION_CLICK) != true) gesture(x, y, x, y, 60)
-            settle(150, 900)
+            // A field that already has the focus needs no click and no wait for one.
+            if (!e.node.isFocused) {
+                val baseline = lastChange
+                beforeTouch()
+                e.node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+                val t = generateSequence(e.node) { it.parent }.take(6).firstOrNull { it.isClickable }
+                if (t?.performAction(AccessibilityNodeInfo.ACTION_CLICK) != true) gesture(x, y, x, y, 60)
+                settle(150, 900, baseline)
+            }
         }
         val field = e?.node?.takeIf { it.isEditable && it.refresh() }
             ?: focusedField()
             ?: throw ActionFailed("no text field is focused")
+        if (c.target == null) pointAt(field)
         if (field.isPassword) ask(local("Enter a password", "كتابة كلمة مرور"))
         if (privateScreen() || !Call.active) throw ActionFailed("No active editable field")
         beforeTouch()
+        // Counts from before the text goes in, so its own change event is not waited for a second time.
+        val baseline = lastChange
         val text = c.text
         val args = Bundle().apply {
             putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
@@ -818,78 +864,250 @@ class PhoneControl : AccessibilityService() {
             val ic = inputMethod?.currentInputConnection ?: throw ActionFailed("this field does not accept text")
             ic.commitText(text, 1, null)
         }
+        var entered: Long? = null
         if (c.enter) {
-            settle(150, 700)
+            settle(150, 700, baseline)
             approveEnter()
             if (!field.refresh() || !field.isFocused) throw ActionFailed("Focus changed; Enter cancelled")
+            entered = lastChange
             if (!field.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)) {
                 throw ActionFailed("typed, but enter did not work: press the on-screen button")
             }
         }
-        settle()
+        settle(baseline = entered ?: baseline)
         return if (field.isPassword) "typed the password" else "typed \"${text.take(60)}\""
     }
 
+    /** The app's own list of actions decides, so the name and the element are both checked like a press. */
+    private suspend fun own(c: Command, confirmRisky: Boolean): String {
+        val (e, screen) = target(c)
+        val node = e.node
+        val full = if (c.verb == "set") ScreenReader.sliderName(node) else e.label
+        val name = full.take(60)
+        val x = e.box.centerX()
+        val y = e.box.centerY()
+        val action = actionFor(c, node)
+        val slider = c.verb == "set"
+        if (!slider) overlay.point(x, y) // a slider's pointer slides along it instead
+        val said = when {
+            slider -> local("Set \"${full.take(80)}\" to ${c.text}%", "ضبط \"${full.take(80)}\" على ${c.text}%")
+            else -> local("\"${action.label.take(80)}\" on \"${full.take(80)}\"", "\"${action.label.take(80)}\" على \"${full.take(80)}\"")
+        }
+        val names = if (slider) listOf(full) else listOf(e.label, action.label, c.text)
+        val confirmed = approve(said, names, screen, x, y, confirmRisky)
+        if (!validPress(e, node.windowId, x, y, confirmed)) {
+            throw ActionFailed(if (confirmed) "Confirmed target changed. Cancelled. Do not retry." else "The element changed. Inspect it again.")
+        }
+        // The check above refreshed the element. What it offers now must still be what was approved.
+        if (actionFor(c, node) != action || slider && ScreenReader.sliderName(node) != full) throw ActionFailed("The element's actions changed. Inspect it again.")
+        val range = node.rangeInfo
+        val from = range?.current
+        val args = if (range == null || !slider) null else Bundle().apply {
+            val whole = range.type == AccessibilityNodeInfo.RangeInfo.RANGE_TYPE_INT
+            putFloat(AccessibilityNodeInfo.ACTION_ARGUMENT_PROGRESS_VALUE, NativeActions.value(c.text.toInt(), range.min, range.max, whole))
+        }
+        val baseline = lastChange
+        beforeAction()
+        if (args != null) slide(e.box, NativeActions.percent(range!!.current, range.min, range.max), c.text.toInt())
+        if (!node.performAction(action.id, args)) {
+            throw ActionFailed(if (confirmed) "Confirmed action failed. Do not retry." else "The app refused it. Inspect the screen.")
+        }
+        settle(baseline = baseline)
+        if (args == null) return "did \"${action.label.take(40)}\" on \"$name\""
+        val now = node.takeIf { it.refresh() }?.rangeInfo ?: return "asked to set \"$name\" to ${c.text}%, result unverified. Inspect the screen."
+        val got = NativeActions.percent(now.current, now.min, now.max)
+        if (now.current == from && kotlin.math.abs(got - c.text.toInt()) > 10) throw ActionFailed("the slider did not move: it is still at $got%")
+        return "set \"$name\" to $got%" // some sliders only have a few steps
+    }
+
+    private fun actionFor(c: Command, node: AccessibilityNodeInfo): NodeAction {
+        if (node.isPassword || node.packageName == packageName) throw ActionFailed("Not allowed on this element")
+        if (c.verb == "set") {
+            if (!ScreenReader.isSlider(node)) throw ActionFailed("Not a slider. Inspect the screen.")
+            return NodeAction(android.R.id.accessibilityActionSetProgress, "")
+        }
+        val found = NativeActions.choose(c.text, ScreenReader.actions(node))
+            ?: throw ActionFailed("this element has no single action \"${c.text.take(40)}\": use a name listed after \"can\"")
+        // The app may give a plain action its own words, for example "Delete" for dismiss.
+        return if (found.label.isBlank()) found.copy(label = c.text) else found
+    }
+
+    /** The pointer moves along a slider from the old value to the new one. Sliders follow the reading direction. */
+    private fun slide(box: Rect, from: Int, to: Int) {
+        fun along(percent: Int): Pair<Int, Int> = when {
+            box.height() > box.width() -> box.centerX() to box.bottom - box.height() * percent / 100
+            rtl -> box.right - box.width() * percent / 100 to box.centerY()
+            else -> box.left + box.width() * percent / 100 to box.centerY()
+        }
+        val (x1, y1) = along(from)
+        val (x2, y2) = along(to)
+        overlay.drag(x1, y1, x2, y2, SLIDE_MS)
+    }
+
+    private val rtl get() = resources.configuration.layoutDirection == android.view.View.LAYOUT_DIRECTION_RTL
+
+    /** The last look before one of Android's own actions, the same as before a touch. */
+    private suspend fun beforeAction() {
+        beforeTouch()
+        currentCoroutineContext().ensureActive()
+        if (!Call.active || Call.access.readOnly || prefs.guide || privateScreen()) throw ActionFailed("Action cancelled")
+    }
+
+    /** Brings something the page already holds onto the screen, in one step instead of page by page. */
+    private suspend fun reveal(t: Target): String {
+        val e = when (t) {
+            is Target.Named -> {
+                val seen = reader.read()
+                if (seen.hidden) throw ActionFailed("Screen unavailable")
+                if (seen.elements.any { Rules.norm(it.label.substringBefore(" · ")) == Rules.norm(t.text) }) return "\"${t.text.take(60)}\" is already on screen"
+                reader.offScreen(t.text) ?: throw NotReachable("\"${t.text.take(60)}\" is not elsewhere in this page: scroll or use find")
+            }
+            is Target.Ref -> reader.element(t.id)?.takeIf { it.node.refresh() && ScreenReader.elementLabel(it.node) == it.label }
+                ?: throw ActionFailed("element #${t.id} is gone: look at the new screen")
+            is Target.At -> throw ActionFailed("scroll to needs an element")
+        }
+        val node = e.node
+        if (node.packageName == packageName || !ScreenReader.lists(node, android.R.id.accessibilityActionShowOnScreen)) {
+            throw NotReachable("this element cannot be brought on screen: scroll instead")
+        }
+        val baseline = lastChange
+        beforeAction()
+        node.performAction(android.R.id.accessibilityActionShowOnScreen)
+        settle(SCROLL_QUIET, baseline = baseline)
+        if (!node.refresh() || !node.isVisibleToUser || ScreenReader.elementLabel(node) != e.label) {
+            throw NotReachable("it could not be brought on screen: scroll instead")
+        }
+        val box = Rect().also(node::getBoundsInScreen)
+        // Moves there without the ripple of a tap: nothing was pressed.
+        overlay.drag(box.centerX(), box.centerY(), box.centerX(), box.centerY(), SLIDE_MS)
+        return "scrolled to \"${e.label.take(60)}\""
+    }
+
+    /** What a scroll is meant for. Without [node] only a swipe can move it. [finger]: where that swipe goes. */
+    private class ScrollArea(val box: Rect, val node: AccessibilityNodeInfo?, val finger: Rect = box)
+
+    /** Listens for the list's own report that it moved, only while a scroll runs. */
+    private class ScrollWatch(val node: AccessibilityNodeInfo, val direction: String) {
+        @Volatile var moved = false
+    }
+
+    @Volatile private var scrollWatch: ScrollWatch? = null
+
     /** Moves a list and reports what really happened, so the model never believes in a scroll that did nothing. */
     private suspend fun scroll(c: Command): String {
-        val (w, h) = screenSize()
+        if (c.text == "to") return reveal(c.target!!)
         val dir = c.text
         val flat = dir == "left" || dir == "right"
         val before = reader.read()
-        val box = listFor(c.target, flat, before) ?: Rect(0, h / 5, w, h * 4 / 5)
-        val cx = box.centerX()
-        val cy = box.centerY()
-        // Sideways a little shorter and slower: a fling would jump over items nobody has seen yet.
-        val dx = (box.width() * 0.32).toInt()
-        val dy = (box.height() * 0.38).toInt()
-        if ((if (flat) dx else dy) <= android.view.ViewConfiguration.get(this).scaledTouchSlop) {
-            throw ActionFailed("Scroll target too small. Use the containing list.")
-        }
-        // The direction names the side whose hidden things appear, so the finger moves the other way.
-        val baseline = lastChange
-        when (dir) {
-            "down" -> gesture(cx, cy + dy, cx, cy - dy, 260)
-            "up" -> gesture(cx, cy - dy, cx, cy + dy, 260)
-            "right" -> gesture(cx + dx, cy, cx - dx, cy, 420)
-            else -> gesture(cx - dx, cy, cx + dx, cy, 420)
-        }
-        settle(baseline = baseline)
+        val area = listFor(c.target, flat, before) ?: middle(before, dir)
+        val box = area.box
+        val watch = area.node?.let { ScrollWatch(it, dir) }
         fun inside(s: Snapshot) = s.elements.filter { !it.node.isScrollable && it.label.isNotEmpty() && box.contains(it.box.centerX(), it.box.centerY()) }
         val old = inside(before)
-        val new = inside(reader.read())
         val previous = old.map { it.label to it.box }
-        val current = new.map { it.label to it.box }
-        if (previous.isNotEmpty() && previous == current) {
-            throw ActionFailed("nothing moved: there is nothing more on the $dir side here. Try the opposite direction, or scroll another list with its #N")
+        scrollWatch = watch
+        try {
+            // The list's own action first. An app can accept it and do nothing, and then a swipe gets its turn.
+            for (native in listOf(true, false)) {
+                val baseline = lastChange
+                if (native) {
+                    if (!scrollNatively(area, dir)) continue
+                    settle(SCROLL_QUIET, baseline = baseline)
+                } else {
+                    swipe(area.finger, dir)
+                    settle(baseline = baseline)
+                }
+                val new = inside(reader.read())
+                val moved = watch?.moved == true
+                if (!moved && previous.isNotEmpty() && previous == new.map { it.label to it.box }) continue
+                if (!flat) return ScrollReceipt.vertical(dir, old.map { it.box.centerY() }, new.map { it.box.centerY() }, moved)
+                return "scrolled $dir; the list now shows: " + new.map { it.label.substringBefore(" · ").take(30) }.distinct().take(8).joinToString(", ")
+            }
+        } finally {
+            scrollWatch = null
         }
-        if (!flat) return ScrollReceipt.vertical(dir, old.map { it.box.centerY() }, new.map { it.box.centerY() })
-        return "scrolled $dir; the list now shows: " + new.map { it.label.substringBefore(" · ").take(30) }.distinct().take(8).joinToString(", ")
+        throw ActionFailed("nothing moved: there is nothing more on the $dir side here. Try the opposite direction, or scroll another list with its #N")
+    }
+
+    /** False when the list offers no action for this direction or refuses it, so nothing has moved yet. */
+    private suspend fun scrollNatively(area: ScrollArea, dir: String): Boolean {
+        val node = area.node ?: return false
+        if (!node.refresh() || !node.isVisibleToUser) return false
+        val action = NativeActions.scroll(dir, node.actionList.map { it.id }) ?: return false
+        // One page at most, never a fling: every item is in view before or after it. Where the list can
+        // move by a part of its size, sideways keeps the overlap a swipe has.
+        val args = if (Build.VERSION.SDK_INT >= 35 && (dir == "left" || dir == "right") && node.isGranularScrollingSupported) {
+            Bundle().apply { putFloat(AccessibilityNodeInfo.ACTION_ARGUMENT_SCROLL_AMOUNT_FLOAT, 0.64f) }
+        } else null
+        beforeAction()
+        val (from, to) = stroke(area.box, dir, 0.2f)
+        overlay.drag(from.first, from.second, to.first, to.second, SLIDE_MS)
+        return node.performAction(action, args)
+    }
+
+    /** The direction names the side whose hidden things appear, so the content and the finger move the other way. */
+    private fun stroke(box: Rect, dir: String, share: Float): Pair<Pair<Int, Int>, Pair<Int, Int>> {
+        val cx = box.centerX()
+        val cy = box.centerY()
+        val dx = (box.width() * share).toInt()
+        val dy = (box.height() * share).toInt()
+        return when (dir) {
+            "down" -> (cx to cy + dy) to (cx to cy - dy)
+            "up" -> (cx to cy - dy) to (cx to cy + dy)
+            "right" -> (cx + dx to cy) to (cx - dx to cy)
+            else -> (cx - dx to cy) to (cx + dx to cy)
+        }
+    }
+
+    private suspend fun swipe(box: Rect, dir: String) {
+        val flat = dir == "left" || dir == "right"
+        // Sideways a little shorter and slower: a fling would jump over items nobody has seen yet.
+        val share = if (flat) 0.32f else 0.38f
+        if (((if (flat) box.width() else box.height()) * share).toInt() <= android.view.ViewConfiguration.get(this).scaledTouchSlop) {
+            throw ActionFailed("Scroll target too small. Use the containing list.")
+        }
+        val (from, to) = stroke(box, dir, share)
+        gesture(from.first, from.second, to.first, to.second, if (flat) 420 else 260)
+    }
+
+    /** Without a named list, the one a swipe through the middle of the screen would move. */
+    private fun middle(now: Snapshot, dir: String): ScrollArea {
+        val (w, h) = screenSize()
+        val rest = ScrollArea(Rect(0, h / 5, w, h * 4 / 5), null)
+        if (dir == "left" || dir == "right") return rest
+        val front = rootInActiveWindow?.windowId ?: return rest
+        val list = now.elements.filter {
+            it.node.isScrollable && it.node.windowId == front && it.box.contains(w / 2, h / 2) && !ScreenReader.sideways(it.node) &&
+                NativeActions.scroll(dir, it.node.actionList.map { a -> a.id }) != null
+        }.minByOrNull { it.box.width().toLong() * it.box.height() } ?: return rest
+        return ScrollArea(list.box, list.node, rest.box)
     }
 
     /** The list a scroll is meant for: the named one, the one around the named item, or the only sideways one. */
-    private suspend fun listFor(t: Target?, flat: Boolean, now: Snapshot): Rect? {
+    private suspend fun listFor(t: Target?, flat: Boolean, now: Snapshot): ScrollArea? {
         if (t != null) {
             val p = place(t)
             var n = p.node
             while (n != null) {
-                if (n.isScrollable && ScreenReader.sideways(n) == flat) return Rect().also(n::getBoundsInScreen)
+                if (n.isScrollable && ScreenReader.sideways(n) == flat) return ScrollArea(Rect().also(n::getBoundsInScreen), n)
                 n = n.parent
             }
             val x = p.box.centerX()
             val y = p.box.centerY()
             now.elements.filter { it.node.isScrollable && ScreenReader.sideways(it.node) == flat && it.box.contains(x, y) }
-                .minByOrNull { it.box.width().toLong() * it.box.height() }?.let { return it.box }
-            return p.box.takeIf { !it.isEmpty }
+                .minByOrNull { it.box.width().toLong() * it.box.height() }?.let { return ScrollArea(it.box, it.node) }
+            return p.box.takeIf { !it.isEmpty }?.let { ScrollArea(it, null) }
         }
         if (!flat) return null
         val rows = now.elements.filter { it.node.isScrollable && ScreenReader.sideways(it.node) }
         if (rows.size > 1) throw ActionFailed("several lists move sideways, say which: " + rows.take(5).joinToString("; ") { it.line })
-        return rows.firstOrNull()?.box
+        return rows.firstOrNull()?.let { ScrollArea(it.box, it.node) }
     }
 
     // Back can finish before Android publishes the next root. Probe only for readiness:
     // the destination can legitimately keep the same window (a fragment or a closed IME).
-    private suspend fun awaitBackRoot(session: SessionAccess, origin: Int?) {
+    // [sent]: when Back went out. [before]: the screen's fingerprint then.
+    private suspend fun awaitBackRoot(session: SessionAccess, origin: Int?, sent: Long, before: Int?) {
         val started = SystemClock.uptimeMillis()
         val deadline = started + 1_200L
         var pause = 40L
@@ -904,7 +1122,10 @@ class PhoneControl : AccessibilityService() {
                 if (root.isPassword) return
                 val ready = root.isVisibleToUser && (root.childCount > 0 ||
                     !root.text.isNullOrBlank() || !root.contentDescription.isNullOrBlank())
-                if (ready && (root.windowId != origin || SystemClock.uptimeMillis() - started >= 400L)) return
+                val now = SystemClock.uptimeMillis()
+                if (ready && (root.windowId != origin || now - started >= 400L)) return
+                // The same window already shows something else, so the grace period can count from Back itself.
+                if (ready && before != null && now - sent >= 400L && reader.fingerprint().let { it != null && it != before }) return
             }
             val remaining = deadline - SystemClock.uptimeMillis()
             if (remaining <= 0L) return
@@ -917,13 +1138,24 @@ class PhoneControl : AccessibilityService() {
         val session = Call.access
         val audio = getSystemService(AudioManager::class.java)
         val origin = if (k == "back") rootInActiveWindow?.windowId else null
+        val before = if (k == "back") reader.fingerprint() else null
         val baseline = lastChange
+        val sent = SystemClock.uptimeMillis()
+        when (k) {
+            "screenshot" -> Unit // it would be in the picture
+            "enter" -> findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.let(::pointAt)
+            else -> pulse()
+        }
         val ok = when (k) {
             "back" -> performGlobalAction(GLOBAL_ACTION_BACK)
             "home" -> performGlobalAction(GLOBAL_ACTION_HOME)
             "recents" -> performGlobalAction(GLOBAL_ACTION_RECENTS)
             "notifications" -> performGlobalAction(GLOBAL_ACTION_NOTIFICATIONS)
             "quick_settings" -> performGlobalAction(GLOBAL_ACTION_QUICK_SETTINGS)
+            "close_shade" -> {
+                if (Build.VERSION.SDK_INT < 31) throw ActionFailed("this Android version cannot do that: press back closes an open shade")
+                performGlobalAction(GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE)
+            }
             "power_menu" -> performGlobalAction(GLOBAL_ACTION_POWER_DIALOG)
             "lock" -> performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN)
             "screenshot" -> performGlobalAction(GLOBAL_ACTION_TAKE_SCREENSHOT)
@@ -935,8 +1167,16 @@ class PhoneControl : AccessibilityService() {
         }
         if (!ok) throw ActionFailed("key $k did not work")
         if (k != "volume_up" && k != "volume_down") settle(baseline = baseline)
-        if (k == "back") awaitBackRoot(session, origin)
+        if (k == "back") awaitBackRoot(session, origin, sent, before)
         return "pressed $k"
+    }
+
+    /** Shows that something is happening that has no place on the screen. */
+    private fun pulse() = overlay.point(Pointer.NOWHERE, Pointer.NOWHERE)
+
+    private fun pointAt(node: AccessibilityNodeInfo) {
+        val box = Rect().also(node::getBoundsInScreen)
+        if (!box.isEmpty) overlay.point(box.centerX(), box.centerY())
     }
 
     /** Our own touches must not look like the user taking over. */
@@ -977,6 +1217,9 @@ class PhoneControl : AccessibilityService() {
     companion object {
         /** Shapes that mark an element, as opposed to free drawing. */
         private val POINTING = setOf("box", "ellipse", "circle", "arrow", "step", "label")
+        private const val SLIDE_MS = 260L
+        // Lists report a movement about every 100 ms, so a shorter silence already means that they stopped.
+        private const val SCROLL_QUIET = 180L
         private const val PROMPT_START = "Permission request pending."
         private const val PROMPT_PENDING = "$PROMPT_START Ask the user to respond, then inspect the screen."
         private const val HIDDEN_ADVICE = "Android hides the window in front from Jusvoq, " +

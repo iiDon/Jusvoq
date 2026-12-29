@@ -282,6 +282,8 @@ internal class Agent(
                 i == null -> return failed("Several items match. Use a fresh #N or ask which item.")
                     .put("screen", shown.describe())
                 i >= 0 -> candidates[i]
+                // The page may already hold it below or above: go straight there instead of paging.
+                page == 0 && row == null && !guide && reveal(target) -> continue
                 exact || !visionEnabled -> null
                 // A name in a long list is resolved locally. Avoid a network round trip per page.
                 !visual && candidates.any { it.label.isNotBlank() } && !guide && (row != null || page > 0) -> null
@@ -354,6 +356,13 @@ internal class Agent(
         val rows = latest.elements.filter { it.node.isScrollable && ScreenReader.sideways(it.node) }
         if (rows.isNotEmpty() && !guide) out.put("not_searched", "these lists move sideways; call find again with list: " + rows.take(4).joinToString("; ") { it.line })
         return out.put("searched", if (guide) "this screen only" else "current page, up to 6 downward scrolls")
+    }
+
+    private suspend fun reveal(target: String): Boolean = try {
+        execute(Command("scroll", Target.Named(target), text = "to"))
+        true
+    } catch (_: NotReachable) {
+        false
     }
 
     private suspend fun check(question: String): JSONObject {
