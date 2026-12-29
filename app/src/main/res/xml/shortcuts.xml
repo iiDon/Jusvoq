@@ -1,0 +1,13 @@
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- The package cannot come from the build here, so src/debug has a copy with the debug package. -->
+    <shortcut
+        android:shortcutId="talk"
+        android:enabled="true"
+        android:icon="@mipmap/ic_talk"
+        android:shortcutShortLabel="@string/start_talking">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="app.jusvoq.android"
+            android:targetClass="app.jusvoq.android.StartActivity" />
+    </shortcut>
+</shortcuts>
