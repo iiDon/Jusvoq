@@ -96,6 +96,17 @@ async def split_boundary(ask, open_settings):
     await open_settings()
 
 
+async def end_while_switching(end, observe, switch):
+    """The app hangs up 400 ms after end_call, and a cold emulator needs longer than that to change
+    apps after the screen reply. So the switch starts with the end request, not after the reply."""
+    await end()
+    switching = asyncio.create_task(asyncio.to_thread(switch))
+    try:
+        return await observe()
+    finally:
+        await switching
+
+
 async def exercise(ws, mode, resumed=False):
     setup = json.loads(await ws.recv())["setup"]
     tools = setup["tools"][0]["functionDeclarations"]
@@ -140,10 +151,11 @@ async def exercise(ws, mode, resumed=False):
         await ws.wait_closed()
 
     async def switch_during_hang_up():
-        await ws.send('{"toolCall":{"functionCalls":[{"id":"pending","name":"end_call","args":{}}]}}')
+        end = '{"toolCall":{"functionCalls":[{"id":"pending","name":"end_call","args":{}}]}}'
+        seen = await end_while_switching(lambda: ws.send(end), lambda: ask("screen"), lambda: adb(
+            "shell", "am", "start", "-W", "-n", "app.jusvoq.fixture/app.jusvoq.fixture.SideTest"))
         # A later request on the same socket confirms that the end request was processed.
-        assert "Network & internet" in (await ask("screen")).get("screen", "")
-        adb("shell", "am", "start", "-W", "-n", "app.jusvoq.fixture/app.jusvoq.fixture.SideTest")
+        assert "Network & internet" in seen.get("screen", "")
         await asyncio.sleep(1)
         focus = adb("shell", "dumpsys", "window").split(b"mCurrentFocus=")[-1][:180]
         assert b"app.jusvoq.fixture" in focus
