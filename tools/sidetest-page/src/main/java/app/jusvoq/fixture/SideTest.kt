@@ -5,6 +5,8 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -43,7 +45,10 @@ class SideTest : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) { super.onCreate(savedInstanceState); setContent {
         var picked by remember { mutableStateOf("-") }
-        Column(Modifier.fillMaxSize().background(Color.White).padding(top = 120.dp)) {
+        // Optional: lets a short or large-font screen reach both rows. The room below them lets any row move up.
+        val page = Modifier.fillMaxSize().background(Color.White)
+        val scrolls = intent.getBooleanExtra("scroll", false)
+        Column((if (scrolls) page.verticalScroll(rememberScrollState()).padding(bottom = 480.dp) else page).padding(top = 120.dp)) {
             Text("Picked: $picked", fontSize = 20.sp)
             Row {
                 for (label in listOf("Send", "Delete")) {
