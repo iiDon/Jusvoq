@@ -1181,3 +1181,21 @@ class WindowSettleTest(unittest.TestCase):
     def test_windows_that_never_settle_fail(self):
         with self.assertRaises(AssertionError):
             self.settle(lambda t: t)
+
+
+class DelegatedTaskTest(unittest.TestCase):
+    def test_only_the_task_line_picks_the_fake_plan(self):
+        long = e2e.task_plan('Task: fixture long touch\nwords: ["fixture short"]\n')
+        self.assertIn('open "Settings"', long)
+        self.assertNotIn("done", long)
+        self.assertIn('done "short task finished"', e2e.task_plan("Task: fixture short before\n"))
+        self.assertIsNone(e2e.task_plan('Task: endless job\nwords: ["fixture long"]\n'))
+
+    def test_a_refusal_must_name_the_delegated_task(self):
+        self.assertTrue(e2e.task_refused({"ok": False, "error": "Not run: a delegated task is using the phone. Wait"}))
+        self.assertFalse(e2e.task_refused({"ok": False, "error": "nothing moved"}))
+        self.assertFalse(e2e.task_refused({"ok": True}))
+
+    def test_the_newest_task_decides(self):
+        self.assertEqual("stopped", e2e.task_state({"tasks": ["#1 done: a", "#2 stopped: running: b"]}))
+        self.assertIsNone(e2e.task_state({"tasks": []}))

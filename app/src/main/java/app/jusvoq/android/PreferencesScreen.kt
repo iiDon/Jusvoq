@@ -711,10 +711,13 @@ private fun ReplyPicker(selected: Reply, choose: (Reply) -> Unit) {
 @Composable
 private fun LongTasksPicker(p: Prefs, signedIn: Boolean, profile: Profile, change: (Profile) -> Unit) {
     val onPlan = profile.longTasks == LongTasks.ChatGpt
-    Note(tr("Gemini stays the voice of the call and does short steps itself. Choose who plans tasks with several steps.",
-        "يبقى Gemini صوت المكالمة وينفّذ الخطوات القصيرة بنفسه. اختر من يخطط للمهام متعددة الخطوات."))
+    val choice = signedIn || onPlan
+    Note(tr("Gemini stays the voice of the call and does short steps itself.", "يبقى Gemini صوت المكالمة وينفّذ الخطوات القصيرة بنفسه.") + " " +
+        if (choice) tr("Choose who plans tasks with several steps.", "اختر من يخطط للمهام متعددة الخطوات.")
+        else tr("It also plans tasks with several steps. Sign in to let your ChatGPT plan do that instead.",
+            "وهو يخطط أيضًا للمهام متعددة الخطوات. سجّل الدخول إذا تبي اشتراكك في ChatGPT يتولاها بدله."))
     // A saved choice stays visible after signing out, so it can be changed back.
-    if (signedIn || onPlan) Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    if (choice) Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Choice("Gemini", tr("Default", "الافتراضي"), !onPlan) { change(profile.copy(longTasks = LongTasks.Gemini)) }
         Choice(tr("Your ChatGPT plan", "اشتراكك في ChatGPT"), tr("Counts toward your plan or credits.", "يُحسب من اشتراكك أو رصيدك."), onPlan) {
             if (signedIn) change(profile.copy(longTasks = LongTasks.ChatGpt))
