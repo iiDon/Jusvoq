@@ -41,14 +41,16 @@ internal object ResponsesApi {
     /**
      * [payload] is the app's one transcript format. Only fields a ChatGPT plan request accepts are written.
      * [search] adds OpenAI's web search beside the phone tools, never to a request without them.
+     * An [APPEND_ONLY] payload carries its rules in a first developer message: from GPT-6.2 on, top-level instructions
+     * are read after the input and never cached (developers.openai.com/api/docs/guides/prompt-caching).
      */
     fun encode(
         payload: JSONObject, model: String, vision: Boolean, reasoning: Boolean = reasons(model), search: Boolean = false,
     ): JSONObject {
         val input = JSONArray()
-        val body = JSONObject().put("model", model).put("store", false).put("stream", true)
-            .put("instructions", payload.getJSONObject("systemInstruction").getJSONArray("parts").getJSONObject(0).getString("text"))
-            .put("input", input)
+        val rules = payload.getJSONObject("systemInstruction").getJSONArray("parts").getJSONObject(0).getString("text")
+        val body = JSONObject().put("model", model).put("store", false).put("stream", true).put("input", input)
+        if (payload.optBoolean(APPEND_ONLY)) input.put(developer(rules)) else body.put("instructions", rules)
         if (reasoning) {
             val level = payload.optJSONObject("generationConfig")?.optJSONObject("thinkingConfig")?.optString("thinkingLevel")
             body.put("reasoning", JSONObject().put("effort", if (level == "medium") "medium" else "low"))
@@ -69,10 +71,15 @@ internal object ResponsesApi {
             if (search) body.getJSONArray("tools").put(WebSearch.tool())
         }
         for (turn in payload.getJSONArray("contents").objects()) {
+            turn.optString(APP_LINE).takeIf { it.isNotEmpty() }?.let { input.put(developer(it)) }
             if (turn.getString("role") == "model") model(turn, input) else user(turn, vision, input)
         }
         return body
     }
+
+    /** For the rules, with their framed context data, and the time. Never for a request, a screen or a tool result. */
+    private fun developer(text: String) = JSONObject().put("type", "message").put("role", "developer")
+        .put("content", JSONArray().put(JSONObject().put("type", "input_text").put("text", text)))
 
     fun declared(payload: JSONObject): List<JSONObject> =
         payload.optJSONArray("tools")?.optJSONObject(0)?.optJSONArray("functionDeclarations")?.objects().orEmpty()

@@ -28,6 +28,9 @@ internal class PlannerProvider(
     private val responses = provider == "openai" && endpoint.trim().trimEnd('/') == Prefs.defaultEndpoint("openai") &&
         ResponsesApi.required(model)
 
+    /** See [ChatModel.keepsScreens]. */
+    val keepsScreens get() = responses
+
     // These always think first, and that counts toward the output limit.
     private val thinks = claude && THINKING.containsMatchIn(model)
 

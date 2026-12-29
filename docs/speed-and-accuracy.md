@@ -106,6 +106,36 @@ Run `python tools/e2e.py --bench-planner` on a disposable English API 37 emulato
 
 The host timer measures tool request through tool response or matching task completion, then an independent screen check for **Battery usage**. Total time includes both intervals. Each successful direct attempt requires zero HTTP requests and each delegated attempt requires one. Failed verifications and unexpected request counts fail the run and are excluded from percentiles. Missing completion evidence, reconnects or process changes invalidate the run. The direct tool still collects its own screen response. Neither route measures speech recognition, a real provider or physical display latency.
 
+## Repeat the request, then add to it
+
+The ChatGPT plan stores nothing between requests, so every step sends everything again. OpenAI can skip what it has already read, but only up to the first change. From GPT-5.6 on it looks for a match at the end of an earlier message, so in practice the next request must repeat the last one whole and add to its end. See the official [prompt caching guide](https://developers.openai.com/api/docs/guides/prompt-caching).
+
+On the Responses API (the ChatGPT plan, and GPT-6 with an API key) a chat request is ordered like this:
+
+1. Tools, then one developer message with the rules, the app list and memory. The top-level `instructions` field is not used, because from GPT-6.2 on it is read after the input and never cached.
+2. The conversation of this call.
+3. The time, as a developer message written by the app, once per user request. A user's request, a screen or a tool result never gets that role. Memory and app names stay framed as data, never instructions.
+4. The user's words with the screen and its picture, then each step's calls, results and new picture.
+
+Up to three screens stay in place, then all old ones are dropped together. The instructions say that only the newest shows the phone now, and the existing checks on element numbers still run before every press. Old labels are also dropped when the newest result has no screen of its own, and old pictures when a new screenshot is missing. Private sessions and all other providers still send only the newest screen. For them the time moved to the end of the instructions.
+
+`RequestPrefixBenchmark` runs the real chat, request builder and HTTP client against a local fake server. The screens and the 75 kB pictures are synthetic. One user request takes six model requests, and a second one takes two.
+
+| Request | Sent before | Sent after | Unchanged text before | Unchanged text after | Repeats the last request whole, before / after | Local time before / after |
+| --- | ---: | ---: | ---: | ---: | --- | ---: |
+| 1, step 2 | 116 kB | 218 kB | 3,315 of 15,225 | 15,242 of 17,893 | no / yes | 5.2 / 10.1 ms |
+| 1, step 3 | 116 kB | 321 kB | 3,563 of 15,610 | 17,893 of 20,580 | no / yes | 6.1 / 13.8 ms |
+| 1, step 4 (old screens dropped) | 116 kB | 117 kB | 3,912 of 15,967 | 13,111 of 16,506 | no / no | 6.2 / 6.5 ms |
+| 1, step 5 | 117 kB | 219 kB | 4,261 of 16,319 | 16,506 of 19,204 | no / yes | 6.3 / 10.4 ms |
+| 1, step 6 | 117 kB | 322 kB | 4,611 of 16,669 | 19,204 of 21,902 | no / yes | 6.1 / 14.1 ms |
+| Next user request | 115 kB | 116 kB | 3,319 of 15,176 | 12,884 of 15,695 | no / no | 6.2 / 6.8 ms |
+
+These rows are for `gpt-6.2-sol`. Text is in characters, without pictures. For `gpt-6.1-terra` the unchanged text before was longer (12,612 of 15,225 at step 2), but no request repeated the last one whole either. Local time runs from the tool result to the request reaching the fake server, on a PC, with a picture that is already encoded.
+
+**Provider time was not measured.** The table shows what can be reused, not that it was or how much time it saves. The price is upload: a request carries up to two more pictures, about 200 kB here. On a slow uplink that can cost more than the reuse saves, so compare both on a phone. The first request after a drop and the first of a new user request share a long start with the one before, but on GPT-5.6 and later they may still be read in full. An explicit cache breakpoint could fix that, but the plan's documentation does not say that it is accepted, so none is sent.
+
+Run it with `./gradlew testDebugUnitTest --tests '*RequestPrefixBenchmark' -i`. `RequestPrefixTest` fails if a step stops repeating the last request.
+
 ## Next measurements
 
 - [#75](https://github.com/iiDon/Jusvoq/issues/75) Record final input, dispatch, first visible change and verified completion on the same monotonic clock. Report device and build, cold and warm runs separately, p50, p95, sample count and failures. A dispatch log alone cannot establish visible latency.

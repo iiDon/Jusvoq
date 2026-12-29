@@ -200,16 +200,52 @@ internal suspend fun geminiStream(
  */
 internal const val MAX_OUTPUT_TOKENS = 16_384
 
+/** Marks a payload whose past must stay as it was sent. Only [ResponsesApi] reads it. */
+internal const val APPEND_ONLY = "append_only"
+
+/** The app's own line before a user turn of such a payload. */
+internal const val APP_LINE = "app_line"
+
+/**
+ * How many screens one request keeps before they are all dropped together. Each one is another picture to upload.
+ * [ScreenReader] knows the numbers of the last three screens, so an older number would only be refused.
+ */
+internal const val KEPT_SCREENS = 3
+
+private fun Turn.hasScreen(): Boolean {
+    val parts = content.optJSONArray("parts") ?: JSONArray()
+    return observation != null || (0 until parts.length()).any {
+        parts.getJSONObject(it).optJSONObject("functionResponse")?.optJSONObject("response")?.has("screen") == true
+    }
+}
+
+/**
+ * The first turn that still shows its screen. It moves once in [KEPT_SCREENS] screens, not with every step.
+ * A last turn without a screen of its own keeps none, or an old one would pass for the current one.
+ */
+private fun firstKept(turns: List<Turn>): Int {
+    if (turns.lastOrNull()?.hasScreen() != true) return turns.lastIndex
+    val screens = turns.indices.filter { turns[it].hasScreen() }
+    return screens[(screens.size - 1) / KEPT_SCREENS * KEPT_SCREENS]
+}
+
+/**
+ * The app's one transcript format. Normally only the last turn shows a screen. With [append] a request repeats the one
+ * before it and adds to the end, because a provider's prompt cache ends at the first change. Never for a private session.
+ */
 internal fun geminiRequest(
     system: String, turns: List<Turn>, tools: JSONArray, jpeg: String?, model: String, vision: Boolean, medium: Boolean,
+    append: Boolean = false,
 ): String {
     val contents = JSONArray()
+    val from = if (append) firstKept(turns) else turns.lastIndex
+    val now = turns.lastOrNull { it.now != null }?.now
     turns.forEachIndexed { i, t ->
         val c = JSONObject(t.content.toString())
         val parts = c.optJSONArray("parts") ?: return@forEachIndexed
         for (k in 0 until parts.length()) {
             val p = parts.getJSONObject(k)
-            if (i < turns.lastIndex) p.optJSONObject("functionResponse")?.optJSONObject("response")?.let {
+            if (i < from) p.optJSONObject("functionResponse")?.optJSONObject("response")?.let {
                 if (it.has("screen")) it.put("screen", "(old screen, gone)")
             }
             // A signature belongs to the model that wrote it; another model gets the documented stand-in.
@@ -218,17 +254,23 @@ internal fun geminiRequest(
         // Keep screen labels separate from literal user text, even when a user
         // types a string that resembles the observation prefix.
         if (t.observation != null) {
-            if (i == turns.lastIndex) parts.put(JSONObject().put("text", t.observation))
+            if (i >= from) parts.put(JSONObject().put("text", t.observation))
             else if (parts.length() == 0) parts.put(JSONObject().put("text", "(old screen, gone)"))
         }
-        if (i == turns.lastIndex && vision && jpeg != null) {
-            parts.put(JSONObject().put("text", "[picture of the screen now]"))
-            parts.put(JSONObject().put("inline_data", JSONObject().put("mime_type", "image/jpeg").put("data", jpeg)))
+        // Without a new picture the old ones go too, or the last of them would pass for the current one.
+        val picture = if (i == turns.lastIndex) jpeg else t.picture.takeIf { append && i >= from && jpeg != null }
+        if (vision && picture != null) {
+            parts.put(JSONObject().put("text",
+                if (append) "[picture of the screen at this step, it replaces every earlier one]" else "[picture of the screen now]"))
+            parts.put(JSONObject().put("inline_data", JSONObject().put("mime_type", "image/jpeg").put("data", picture)))
         }
+        if (append && t.now != null) c.put(APP_LINE, t.now)
         contents.put(c)
     }
-    return JSONObject()
-        .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", system))))
+    // Last in the instructions, so everything before the time stays the same from one request to the next.
+    val rules = if (append || now == null) system else "$system\n$now"
+    return JSONObject().apply { if (append) put(APPEND_ONLY, true) }
+        .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", rules))))
         .put("contents", contents)
         .put("tools", JSONArray().put(JSONObject().put("functionDeclarations", tools)))
         .put("generationConfig", JSONObject().put("maxOutputTokens", MAX_OUTPUT_TOKENS)
