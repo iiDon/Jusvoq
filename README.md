@@ -2,7 +2,7 @@
 <h1 align="center">Jusvoq</h1>
 <p align="center"><b>Available on Android · iOS coming soon</b></p>
 <p align="center">Ask out loud. See where to tap. Stay in the app you’re using.</p>
-<p align="center"><a href="README.ar.md">العربية</a> · <a href="https://github.com/iiDon/Jusvoq/releases">Download for Android</a> · <a href="#development">Development</a></p>
+<p align="center"><a href="README.ar.md">العربية</a> · <a href="https://github.com/iiDon/Jusvoq/releases">Download for Android</a> · <a href="#development">Development</a></p> The reply shown over apps follows your phone's font size.
 
 ![Jusvoq sends a demo message, opens YouTube, highlights Screen timeout and asks before uninstalling an app.](docs/images/demo-en.gif)
 

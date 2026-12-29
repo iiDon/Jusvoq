@@ -274,7 +274,7 @@ class Pointer(private val d: Float) {
     internal companion object {
         /** Given as both coordinates for an action that has no place on the screen. */
         const val NOWHERE = -1
-        /** Where it first appears without a target, below the island: past a caption of three lines, to cover neither. */
+        /** Where it first appears without a target, below the island: past a caption of three lines at normal text size. See [pointerHome]. */
         const val HOME_DP = 135f
         private const val REST = 20_000L
         private const val DRAW_REST = 120L
