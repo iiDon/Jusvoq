@@ -99,7 +99,7 @@ internal fun pickerDescription(name: String, value: String) =
  * When a row is scrolled almost out of view Compose drops the hidden text, which left the sliver
  * that was still on screen with no label.
  */
-private fun Modifier.pickerButton(description: String, actionLabel: String, open: () -> Unit) = clearAndSetSemantics {
+internal fun Modifier.pickerButton(description: String, actionLabel: String, open: () -> Unit) = clearAndSetSemantics {
     role = Role.Button
     contentDescription = description
     onClick(label = actionLabel) { open(); true }
@@ -140,7 +140,7 @@ internal fun CardAction(click: () -> Unit, enabled: Boolean = true, label: @Comp
         contentPadding = PaddingValues(vertical = 8.dp), content = label)
 
 /** The smallest touch target for a button, at any font scale. */
-private val MIN_TARGET = 48.dp
+internal val MIN_TARGET = 48.dp
 
 private val workspace = Regex("[a-zA-Z0-9][a-zA-Z0-9-]{0,61}[a-zA-Z0-9]")
 
@@ -426,6 +426,9 @@ internal fun PreferencesScreen(p: Prefs, resumes: Int, close: () -> Unit) {
                 ReplyPicker(profile.reply) { profile = profile.copy(reply = it) }
                 if (!readOnly) Toggle(tr("Guide only", "إرشاد فقط"), tr("Explain without controlling the phone.", "شرح الخطوات دون التحكم بالجوال."), profile.guide) { profile = profile.copy(guide = it) }
                 if (!readOnly) Toggle(tr("Draw on screen", "الرسم على الشاشة"), tr("Point out where to tap.", "توضيح مكان الضغط تلقائيًا."), profile.drawing) { profile = profile.copy(drawing = it) }
+                if (!readOnly && provider == CHATGPT) Toggle(tr("Web search", "البحث في الإنترنت"),
+                    tr("Questions about current facts go to OpenAI's search.", "تُرسل أسئلتك عن المعلومات الحديثة إلى بحث OpenAI."),
+                    profile.webSearch) { profile = profile.copy(webSearch = it) }
                 if (profile.reply == Reply.Voice && !profile.text && gemini) Toggle(tr("Speaker", "مكبّر الصوت"), tr("Play replies aloud.", "تشغيل الردود بصوت مرتفع."), speaker) { speaker = it }
                 if (profile.readByPhone) ReplyVoicePicker(p.english, replyVoice) { replyVoice = it }
             }

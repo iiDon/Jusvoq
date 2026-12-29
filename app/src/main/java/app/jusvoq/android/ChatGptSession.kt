@@ -427,6 +427,7 @@ internal class ChatGptSession(
                 val confirmed = a == null || !a.signedIn || revoke(a.clientId, a.refresh)
                 val saved = runCatching { store(a?.signedOut()) }.isSuccess
                 runCatching { setModels(null) }
+                ChatGptPlan.signedOut()
                 if (!saved) PlanProblem.NotSaved else if (!confirmed) PlanProblem.NotRevoked else null
             }
             _state.value = settled(problem)

@@ -21,6 +21,7 @@ data class Profile(
     val vision: Boolean = true,
     val longTasks: LongTasks = LongTasks.Gemini,
     val longTaskModel: String = ProviderPreset.ChatGPT.planner,
+    val webSearch: Boolean = true,
 ) {
     val custom get() = name.isNotEmpty()
 
@@ -46,13 +47,14 @@ data class Profile(
         textMode = text || provider != "gemini"
         longTasks = this@Profile.longTasks
         longTaskModel = this@Profile.longTaskModel
+        webSearch = this@Profile.webSearch
     }
 
     fun toJson(): JSONObject = JSONObject().put("id", id).put("name", name)
         .put("guide", guide).put("drawing", drawing).put("reply", reply.name)
         .put("deep", deep).put("provider", provider).put("endpoint", endpoint)
         .put("model", model).put("planner", planner).put("fast", fast).put("text", text).put("vision", vision)
-        .put("longTasks", longTasks.saved).put("longTaskModel", longTaskModel)
+        .put("longTasks", longTasks.saved).put("longTaskModel", longTaskModel).put("webSearch", webSearch)
 
     companion object {
         fun fromJson(json: JSONObject) = with(json) {
@@ -61,7 +63,8 @@ data class Profile(
                 Reply.valueOf(getString("reply")), getBoolean("deep"), getString("provider"),
                 getString("endpoint"), getString("model"), getString("planner"), getString("fast"),
                 getBoolean("text"), optBoolean("vision", true),
-                LongTasks.from(optString("longTasks")), optString("longTaskModel").ifBlank { ProviderPreset.ChatGPT.planner }
+                LongTasks.from(optString("longTasks")), optString("longTaskModel").ifBlank { ProviderPreset.ChatGPT.planner },
+                optBoolean("webSearch", true)
             )
         }
 
@@ -73,7 +76,7 @@ data class Profile(
                     quiet -> Reply.Captions
                     else -> Reply.Voice
                 }, deepThinking, provider, endpoint, model, plannerModel, fastModel, textMode, vision,
-                longTasks, longTaskModel
+                longTasks, longTaskModel, webSearch
             )
         }
     }

@@ -6,7 +6,8 @@ import kotlinx.coroutines.flow.update
 
 enum class Phase { Idle, Connecting, Listening, Speaking, Acting }
 
-data class Line(val fromUser: Boolean, val text: String, val closed: Boolean = false)
+/** [sources] are for the screen during this call only: never spoken, saved or sent to a model. */
+data class Line(val fromUser: Boolean, val text: String, val closed: Boolean = false, val sources: List<Source> = emptyList())
 
 /** A message kept in both app languages, so it follows a language switch made after it appeared. */
 data class Said(val en: String, val ar: String) {
@@ -43,6 +44,9 @@ data class CallState(
     val caption: String = "",
     val error: Said = Said.NONE,
 ) {
+    /** The sites behind [caption]. */
+    val captionSites get() = lines.lastOrNull()?.takeIf { !it.fromUser }?.sources.orEmpty().map { it.host }.distinct()
+
     internal fun withMute(value: Boolean) =
         if (muted == value) this else copy(muted = value, micGeneration = micGeneration + 1)
 
@@ -74,9 +78,9 @@ object Call {
     }
 
     /** Transcripts arrive in pieces: extend the last line while the same side is talking. */
-    fun transcript(fromUser: Boolean, piece: String) = update { s ->
+    fun transcript(fromUser: Boolean, piece: String, sources: List<Source> = emptyList()) = update { s ->
         val last = s.lines.lastOrNull()?.takeIf { it.fromUser == fromUser && !it.closed }
-        val line = last?.copy(text = last.text + piece) ?: Line(fromUser, piece.trimStart())
+        val line = last?.copy(text = last.text + piece, sources = last.sources + sources) ?: Line(fromUser, piece.trimStart(), sources = sources)
         val before = if (last != null) s.lines.dropLast(1) else s.lines
         s.copy(lines = (before + line).takeLast(60), caption = if (s.silent || fromUser) "" else plain(line.text))
     }

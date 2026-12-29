@@ -20,6 +20,9 @@ class OverlayTextSizeTest {
                 val clearance = pointerHome(density, 15f * scale * density) - threeLines(density, scale)
                 val usual = pointerHome(density, 15f * density) - threeLines(density, 1f)
                 assertTrue("$density $scale", clearance >= usual - 0.01f)
+                val line = 15 * 1.9f * scale * density
+                val sites = pointerHome(density, 15f * scale * density, sites = true) - threeLines(density, scale) - line
+                assertTrue("with sites $density $scale", sites >= usual - 0.01f)
             }
         }
     }

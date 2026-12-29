@@ -106,6 +106,7 @@ def wait_for_focus(marker):
 
 
 def probe(server, text, visible, marker=SETTINGS_MARKER):
+    wait_for_windows()
     adb("shell", "am", "broadcast", "-a", "app.jusvoq.android.ASK", "-p", APP,
         "--es", "text", text)
     payload, release, _ = server.calls.get(timeout=12)
@@ -135,6 +136,7 @@ def stale_tool_after_return(server, pid, name):
     """An old response cannot inspect a new Settings window or end its call."""
     settings()
     count = replies(pid)
+    wait_for_windows()
     adb("shell", "am", "broadcast", "-a", "app.jusvoq.android.ASK", "-p", APP,
         "--es", "text", "fixturePending")
     payload, release, sent = server.calls.get(timeout=12)
@@ -158,6 +160,7 @@ def scheduled_end(server, pid, switch):
     """Only an uninterrupted window should allow an accepted hang-up to run."""
     settings()
     count = replies(pid)
+    wait_for_windows()
     adb("shell", "am", "broadcast", "-a", "app.jusvoq.android.ASK", "-p", APP,
         "--es", "text", "fixtureDelayedEnd")
     payload, release, sent = server.calls.get(timeout=12)
@@ -194,6 +197,7 @@ def stale_receipt_retry(server, pid):
     """A busy response to an already submitted screen receipt cannot replay it."""
     settings()
     count = replies(pid)
+    wait_for_windows()
     adb("shell", "am", "broadcast", "-a", "app.jusvoq.android.ASK", "-p", APP,
         "--es", "text", "fixtureReceipt")
     payload, release, _ = server.calls.get(timeout=12)
@@ -225,6 +229,7 @@ def stale_receipt_retry(server, pid):
 def reject_delegation(server, pid):
     settings()
     count = replies(pid)
+    wait_for_windows()
     adb("shell", "am", "broadcast", "-a", "app.jusvoq.android.ASK", "-p", APP,
         "--es", "text", "fixtureDelegation")
     payload, release, _ = server.calls.get(timeout=12)
@@ -287,6 +292,7 @@ def split_boundary(server, pid):
     settings()
     count = replies(pid)
     try:
+        wait_for_windows()
         adb("shell", "am", "broadcast", "-a", "app.jusvoq.android.ASK", "-p", APP,
             "--es", "text", "fixtureBeforeSplit")
         payload, release, sent = server.calls.get(timeout=12)
@@ -554,6 +560,7 @@ def sleep_boundary(server, pid):
     require_nonsecure()
     wait_for_focus(b"com.android.settings")
     count = replies(pid)
+    wait_for_windows()
     adb("shell", "am", "broadcast", "-a", "app.jusvoq.android.ASK", "-p", APP,
         "--es", "text", "fixtureSleep")
     payload, release, sent = server.calls.get(timeout=12)
@@ -577,6 +584,7 @@ def sleep_boundary(server, pid):
         adb("shell", "wm", "dismiss-keyguard", timeout=3)
     wait_for_focus(b"com.android.settings")
     assert replies(pid) == count, "stale reply after wake"
+    wait_for_windows()
     adb("shell", "am", "broadcast", "-a", "app.jusvoq.android.ASK", "-p", APP,
         "--es", "text", "fixtureAwake")
     payload, release, _ = server.calls.get(timeout=12)
@@ -615,6 +623,7 @@ def exercise(server, keyboard, keyguard=False, dropped=None):
     for index in range(4):
         if index == 2:
             settings()
+        wait_for_windows()
         adb("shell", "am", "broadcast", "-a", "app.jusvoq.android.ASK", "-p", APP,
             "--es", "text", "fixture" + str(index))
         payload, release, _ = server.calls.get(timeout=12)

@@ -109,6 +109,10 @@ class Prefs(context: Context) {
 
     /** Preview and one-app sessions never delegate, so they never reach OpenAI this way. */
     internal val longTasksOnChatGpt get() = !preview && restrictedPackage == null && Profile.current(this).longTasksOnChatGpt
+    /** Lets a chat on the ChatGPT plan look things up with OpenAI's web search. */
+    var webSearch: Boolean
+        get() = p.getBoolean("webSearch", true)
+        set(v) = p.edit { putBoolean("webSearch", v) }
     var speaker: Boolean
         get() = p.getBoolean("speaker", true)
         set(v) = p.edit { putBoolean("speaker", v) }
