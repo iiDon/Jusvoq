@@ -557,8 +557,9 @@ class CallService : Service() {
         if (Call.active) finish(Said.NONE)
         scope.cancel()
         http.dispatcher.cancelAll()
-        http.connectionPool.evictAll()
-        http.dispatcher.executorService.shutdown()
+        // Closing an idle HTTPS connection writes to the network, which Android forbids on the main thread.
+        http.dispatcher.executorService.execute { http.connectionPool.evictAll() }
+        http.dispatcher.executorService.shutdown() // runs what is already queued
         super.onDestroy()
     }
 
