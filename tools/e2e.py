@@ -2118,6 +2118,14 @@ async def session(ws):
     await asyncio.wait_for(session.resumed.wait(), 15)
 
 
+def run_budget(confirm_only, late, trials, scenarios):
+    """Seconds one whole run may take. Late-prompt runs grow with their trials: early prompts are
+    tried again, and one stalled attempt alone may take 150 s. No check's own limit changes."""
+    if confirm_only:
+        return 130
+    return max(650, 80 * trials * scenarios) if late else 650
+
+
 async def guarded(ws):
     try:
         await session(ws)
@@ -2156,7 +2164,7 @@ async def main():
                 await asyncio.to_thread(a11y_audit.tap_text, "ابدأ المكالمة" if RTL else "Start call", scroll=30)
             else:
                 start_call()
-            await asyncio.wait_for(DONE.wait(), 130 if CONFIRM_ONLY else 650)
+            await asyncio.wait_for(DONE.wait(), run_budget(CONFIRM_ONLY, CHECK_LATE, TRIALS, len(ONLY)))
         finally:
             if DISPLAY:
                 a11y_audit.configure(a11y_audit.CONFIGS["default"])

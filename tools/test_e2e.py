@@ -524,6 +524,13 @@ class ConfirmationTest(unittest.TestCase):
 
 
 class TargetCheckTest(unittest.TestCase):
+    def test_run_budget_grows_only_for_late_prompt_trials(self):
+        self.assertEqual(130, e2e.run_budget(True, None, 5, 9))
+        self.assertEqual(650, e2e.run_budget(False, None, 5, 9))
+        self.assertEqual(650, e2e.run_budget(False, "off", 1, 1))
+        # Eight scenarios of three trials with two stalls did not fit in 650 s.
+        self.assertGreater(e2e.run_budget(False, "on", 3, len(e2e.LATE_SCENARIOS)), 1300)
+
     def test_target_options(self):
         self.assertFalse(e2e.options(["--check-targets"]).drawing_off)
         self.assertTrue(e2e.options(["--check-targets", "--drawing-off"]).drawing_off)
