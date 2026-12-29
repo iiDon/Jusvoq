@@ -175,7 +175,7 @@ private fun Jusvoq(server: String?, resumes: Int) {
                     Box(Modifier.widthIn(max = widest).fillMaxSize()) {
                         when {
                             active -> Session(state, prefs)
-                            settings -> PreferencesScreen(prefs) { settings = false }
+                            settings -> PreferencesScreen(prefs, resumes) { settings = false }
                             else -> Home(state, server, resumes, prefs, {
                                 english = !english
                                 prefs.english = english
@@ -215,8 +215,7 @@ private fun Home(state: CallState, server: String?, resumes: Int, p: Prefs, lang
     val plan by p.chatGpt.state.collectAsState()
     val onPlan = profile.provider == CHATGPT
     val longTasks = !readOnly && profile.longTasksOnChatGpt
-    val key = if (onPlan) server != null || plan.status == PlanStatus.Ready
-        else remember(refresh, server) { server != null || p.providerKey.isNotEmpty() }
+    val key = remember(refresh, server, plan.status) { SessionStart.hasModel(p, server) }
     fun usePlan() {
         val next = profile.onChatGpt(p.chatGpt.models.value)
         if (next.custom) p.saveProfiles(p.customProfiles().filterNot { it.id == next.id } + next)
@@ -356,8 +355,7 @@ private fun Home(state: CallState, server: String?, resumes: Int, p: Prefs, lang
         Column(Modifier.fillMaxWidth().padding(top = 14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             when {
                 ready -> MainButton(tr("Start call", "ابدأ المكالمة"), Glyph.Phone) {
-                    if (ctx.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) refresh++
-                    else if (!Call.active) CallService.start(ctx, server)
+                    if (SessionStart.start(ctx, server) != null) refresh++
                 }
                 // The one thing to do next, in the place where Start call will be.
                 !key -> MainButton(tr("Connect your model", "اربط نموذجك"), Glyph.Key, settings)
