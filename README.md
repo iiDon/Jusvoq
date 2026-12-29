@@ -94,4 +94,4 @@ See [Android sources](app/src/main/java/app/jusvoq/android). MainActivity and Pr
 
 ### Credits
 
-Released under the [MIT license](LICENSE). The interaction design and assistant approach draw on [Freefall](https://github.com/walidboulanouar/freefall) ([notice](docs/Freefall-LICENSE.txt)). [Inter and Tajawal](app/src/main/assets/licenses) are distributed under the SIL Open Font License.
+Released under the [MIT license](LICENSE). See the [third-party notices](docs/third-party-notices.txt). [Inter and Tajawal](app/src/main/assets/licenses) are distributed under the SIL Open Font License.

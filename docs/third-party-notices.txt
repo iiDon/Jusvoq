@@ -1,3 +1,8 @@
+Third-party notices
+
+Parts of the command format and tool descriptions are adapted from software
+under the following license.
+
 MIT License
 
 Copyright (c) 2026 Freefall contributors

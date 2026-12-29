@@ -20,7 +20,7 @@ import kotlin.math.pow
 import kotlin.math.sin
 
 /**
- * The pointer that shows where the agent goes. Like Freefall's companion it is only a picture: it flies in
+ * The pointer that shows where the agent goes. It is only a picture: it flies in
  * a small arc with a ribbon of light and ripples where it lands, and the real press never waits for it.
  * There is one pointer for the whole call: it waits where it stopped and goes on from there.
  */
