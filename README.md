@@ -94,4 +94,4 @@ See [Android sources](app/src/main/java/app/jusvoq/android). MainActivity and Pr
 
 ### Credits
 
-Released under the [MIT license](LICENSE). See the [third-party notices](docs/third-party-notices.txt). [Inter and Tajawal](app/src/main/assets/licenses) are distributed under the SIL Open Font License.
+Released under the [MIT license](LICENSE). [Inter and Tajawal](app/src/main/assets/licenses) are distributed under the SIL Open Font License.

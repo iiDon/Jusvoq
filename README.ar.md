@@ -63,4 +63,4 @@
 
 راجع [تعليمات البناء والاختبارات](README.md#development) و[مصدر التطبيق](app/src/main/java/app/jusvoq/android). قد يختلف دعم الصلاحيات وخدمات الصوت حسب الجهاز. اختبارات المحاكي تستخدم خوادم نماذج تجريبية محلية.
 
-المشروع متاح برخصة [MIT](LICENSE). راجع [إشعارات الجهات الخارجية](docs/third-party-notices.txt). تتوفر [رخصتا الخطوط](app/src/main/assets/licenses) ضمن التطبيق.
+المشروع متاح برخصة [MIT](LICENSE). تتوفر [رخصتا الخطوط](app/src/main/assets/licenses) ضمن التطبيق.
