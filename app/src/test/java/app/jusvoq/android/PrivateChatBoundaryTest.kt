@@ -31,6 +31,10 @@ class PrivateChatBoundaryTest {
     /** A reply may still be shown only when the turn ran entirely away from the app and saw nothing. */
     private fun awayFromStart(p: Point, e: Event) = p == Point.Before && e != Event.Lock && e != Event.Reconnect
 
+    /** Spoken and shown once for a dropped request. A lock or a new session stays silent. */
+    private fun told(p: Point, e: Event) =
+        if (p == Point.Before || e == Event.Lock || e == Event.Reconnect) 0 to 0 else 1 to 1
+
     @Test fun baselineReadsTheSelectedAppAndPublishesThroughEveryTransport() = runBlocking {
         for (t in Transport.entries) {
             resetSession()
@@ -42,6 +46,81 @@ class PrivateChatBoundaryTest {
             assertTrue("$t", ALLOWED in rig.provider.sent[1].wire)
             assertEquals("$t", listOf("screen"), rig.hands.dispatched)
             assertTrue("$t", rig.published().any { ALLOWED in it })
+            assertEquals("$t", 0 to 0, rig.dropped())
+        }
+    }
+
+    @Test fun theDroppedSentenceIsFixedAndFollowsTheLanguageAndTheReplyStyle() = runBlocking {
+        assertEquals("The screen changed, so I dropped that request. Ask again.", Chat.DROPPED_EN)
+        assertEquals("\u062a\u063a\u064a\u0651\u0631\u062a \u0627\u0644\u0634\u0627\u0634\u0629\u060c " +
+            "\u0641\u062a\u0631\u0643\u062a \u0637\u0644\u0628\u0643. " +
+            "\u0627\u0637\u0644\u0628\u0647 \u0645\u0631\u0629 \u062b\u0627\u0646\u064a\u0629.", Chat.DROPPED_AR)
+        for (english in listOf(true, false)) for (style in listOf("spoken", "quiet", "silent")) {
+            resetSession()
+            val rig = Rig(Transport.Gemini, scope = this, english = english, quiet = style == "quiet", silent = style == "silent")
+            rig.arm(Point.InFlight2, Event.SwitchApp)
+            rig.ask("What is on the screen?")
+            val text = if (english) Chat.DROPPED_EN else Chat.DROPPED_AR
+            assertEquals("$english/$style", listOf(text), rig.agentLines())
+            assertEquals("$english/$style", if (style == "spoken") listOf(text) else emptyList(), rig.spoken.map { it.first })
+            assertEquals("$english/$style", emptyList<String>(), rig.violations())
+        }
+    }
+
+    @Test fun theDroppedSentenceDoesNotDependOnTheModelsReply() = runBlocking {
+        for (t in Transport.entries) for (text in listOf("[silent]", "stale words", ALLOWED)) for (p in listOf(Point.InFlight1, Point.BeforePublish)) {
+            resetSession()
+            val rig = Rig(t, scope = this)
+            rig.script(ScriptedReply(text = text))
+            rig.arm(p, Event.SwitchApp)
+            rig.ask("What is on the screen?")
+            assertEquals("$t/$p", 1 to 1, rig.dropped())
+            assertEquals("$t/$p", listOf(Chat.DROPPED_EN), rig.agentLines())
+            assertEquals("$t/$p", emptyList<String>(), rig.violations())
+        }
+    }
+
+    @Test fun aDroppedRequestStaysSilentWhenTheUserEndedOrReplacedItOrThePhoneWasLocked() = runBlocking {
+        val causes = mapOf<String, (Rig) -> Unit>(
+            "stopped" to { it.chat.stop() },
+            "stopped by words" to { it.chat.ask("stop") },
+            "muted" to { Call.update { s -> s.withMute(true) } },
+            "muted and unmuted" to { Call.update { s -> s.withMute(true).withMute(false) } },
+            "hung up" to { Call.update { CallState() } },
+            "locked" to { it.fire(Event.Lock) },
+            "locked and unlocked" to { it.fire(Event.Lock); it.device.restore(Event.Lock) },
+        )
+        for (t in Transport.entries) for ((name, cause) in causes) for (switchFirst in listOf(true, false)) {
+            resetSession()
+            val rig = Rig(t, scope = this)
+            rig.provider.inFlight[1] = {
+                if (switchFirst) rig.fire(Event.SwitchApp)
+                cause(rig)
+                if (!switchFirst) rig.fire(Event.SwitchApp)
+            }
+            rig.ask("What is on the screen?")
+            assertEquals("$t/$name/$switchFirst", 0 to 0, rig.dropped())
+            assertEquals("$t/$name/$switchFirst", emptyList<String>(), rig.violations())
+            assertEquals("$t/$name/$switchFirst", 1, rig.provider.sent.size)
+        }
+    }
+
+    @Test fun aReplacedRequestIsNotReportedAndItsReplacementIsReportedOnceIfItIsDroppedToo() = runBlocking {
+        for (t in Transport.entries) for (dropBoth in listOf(false, true)) {
+            resetSession()
+            val rig = Rig(t, scope = this)
+            rig.script(ScriptedReply(text = "stale"), ScriptedReply(text = "fresh"))
+            rig.provider.inFlight[1] = {
+                rig.fire(Event.SwitchApp)
+                rig.device.restore(Event.SwitchApp)
+                rig.chat.ask("Something else")
+            }
+            if (dropBoth) rig.provider.inFlight[2] = { rig.fire(Event.SwitchApp) }
+            rig.ask("What is on the screen?")
+            assertEquals("$t/$dropBoth", 2, rig.provider.sent.size)
+            assertEquals("$t/$dropBoth", if (dropBoth) 1 to 1 else 0 to 0, rig.dropped())
+            assertEquals("$t/$dropBoth", if (dropBoth) emptyList() else listOf("fresh", "fresh"), rig.published())
+            assertEquals("$t/$dropBoth", emptyList<String>(), rig.violations(allowAwayReply = !dropBoth))
         }
     }
 
@@ -53,6 +132,7 @@ class PrivateChatBoundaryTest {
             rig.ask("What is on the screen?")
             assertTrue("$t/$p/$e: the switch never happened", rig.fired)
             assertEquals("$t/$p/$e", emptyList<String>(), rig.violations(awayFromStart(p, e)))
+            assertEquals("$t/$p/$e told", told(p, e), rig.dropped())
             checked += "$t/$p/$e"
         }
         assertEquals(Transport.entries.size * Point.entries.size * Event.entries.size, checked.size)
@@ -128,6 +208,7 @@ class PrivateChatBoundaryTest {
             rig.ask("What is on the screen?")
             assertEquals("$t", 0, rig.provider.sent.size)
             assertEquals("$t", emptyList<String>(), rig.published())
+            assertEquals("$t", 1 to 1, rig.dropped())
         }
     }
 

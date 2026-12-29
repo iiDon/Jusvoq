@@ -17,6 +17,10 @@ internal class WindowEpochs {
     @Volatile var private: Any = Any()
         private set
 
+    /** Changes only on a screen-off, screen-on or unlock. Tells a lock apart from a window change. */
+    @Volatile var screen: Any = Any()
+        private set
+
     /**
      * [owner] is the event's package and [selected] the one app a private session may read.
      * The selected app updating its own window (a late title or pane change) keeps the
@@ -30,7 +34,9 @@ internal class WindowEpochs {
     }
 
     fun onScreenState(action: String?) {
-        if (action in SCREEN_ACTIONS) invalidate()
+        if (action !in SCREEN_ACTIONS) return
+        screen = Any()
+        invalidate()
     }
 
     fun invalidate() {

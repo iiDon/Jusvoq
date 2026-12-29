@@ -35,6 +35,21 @@ class WindowEpochsTest {
         }
     }
 
+    @Test fun onlyAScreenBroadcastReplacesTheScreenToken() {
+        val epochs = WindowEpochs()
+        val screen = epochs.screen
+        epochs.onWindowEvent(AccessibilityEvent.TYPE_WINDOWS_CHANGED)
+        epochs.onWindowEvent(AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED)
+        epochs.onScreenState(Intent.ACTION_BATTERY_CHANGED)
+        epochs.invalidate()
+        assertSame(screen, epochs.screen)
+        for (action in WindowEpochs.SCREEN_ACTIONS) {
+            val before = epochs.screen
+            epochs.onScreenState(action)
+            assertNotSame(action, before, epochs.screen)
+        }
+    }
+
     @Test fun unrelatedBroadcastsAndContentEventsKeepTheWindow() {
         val epochs = WindowEpochs()
         val turn = guard(epochs) { false }

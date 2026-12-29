@@ -13,6 +13,8 @@ internal interface ChatModel {
 internal interface ChatHands {
     val readOnly: Boolean
     fun readOnlyGuard(): ReadOnlyTurn?
+    /** The same token means this session is still on and the phone was never locked or off in between. Null otherwise. */
+    fun presence(): Any? = null
     fun systemPrompt(text: Boolean = false): String
     fun tools(text: Boolean = false): JSONArray
     suspend fun seen(): String
