@@ -172,16 +172,21 @@ class PhoneControl : AccessibilityService() {
         max: Long = 1800,
         baseline: Long = lastChange,
         contentReady: Boolean = false,
-    ) {
-        val start = SystemClock.uptimeMillis()
-        while (true) {
-            currentCoroutineContext().ensureActive()
-            val remaining = ScreenSettle.nextDelay(
-                start, SystemClock.uptimeMillis(), baseline, lastChange, contentReady, quiet, max
-            )
-            if (remaining == 0L) return
-            delay(remaining)
-        }
+        watchTree: Boolean = true,
+    ) = ScreenSettle.await(SystemClock::uptimeMillis, { lastChange }, baseline, contentReady, quiet, max,
+        if (watchTree) reader::fingerprint else null)
+
+    /** Refuses a later step of one model reply when its target may now be something else. */
+    internal fun requirePlanned(c: Command, steps: ReplySteps) {
+        steps.refusal(c, reader::fingerprint) { id ->
+            reader.element(id)?.let { e ->
+                val shown = reader.read().elements
+                ReplySteps.Seen(
+                    activeWindow = e.node.windowId == rootInActiveWindow?.windowId, label = e.label,
+                    editable = e.node.isEditable, sameLabel = shown.count { it.label == e.label && it.node.isClickable == e.node.isClickable },
+                )
+            }
+        }?.let { throw ActionFailed(it) }
     }
 
     /** What the model gets to see. A page that is still opening reads as empty, so give it a moment. */
@@ -528,7 +533,8 @@ class PhoneControl : AccessibilityService() {
         }
         // If a controller appears before app content, preserve its full verification window.
         val window = if (watch && firstContent != null) LaunchWindow(SystemClock.uptimeMillis(), firstContent) else null
-        settle(contentReady = firstContent != null)
+        // The prompt guards below count from here, so a launch keeps the plain event wait.
+        settle(contentReady = firstContent != null, watchTree = false)
         if (benchmark) android.util.Log.d("JusvoqLaunch", "settled ${SystemClock.elapsedRealtimeNanos()}")
         if (pending) {
             val until = firstActionUntil(firstContent, SystemClock.uptimeMillis())

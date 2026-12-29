@@ -17,11 +17,19 @@ import java.util.Locale
 internal class SystemSpeech(
     private val context: Context,
     private val english: Boolean,
+    onEarly: (cycle: Any, words: String) -> Unit,
+    onEarlyDrop: () -> Unit,
     private val onText: (SpeechDraft.Final) -> Unit,
 ) {
     private val main = Handler(Looper.getMainLooper())
     private val language = Locale.forLanguageTag(if (english) "en-US" else "ar-SA")
     private var listenEnabled = false
+    private val cue = EarlyCue({ ms, run ->
+        val task = Runnable(run)
+        main.postDelayed(task, ms)
+        val cancel: () -> Unit = { main.removeCallbacks(task) }
+        cancel
+    }, onEarly, onEarlyDrop)
     private val cycles = RecognitionCycles<SpeechRecognizer>(
         create = {
             if (Build.VERSION.SDK_INT >= 31 && SpeechRecognizer.isOnDeviceRecognitionAvailable(context))
@@ -116,6 +124,7 @@ internal class SystemSpeech(
 
     fun close() {
         closed = true
+        cue.discard()
         main.removeCallbacksAndMessages(null)
         cycles.interrupt()
         voice?.shutdown()
@@ -133,6 +142,7 @@ internal class SystemSpeech(
 
     private fun pauseInput() {
         main.removeCallbacks(listenAgain)
+        cue.discard()
         if (cycles.draft != null) cycles.interrupt()
     }
 
@@ -149,25 +159,36 @@ internal class SystemSpeech(
         if (failures >= 3) unavailable() else restart(400L shl failures)
     }
 
-    private inner class Listener(cycle: SpeechDraft) : RecognitionListener {
+    private inner class Listener(private val cycle: SpeechDraft) : RecognitionListener {
         private val route = SpeechRoute(cycles, cycle, ::canHear, onText)
 
-        override fun onPartialResults(partialResults: Bundle?) = route.partial(first(partialResults))
+        override fun onPartialResults(partialResults: Bundle?) {
+            val text = first(partialResults)
+            route.partial(text)
+            if (route.hears()) cue.partial(cycle, text)
+        }
 
         override fun onResults(results: Bundle?) {
             if (!route.result(first(results))) return
+            // The final words have taken over a matching early request by now. Any other one is wrong.
+            cue.discard()
             failures = 0
             restart()
         }
 
         override fun onError(error: Int) {
-            if (route.error()) handleError(error)
+            if (!route.error()) return
+            cue.discard()
+            handleError(error)
         }
         override fun onReadyForSpeech(params: Bundle?) = Unit
         override fun onBeginningOfSpeech() = Unit
         override fun onRmsChanged(rmsdB: Float) { if (route.hears()) Call.level.value = (rmsdB / 12).coerceIn(0f, 1f) }
         override fun onBufferReceived(buffer: ByteArray?) = Unit
-        override fun onEndOfSpeech() { if (route.live) Call.level.value = 0f }
+        override fun onEndOfSpeech() {
+            if (route.live) Call.level.value = 0f
+            if (route.hears()) cue.speechEnded()
+        }
         override fun onEvent(eventType: Int, params: Bundle?) = Unit
     }
 }

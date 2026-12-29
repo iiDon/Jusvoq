@@ -118,9 +118,14 @@ class CallService : Service() {
         }
         if (own) {
             val systemInput = prefs.provider != "gemini"
-            speech = SystemSpeech(this, prefs.english) { chat?.ask(it) }
+            speech = SystemSpeech(this, prefs.english, onEarly = { cycle, words -> chat?.prepare(cycle, words) },
+                onEarlyDrop = { chat?.dropEarly() }) { chat?.ask(it) }
             chat = Chat(scope, brain, agent, ChatMemory(memory::add), prefs.chatSettings(), { speech?.speak(it) }, ::trace, pendingEnd) {
                 deferEnd(it, null)
+            }
+            if (!access.readOnly) {
+                warmConnection(http, if (systemInput) prefs.endpoint else Brain.URL)
+                scope.launch { agent.warm() }
             }
             speech?.start(listen = systemInput, read = !prefs.quiet && !prefs.silent)
             if (systemInput || startAudio()) phase(Phase.Listening)

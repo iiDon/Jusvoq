@@ -17,6 +17,8 @@ internal interface ChatHands {
     fun tools(text: Boolean = false): JSONArray
     suspend fun seen(): String
     suspend fun picture(): String?
+    /** Equal values mean the same window stayed in front. Null when that cannot be proven. */
+    fun window(): Any? = null
     suspend fun run(call: ToolCall): JSONObject
     suspend fun shortcut(attempt: ScrollContext.Attempt, beforeDispatch: () -> Unit): JSONObject
     suspend fun write(answer: String)

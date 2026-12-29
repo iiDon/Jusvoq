@@ -24,7 +24,8 @@ internal object QuickRequest {
     )
 
     private val stops = setOf(
-        "توقف", "وقف", "وقف التنفيذ", "الغ التنفيذ", "stop", "stop now", "cancel task"
+        "توقف", "وقف", "وقف التنفيذ", "الغ التنفيذ", "stop", "stop now", "cancel task",
+        "اوقف", "وقف خلاص", "خلاص وقف", "لا تكمل"
     )
 
     // A comma alone can separate words in a transcript. Never accept joined words.
@@ -75,9 +76,11 @@ internal object QuickRequest {
 
     private fun commandFor(key: String): String? {
         return when (key) {
-            "scroll up", "مرر لفوق", "مرر للاعلى", "مرر فوق" -> "scroll up"
-            "scroll down", "مرر لتحت", "مرر للاسفل", "مرر تحت" -> "scroll down"
-            "go home", "go to home screen", "افتح الشاشة الرئيسية", "ارجع للشاشة الرئيسية" -> "press home"
+            "scroll up", "page up", "مرر لفوق", "مرر للاعلى", "مرر فوق", "اطلع فوق", "اطلع لفوق" -> "scroll up"
+            "scroll down", "page down", "مرر لتحت", "مرر للاسفل", "مرر تحت", "انزل تحت", "انزل لتحت" -> "scroll down"
+            "go home", "go to home screen", "go to the home screen", "home screen", "افتح الشاشة الرئيسية",
+            "ارجع للشاشة الرئيسية", "روح للشاشة الرئيسية", "الشاشة الرئيسية" -> "press home"
+            "back", "go back", "ارجع", "رجوع", "ارجع ورا", "ارجع لورا", "ارجع للخلف" -> "press back"
             else -> settings(key)
         }
     }
