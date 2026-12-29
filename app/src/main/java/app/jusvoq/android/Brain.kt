@@ -23,6 +23,11 @@ internal class Brain(
     } else null
     private val gemini = plan == null && adapter == null
 
+    /** Fixed for the session, like its access. Only [chat] searches: the planner, the judge and Gemini never do. */
+    private val access = Call.access
+    private val searchProfile = Profile.current(prefs)
+    val searchesWeb get() = plan != null && WebSearch.allowed(searchProfile, access)
+
     /** The user's ChatGPT plan, only for [plan] during a Gemini Live call. Everything else stays with Gemini. */
     private val longTasks = if (base == URL && prefs.longTasksOnChatGpt) {
         ChatGptPlan(prefs.chatGpt, prefs.vision) { prefs.english }
@@ -56,10 +61,11 @@ internal class Brain(
     }
 
     /** A provider without Gemini's fallback model. */
-    private suspend fun direct(model: String, body: String, guard: ReadOnlyTurn?, onText: (String) -> Unit = {}): JSONObject {
+    private suspend fun direct(model: String, body: String, guard: ReadOnlyTurn?, onText: (String) -> Unit = {},
+        search: Boolean = false): JSONObject {
         if (plan == null) return adapter!!.complete(http, body, prefs, onText)
         if (prefs.provider != CHATGPT) throw ActionFailed("Model settings changed. Restart the session.")
-        return plan.complete(http, JSONObject(body), model, { guard?.requireCurrent() }, onText)
+        return plan.complete(http, JSONObject(body), model, { guard?.requireCurrent() }, onText, search)
     }
 
     private suspend fun once(model: String, body: String): JSONObject = geminiOnce(
@@ -76,7 +82,9 @@ internal class Brain(
         if (!gemini) {
             val frame = jpeg.takeIf { prefs.vision }
             val model = adapter?.model ?: prefs.plannerModel
-            val reply = sendIfCurrent(guard, { request(system, turns, tools, frame, model) }) { direct(model, it, guard) }
+            val reply = sendIfCurrent(guard, { request(system, turns, tools, frame, model) }) {
+                direct(model, it, guard, search = plan != null && WebSearch.allowed(searchProfile, access, guard))
+            }
             return Turn(reply, model)
         }
         var last: GeminiBusy? = null

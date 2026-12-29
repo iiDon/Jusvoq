@@ -38,8 +38,13 @@ internal object ResponsesApi {
     /** Every reasoning GPT since 5 documents low and medium, except the pro and chat variants. */
     fun reasons(model: String) = major(model) >= 5 && "-pro" !in model && "chat" !in model
 
-    /** [payload] is the app's one transcript format. Only fields a ChatGPT plan request accepts are written. */
-    fun encode(payload: JSONObject, model: String, vision: Boolean, reasoning: Boolean = reasons(model)): JSONObject {
+    /**
+     * [payload] is the app's one transcript format. Only fields a ChatGPT plan request accepts are written.
+     * [search] adds OpenAI's web search beside the phone tools, never to a request without them.
+     */
+    fun encode(
+        payload: JSONObject, model: String, vision: Boolean, reasoning: Boolean = reasons(model), search: Boolean = false,
+    ): JSONObject {
         val input = JSONArray()
         val body = JSONObject().put("model", model).put("store", false).put("stream", true)
             .put("instructions", payload.getJSONObject("systemInstruction").getJSONArray("parts").getJSONObject(0).getString("text"))
@@ -61,6 +66,7 @@ internal object ResponsesApi {
             }
             body.put("tools", JSONArray().put(JSONObject().put("type", "namespace").put("name", NAMESPACE)
                 .put("description", "Tools that read and operate the user's phone.").put("tools", tools)))
+            if (search) body.getJSONArray("tools").put(WebSearch.tool())
         }
         for (turn in payload.getJSONArray("contents").objects()) {
             if (turn.getString("role") == "model") model(turn, input) else user(turn, vision, input)
@@ -113,12 +119,13 @@ internal object ResponsesApi {
     /** Copies the documented fields only, so an unknown field in a reply is never sent back. */
     private fun replay(item: JSONObject) = JSONObject().apply {
         for (key in listOf("type", "id", "status", "role", "phase", "content", "summary", "encrypted_content",
-            "call_id", "namespace", "name", "arguments")) {
+            "call_id", "namespace", "name", "arguments", "action")) {
             if (!item.isNull(key)) put(key, item.get(key))
         }
     }
 
-    fun result(items: List<JSONObject>): JSONObject {
+    /** With [search] the text may cite web pages. The user gets it without links; the replayed items keep them. */
+    fun result(items: List<JSONObject>, search: Boolean = false): JSONObject {
         val parts = JSONArray()
         val ids = mutableSetOf<String>()
         val calls = items.any { it.optString("type") == "function_call" }
@@ -127,7 +134,7 @@ internal object ResponsesApi {
         var spoke = false
         for (item in items) when (item.optString("type")) {
             "message" -> {
-                val text = messageText(item)
+                val text = messageText(item).let { if (search) WebSearch.spoken(it) else it }
                 if (text.isNotEmpty() && !(answered && item.optString("phase") == "commentary")) {
                     parts.put(JSONObject().put("text", if (spoke) "\n$text" else text))
                     spoke = true
@@ -187,7 +194,9 @@ internal class ResponsesError(val status: Int, code: String, param: String, requ
  * Reads the events of one response. Text reaches [onText] as it arrives. Tool calls are only in [result],
  * which exists after response.completed and only when every item was finished.
  */
-internal class ResponsesReader(private val allowTools: Boolean, private val onText: (String) -> Unit = {}) {
+internal class ResponsesReader(
+    private val allowTools: Boolean, private val allowSearch: Boolean = false, private val onText: (String) -> Unit = {},
+) {
     private class Item(val type: String) {
         val streamed = StringBuilder()
         var done: JSONObject? = null
@@ -202,7 +211,7 @@ internal class ResponsesReader(private val allowTools: Boolean, private val onTe
     private fun JSONObject.index(): Int = (opt("output_index") as? Int)?.takeIf { it >= 0 } ?: invalid()
 
     private fun open(index: Int, type: String): Item {
-        if (type !in setOf("message", "reasoning", "function_call")) invalid()
+        if (type !in setOf("message", "reasoning", "function_call") && !(allowSearch && type == WebSearch.CALL)) invalid()
         if (type == "function_call" && !allowTools) throw ActionFailed("Unexpected planner tool call")
         return items.getOrPut(index) { Item(type) }.also { if (it.type != type || it.done != null) invalid() }
     }
@@ -248,7 +257,8 @@ internal class ResponsesReader(private val allowTools: Boolean, private val onTe
 
     private fun finish(index: Int, value: JSONObject) {
         val item = open(index, value.optString("type"))
-        if (!value.isNull("status") && value.opt("status") != "completed") throw ActionFailed("Incomplete model response")
+        // A failed search is not a failed answer: the model sees it and goes on.
+        if (item.type != WebSearch.CALL && !value.isNull("status") && value.opt("status") != "completed") throw ActionFailed("Incomplete model response")
         if (item.type == "message") {
             if (value.has("role") && value.opt("role") != "assistant") throw ActionFailed("Unexpected model response role")
             val text = ResponsesApi.messageText(value)
@@ -269,12 +279,12 @@ internal class ResponsesReader(private val allowTools: Boolean, private val onTe
         if (listed != items.values.filter { it.type == "function_call" }.map { it.done!!.optString("call_id") }) invalid()
     }
 
-    fun result() = ResponsesApi.result(items.values.map { it.done ?: invalid() })
+    fun result() = ResponsesApi.result(items.values.map { it.done ?: invalid() }, allowSearch)
 }
 
 /** One request and its stream. Never retried here: text may already have run as commands. */
 internal suspend fun responsesStream(
-    http: OkHttpClient, request: Request, allowTools: Boolean, onText: (String) -> Unit = {},
+    http: OkHttpClient, request: Request, allowTools: Boolean, onText: (String) -> Unit = {}, allowSearch: Boolean = false,
 ): JSONObject = withContext(Dispatchers.IO) {
     val call = http.newBuilder().followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false)
         .readTimeout(40, TimeUnit.SECONDS).callTimeout(120, TimeUnit.SECONDS).build().newCall(request)
@@ -284,7 +294,7 @@ internal suspend fun responsesStream(
         call.execute().use { response ->
             answered = true
             if (!response.isSuccessful) throw refused(response)
-            val reader = ResponsesReader(allowTools) { ensureActive(); onText(it) }
+            val reader = ResponsesReader(allowTools, allowSearch) { ensureActive(); onText(it) }
             val source = response.body.source()
             while (true) {
                 ensureActive()

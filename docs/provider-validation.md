@@ -57,6 +57,8 @@ The `chatgpt` provider follows OpenAI's [open-source sign-in](https://developers
 
 A Gemini Live profile can hand its long tasks to the plan. Only `Brain.plan` uses it. The live model, `check`, `locate`, `risky` and transcription stay with Gemini. `LongTasksTest` covers saved profiles, the text and picture that are sent, commands that run while the reply is still arriving, every plan failure without a second provider, one driver for the phone, and stopping by voice. The connection between `CallService` and these parts has no JVM test.
 
+Normal control and guide chats also offer OpenAI's hosted [`web_search`](https://developers.openai.com/api/docs/guides/tools-web-search) tool beside the namespace. Preview, one-app and planner requests never do. If OpenAI refuses the tool before any output, the request is sent once more without it, and a success is remembered for that model until the app closes or the user signs out. `WebSearchTest` covers the request in each session mode, streamed and failed searches, a turn that mixes a search with a phone tool and its replay, refusals, stop and correction during a search, and removing citations in Arabic and English. **No live account has been checked**, so it is unknown which plans and models allow the tool on this route.
+
 The offline tests cannot show that OpenAI accepts the requests, that a given phone browser returns to the app, or how long Android keeps the app running during a slow sign-in. Check those with a real account and record only the outcome.
 
 Claude's 5.x models always think before they answer. For those the request sets low effort and a 16,384 token limit, because thinking counts toward the limit. Older saved Claude models are sent the same request as before.

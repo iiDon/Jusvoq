@@ -69,6 +69,8 @@ Jusvoq supports OpenAI’s [Sign in with ChatGPT](https://developers.openai.com/
 
 OpenAI receives your requests as text, visible screen text, tool results and, unless you turn them off, screenshots. No audio goes to OpenAI: Android speech services turn your voice into text. Jusvoq asks OpenAI not to store responses. It cannot read your ChatGPT conversations. Your sign-in is encrypted on your phone, left out of backups and sent only to OpenAI. Signing out also cancels it at OpenAI, and Jusvoq tells you if that could not be confirmed.
 
+With **Web search** on, the model can look up current facts such as match times, prices, weather and opening hours. The search question goes to OpenAI's search. Jusvoq sends no location and leaves links out of the answer. It is on by default for ChatGPT profiles, and you can turn it off in Settings. **Preview only** and **One app only** sessions never search. OpenAI decides which models and accounts can use it. This has not been checked with a live account yet.
+
 #### Keep Gemini's voice and plan long tasks with ChatGPT
 
 This is optional and off by default. In a Gemini Live profile, open **Settings → Advanced settings → Long tasks** and choose **Your ChatGPT plan**, then a planner model from your account. Gemini stays the voice of the call and does short steps itself. It hands tasks of about three or more steps, or ones that need reading and comparing, to ChatGPT. You can keep talking while a task runs. Saying “stop”, starting a correction, talking over the assistant, touching the screen or hanging up stops the task.

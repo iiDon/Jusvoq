@@ -426,6 +426,9 @@ internal fun PreferencesScreen(p: Prefs, resumes: Int, close: () -> Unit) {
                 ReplyPicker(profile.reply) { profile = profile.copy(reply = it) }
                 if (!readOnly) Toggle(tr("Guide only", "إرشاد فقط"), tr("Explain without controlling the phone.", "شرح الخطوات دون التحكم بالجوال."), profile.guide) { profile = profile.copy(guide = it) }
                 if (!readOnly) Toggle(tr("Draw on screen", "الرسم على الشاشة"), tr("Point out where to tap.", "توضيح مكان الضغط تلقائيًا."), profile.drawing) { profile = profile.copy(drawing = it) }
+                if (!readOnly && provider == CHATGPT) Toggle(tr("Web search", "البحث في الإنترنت"),
+                    tr("Questions about current facts go to OpenAI's search.", "تُرسل أسئلتك عن المعلومات الحديثة إلى بحث OpenAI."),
+                    profile.webSearch) { profile = profile.copy(webSearch = it) }
                 if (profile.reply == Reply.Voice && !profile.text && gemini) Toggle(tr("Speaker", "مكبّر الصوت"), tr("Play replies aloud.", "تشغيل الردود بصوت مرتفع."), speaker) { speaker = it }
                 if (profile.readByPhone) ReplyVoicePicker(p.english, replyVoice) { replyVoice = it }
             }
