@@ -1156,3 +1156,28 @@ class HangUpSwitchTest(unittest.TestCase):
         seen = asyncio.run(read_only_e2e.end_while_switching(end, observe, switch))
         self.assertEqual({"screen": True}, seen)
         self.assertEqual(["end", "switch", "reply"], events)
+
+
+class WindowSettleTest(unittest.TestCase):
+    def settle(self, samples):
+        import private_chat_e2e
+        now = [0.0]
+        seen = []
+
+        def sample():
+            seen.append(now[0])
+            return samples(now[0])
+
+        def sleep(seconds):
+            now[0] += seconds
+
+        private_chat_e2e.wait_for_windows(sample, still=2, limit=12, clock=lambda: now[0], sleep=sleep)
+        return now[0]
+
+    def test_waits_two_quiet_seconds_after_the_last_change(self):
+        self.assertAlmostEqual(2, self.settle(lambda t: "same"), delta=.3)
+        self.assertAlmostEqual(5, self.settle(lambda t: t if t < 3 else "same"), delta=.5)
+
+    def test_windows_that_never_settle_fail(self):
+        with self.assertRaises(AssertionError):
+            self.settle(lambda t: t)

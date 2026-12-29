@@ -13,6 +13,7 @@ import contextlib
 import asyncio
 import json
 import queue
+import re
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -335,8 +336,28 @@ def require_qa():
         raise RuntimeError(f"Select the disposable {qa_avd()} emulator")
 
 
+def window_list():
+    """Which windows exist, where they are and which one has the focus. No text from any of them."""
+    return re.findall(rb"Window #\d+ .*|mCurrentFocus=.*|[ ]frame=\S+", adb("shell", "dumpsys", "window"))
+
+
+def wait_for_windows(sample=window_list, still=2, limit=12, clock=time.monotonic, sleep=time.sleep):
+    """A private turn ends without a request when the window list changes as it starts, by design.
+    On a slow emulator Settings still settles seconds after it has the focus, so start after that."""
+    deadline = clock() + limit
+    last, since = sample(), clock()
+    while clock() - since < still:
+        if clock() > deadline:
+            raise AssertionError("windows did not settle")
+        sleep(.2)
+        now = sample()
+        if now != last:
+            last, since = now, clock()
+
+
 def held_turn(server, text):
     """Start a visible Settings turn and hold its first response."""
+    wait_for_windows()
     adb("shell", "am", "broadcast", "-a", "app.jusvoq.android.ASK", "-p", APP,
         "--es", "text", text)
     payload, release, sent = server.calls.get(timeout=12)
