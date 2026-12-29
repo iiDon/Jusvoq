@@ -1,19 +1,19 @@
 # Verify an Android release
 
-Download the APK and `SHA256SUMS.txt` from the same [Jusvoq release](https://github.com/iiDon/Jusvoq/releases). Use Android SDK Build Tools and Platform Tools. The examples use [Alpha 29](https://github.com/iiDon/Jusvoq/releases/tag/v0.2.0-alpha29), version code 30. See the [release review](release-review.md) and [Arabic instructions](release-review.md#arabic).
+Download the APK and `SHA256SUMS.txt` from the same [Jusvoq release](https://github.com/iiDon/Jusvoq/releases). Use Android SDK Build Tools and Platform Tools. The examples use [Alpha 30](https://github.com/iiDon/Jusvoq/releases/tag/v0.2.0-alpha30), version code 31. See the [release review](release-review.md) and [Arabic instructions](release-review.md#arabic).
 
 ## Check integrity and identity
 
 ```sh
 sha256sum -c SHA256SUMS.txt
-apksigner verify --verbose --print-certs Jusvoq-0.2.0-alpha29.apk
+apksigner verify --verbose --print-certs Jusvoq-0.2.0-alpha30.apk
 ```
 
-In PowerShell, compare `(Get-FileHash .\Jusvoq-0.2.0-alpha29.apk -Algorithm SHA256).Hash` with the checksum file. Hexadecimal case is immaterial.
+In PowerShell, compare `(Get-FileHash .\Jusvoq-0.2.0-alpha30.apk -Algorithm SHA256).Hash` with the checksum file. Hexadecimal case is immaterial.
 
 | Check | Expected SHA-256 |
 | --- | --- |
-| Alpha 29 APK only | `de8130873369b4558f822d1875e905ab4e273029cc36663addfab751018cd8f1` |
+| Alpha 30 APK only | `e795b159e1ee7439b26fac05dfee315e42d1a0a28dcaa1c52cfa7c4192e8e62e` |
 | Signer certificate | `39384db2f5b84cf01c48563986764b44b868c4da2c533debcc64bb7a5a7def7d` |
 
 The APK digest changes with each build. Compare the certificate with a previously trusted release as well. Stop if verification fails, the signer changes unexpectedly or an additional signer appears.
@@ -23,7 +23,7 @@ The APK digest changes with each build. Compare the certificate with a previousl
 Run the same policy check as CI against the candidate APK. The check reads the compiled manifest and follows its resource IDs. Signature verification remains a separate step.
 
 ```sh
-python3 tools/verify_apk.py Jusvoq-0.2.0-alpha29.apk --aapt2 "$ANDROID_HOME/build-tools/36.0.0/aapt2"
+python3 tools/verify_apk.py Jusvoq-0.2.0-alpha30.apk --aapt2 "$ANDROID_HOME/build-tools/36.0.0/aapt2"
 ```
 
 For manual inspection of the earlier Alpha 8 release, use the following commands.
@@ -41,7 +41,7 @@ For newer candidates, check the package `app.jusvoq.android`, version code, perm
 ## Upgrade and forward recovery drill
 
 1. On a disposable emulator, install the preceding verified release. Save a synthetic profile with a distinct language, reply preference and session mode. Use no personal data or real provider credentials.
-2. Run `adb install -r Jusvoq-0.2.0-alpha29.apk`. Reopen the app and check those values, permission status and the ability to edit and save the profile.
+2. Run `adb install -r Jusvoq-0.2.0-alpha30.apk`. Reopen the app and check those values, permission status and the ability to edit and save the profile.
 3. Simulate a faulty release on the test device. Prepare a corrected build with the same package, signing identity and a higher version code. Include migration support for data already written by the faulty build. Repeat both verification steps and install in place with `adb install -r`.
 4. Restart the device. Verify the corrected behavior and saved values. Record the API level, version codes, artifact digests and results. Block distribution on data loss or a failed migration.
 
