@@ -2,6 +2,7 @@ package app.jusvoq.android
 
 import android.Manifest
 import android.animation.ValueAnimator
+import android.view.MotionEvent
 import android.view.animation.DecelerateInterpolator
 import android.content.Context
 import android.content.Intent
@@ -95,6 +96,20 @@ class MainActivity : ComponentActivity() {
         /** Nothing but this app is on the screen. In split screen the agent may be working beside it. */
         internal var alone = false
             private set
+        /** Touches now go to this app or its keyboard. Ends as soon as another app takes over, before [visible] does. */
+        internal var focused = false
+            private set
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        focused = hasFocus
+    }
+
+    /** In split screen the focus may be on either side, so a touch on this side is reported by itself. */
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        PhoneControl.instance?.overlay?.ours(event.eventTime)
+        return super.dispatchTouchEvent(event)
     }
 
     private fun shown(now: Boolean, split: Boolean) {
@@ -114,6 +129,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStop() {
+        focused = false
         shown(false, split = false)
         super.onStop()
     }

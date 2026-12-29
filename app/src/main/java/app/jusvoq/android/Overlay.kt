@@ -76,8 +76,10 @@ class Overlay(private val context: PhoneControl) {
                 val person = e.getToolType(0) == MotionEvent.TOOL_TYPE_FINGER || e.getToolType(0) == MotionEvent.TOOL_TYPE_STYLUS
                 if (person && PhoneControl.instance?.gesturing == false) {
                     val at = e.eventTime
+                    // Sending, scrolling or typing in our own app is not taking the phone over. Its Stop button is.
+                    val inside = MainActivity.focused && MainActivity.alone
                     // Wait a moment: our own cards report their touches separately, in any order.
-                    main.postDelayed({ if (asking == 0 && ownTouch < at) CallService.userTouched() }, 100)
+                    main.postDelayed({ if (takesOver(at, ownTouch, inside, asking)) CallService.userTouched() }, 100)
                 }
             }
             island = controls
@@ -151,7 +153,8 @@ class Overlay(private val context: PhoneControl) {
         placeAnswer()
     }
 
-    private var ownTouch = 0L // last touch on one of our cards
+    private var ownTouch = 0L // last touch on one of our cards or in our app
+    fun ours(at: Long) { ownTouch = at }
     private var asking = 0 // open questions
     private var answer: LinearLayout? = null
     private var answerParams: LayoutParams? = null
@@ -296,6 +299,9 @@ class Overlay(private val context: PhoneControl) {
         }
     }
 }
+
+/** Did the user touch another app at [at]? Then the agent must let go. [inside]: our own app had the screen then. */
+internal fun takesOver(at: Long, ownTouch: Long, inside: Boolean, asking: Int) = !inside && asking == 0 && ownTouch < at
 
 /** WindowManager can reject a revoked token even before unbind reaches the main thread. */
 internal inline fun attachOverlay(rollback: () -> Unit, attach: () -> Unit): Boolean =
