@@ -22,7 +22,6 @@ import json
 
 import keyguard_qa
 from e2e import adb, on_qa_avd, qa_avd, start_call
-from websockets.asyncio.server import serve
 
 
 def memory_state():
@@ -289,6 +288,7 @@ async def main(mode):
     lock = keyguard_qa.secure_lock() if mode == "keyguard" else contextlib.nullcontext()
     # A sleeping emulator may miss the fixture's keepalive pings, which is not under test.
     pings = None if mode == "keyguard" else 20
+    from websockets.asyncio.server import serve  # Not needed by the offline tests.
     async with serve(run, "127.0.0.1", 28765, max_size=None, ping_interval=pings):
         try:
             adb("reverse", "tcp:8765", "tcp:28765")
