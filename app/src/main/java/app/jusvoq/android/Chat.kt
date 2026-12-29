@@ -77,7 +77,7 @@ internal class Chat(
     fun prepare(cycle: Any, words: String) {
         if (readOnly || !Call.active || busy || waiting.isNotEmpty()) return
         val key = EarlyCue.key(words)
-        val request = SpeechDraft.Prepared(words)
+        val request = SpeechDraft.Prepared(words).withApps(agent.appNames)
         // Local commands need no model, and one word is rarely the whole request.
         if (' ' !in key || request.stop || request.unfinished || request.repeat || request.command != null) return
         if (cycle !== this.cycle) { this.cycle = cycle; asked = 0 }
@@ -145,7 +145,8 @@ internal class Chat(
     internal fun ask(final: SpeechDraft.Final) = accept(final.request, final)
 
     @Synchronized
-    private fun accept(request: SpeechDraft.Prepared, speech: SpeechDraft.Final?) {
+    private fun accept(words: SpeechDraft.Prepared, speech: SpeechDraft.Final?) {
+        val request = if (readOnly) words else words.withApps(agent.appNames)
         pendingEnd.invalidate()
         // New input is a correction: never answer a prompt for the superseded request.
         LaunchWatch.cancelCurrent()
@@ -282,15 +283,20 @@ internal class Chat(
                 dispatch()
             }
             val ok = result.optBoolean("ok")
-            val receipt = result.optJSONArray("done")?.optString(0)
+            val receipt = result.optJSONArray("done")?.optString(0).orEmpty()
+            val error = result.optString("error")
             scrolls.finish(attempt, ok && !prefs.guide && attempt.verified(receipt))
             done += "$line: " + when {
-                !ok -> "blocked or unverified"
+                !ok -> "blocked or unverified" + if (LocalReply.needed(line)) " (${error.removePrefix("$line: ")})" else ""
                 line.startsWith("settings ") -> "requested, destination unverified"
+                line.startsWith("open ") || LocalReply.needed(line) -> receipt
                 else -> "performed"
             }
-            if (ok || corrected()) return SILENT
-            return SettingsNavigation.failureReply(line, result.optString("error"), prefs.english)
+            if (corrected()) return if (ok) SILENT else ""
+            // An opened page or app is its own answer. A flashlight or a volume may not be visible.
+            if (ok) return LocalReply.done(line, receipt, prefs.english) ?: SILENT
+            return SettingsNavigation.failureReply(line, error, prefs.english)
+                ?: LocalReply.failed(line, error, prefs.english)
                 ?: if (prefs.english) "I couldn't verify that step."
                 else "ما قدرت أتأكد من تنفيذ الخطوة."
         }
@@ -413,7 +419,7 @@ internal class Chat(
         val did = if (done.isEmpty()) "" else "(what you did: " + done.takeLast(12).joinToString("; ") + ") "
         val mine = if (silent) "" else reply
         if (!readOnly) synchronized(log) { log += listOf(Line(true, said.ifEmpty { "(not clear)" }), Line(false, did + mine)) }
-        if (!readOnly) memory.add(listOf(Line(true, said), Line(false, mine.ifEmpty { "(stopped)" })))
+        if (!readOnly) memory.add(listOf(Line(true, said), Line(false, mine.ifEmpty { if (SILENT in reply) "(done)" else "(stopped)" })))
         if (silent || (!readOnly && prefs.silent) || !Call.active) return true
         if (!prefs.quiet && !prefs.silent) speak(Call.plain(reply))
         trace("said: $reply")

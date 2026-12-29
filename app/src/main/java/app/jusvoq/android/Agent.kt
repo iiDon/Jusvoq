@@ -74,8 +74,16 @@ internal class Agent(
     val planning get() = planner?.isActive == true
     private val phone = PhoneTurn { planning }
 
-    private val installedApps by lazy { PhoneControl.instance?.launcherApps().orEmpty().joinToString(", ") { it.first } }
+    private val installedApps by lazy {
+        val found = PhoneControl.instance?.launcherApps().orEmpty()
+        appNames = AppNames(found)
+        found.joinToString(", ") { it.first }
+    }
     private fun apps() = installedApps
+
+    /** Empty until [warm] or the first model request has read the apps. Until then the model opens them. */
+    @Volatile override var appNames = AppNames.NONE
+        private set
 
     override fun systemPrompt(text: Boolean): String = buildString {
         if (readOnly) {

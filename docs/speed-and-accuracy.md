@@ -5,6 +5,7 @@ Keep fast decisions separate from planning and measure where time goes. Try the 
 | Evidence | Route | Check |
 | --- | --- | --- |
 | Complete standalone shortcut from text or final speech in idle control chat | Dispatch locally | No planner request. Check the resulting page or scroll receipt. |
+| Complete request for one installed app, the flashlight, media volume or playback in idle control chat | Dispatch locally with `open`, `torch`, `volume` or `media` | Require the exact app name and one matching package. Read the flashlight and volume back from Android. A media key is only sent, so check whether sound started or stopped. |
 | Known full UI label | Ask for `find(target="Language", exact=true)` | Match normalized text on each observed screen. A duplicate on that screen needs clarification. No visual lookup. |
 | Visible icon or uncertain label | Use ordinary find with vision if available | Check fresh evidence. A miss on a text search cannot rule out an icon. |
 | One explicit correction between two different named Settings pages in idle control chat | Dispatch the replacement locally | Require a complete open request, a correction cue and the full replacement label. Never reuse the first destination. |

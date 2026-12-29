@@ -1,13 +1,13 @@
 package app.jusvoq.android
 
-/** Match complete, explicit navigation requests only. Never infer a destination from a fragment. */
+/** Match complete, explicit requests only. Never infer a destination from a fragment. */
 internal object QuickRequest {
     private val spaces = Regex("\\s+")
     private val marks = Regex("[\u064B-\u065F\u0640]")
     // Treat direction marks and isolates as boundaries. Never join fragments or accept overrides.
     private val direction = Regex("[\u061C\u200E\u200F\u2066-\u2069]")
 
-    private fun normalized(text: String) = text.lowercase().replace(direction, " ").trim().trimEnd('!')
+    internal fun normalized(text: String) = text.lowercase().replace(direction, " ").trim().trimEnd('!')
         .let { if (it.endsWith("..")) it else it.removeSuffix(".") }
         .replace(marks, "").replace('إ', 'ا').replace('أ', 'ا').replace(spaces, " ").trim()
 
@@ -38,7 +38,7 @@ internal object QuickRequest {
     // A completed replacement needs an explicit correction. "لا أقصد" can also negate a page.
     private val replacement = Regex("""(?:[.,،] ?| )(?:(?:no|actually)${separator}i meant?|لا${separator}قصدي) """)
 
-    private fun unfinishedCorrection(text: String): Boolean {
+    private fun unfinishedCorrection(text: String, apps: AppNames): Boolean {
         // Most recognition updates are unrelated. Avoid scanning them with the full pattern.
         if (!text.endsWith("mean") && !text.endsWith("meant") &&
             !text.endsWith("قصدي") && !text.endsWith("اقصد") &&
@@ -48,25 +48,24 @@ internal object QuickRequest {
         // Only a standalone cue or a complete shortcut followed by one. Leave prose to the model.
         val cue = correction.find(text) ?: return false
         val original = text.take(cue.range.first).trimEnd(' ', '.', '…', ',', '،', '—', '-')
-        return original.isEmpty() || original in repeats || commandFor(original) != null
+        return original.isEmpty() || original in repeats || commandFor(original, apps) != null
     }
 
-    @JvmInline
-    value class Match private constructor(private val key: String) {
+    class Match private constructor(private val key: String, private val apps: AppNames) {
         private val stem get() = key.trimEnd('.', '…').trimEnd()
         val stop get() = stem in stops
         val unfinished: Boolean get() {
             val text = stem
             // Speech recognizers may omit punctuation even after an explicit correction cue.
             // A recognizer can leave a comma after the cue. Never strip it from an action.
-            if (unfinishedCorrection(text.trimEnd(',', '،', ' '))) return true
-            return (key.endsWith("..") || key.endsWith('…')) && (text in repeats || commandFor(text) != null)
+            if (unfinishedCorrection(text.trimEnd(',', '،', ' '), apps)) return true
+            return (key.endsWith("..") || key.endsWith('…')) && (text in repeats || commandFor(text, apps) != null)
         }
         val repeat get() = key in repeats
-        val command get() = commandFor(key)
+        val command get() = commandFor(key, apps)
 
         companion object {
-            fun from(text: String) = Match(normalized(text))
+            fun from(text: String, apps: AppNames = AppNames.NONE) = Match(normalized(text), apps)
         }
     }
 
@@ -80,23 +79,74 @@ internal object QuickRequest {
 
     fun followUp(text: String) = Match.from(text).repeat
     fun stop(text: String) = Match.from(text).stop
-    fun command(text: String, guide: Boolean): String? = if (guide) null else Match.from(text).command
+    fun command(text: String, guide: Boolean, apps: AppNames = AppNames.NONE): String? =
+        if (guide) null else Match.from(text, apps).command
 
-    private fun commandFor(key: String): String? {
+    private fun commandFor(key: String, apps: AppNames): String? {
         return when (key) {
             "scroll up", "page up", "مرر لفوق", "مرر للاعلى", "مرر فوق", "اطلع فوق", "اطلع لفوق" -> "scroll up"
             "scroll down", "page down", "مرر لتحت", "مرر للاسفل", "مرر تحت", "انزل تحت", "انزل لتحت" -> "scroll down"
             "go home", "go to home screen", "go to the home screen", "home screen", "افتح الشاشة الرئيسية",
             "ارجع للشاشة الرئيسية", "روح للشاشة الرئيسية", "الشاشة الرئيسية" -> "press home"
             "back", "go back", "ارجع", "رجوع", "ارجع ورا", "ارجع لورا", "ارجع للخلف" -> "press back"
-            else -> settings(key)
+            // A Settings page keeps its name even when an app has the same one.
+            else -> direct[polite(key)] ?: settings(key) ?: app(key, apps)
         }
+    }
+
+    private fun polite(key: String) = key.removePrefix("please ").removePrefix("لو سمحت ")
+
+    /** Whole sentences only. A bare "next", "mute" or "التالي" can mean many things, so the model decides. */
+    private val direct: Map<String, String> = buildMap {
+        // Speech and keyboards mix these two endings.
+        fun on(command: String, words: String) = words.trimIndent().split("|", "\n").map { it.trim() }.filter { it.isNotEmpty() }
+            .forEach { put(it, command); put(it.replace('ة', 'ه').replace('ى', 'ي'), command) }
+        on("torch on", """turn on the flashlight|turn on flashlight|turn the flashlight on|flashlight on
+            turn on the torch|turn on torch|turn the torch on|torch on
+            شغل الكشاف|شغل لي الكشاف|شغل كشاف الجوال|افتح الكشاف|ولع الكشاف""")
+        on("torch off", """turn off the flashlight|turn off flashlight|turn the flashlight off|flashlight off
+            turn off the torch|turn off torch|turn the torch off|torch off
+            طف الكشاف|طفي الكشاف|اطفي الكشاف|اطفئ الكشاف|طف كشاف الجوال|سكر الكشاف|قفل الكشاف""")
+        on("press volume_up", """volume up|turn up the volume|turn the volume up|raise the volume|increase the volume
+            ارفع الصوت|ارفع صوت الجوال|علي الصوت|عل الصوت|زد الصوت|زيد الصوت""")
+        on("press volume_down", """volume down|turn down the volume|turn the volume down|lower the volume|decrease the volume
+            قصر الصوت|قصر صوت الجوال|نزل الصوت|خفض الصوت|اخفض الصوت|وطي الصوت""")
+        on("volume mute", "mute the volume|mute the sound|mute the media|اكتم الصوت|كتم الصوت|اكتم صوت الجوال")
+        on("volume unmute", "unmute the volume|unmute the sound|unmute the media|الغ كتم الصوت|الغي كتم الصوت|فك كتم الصوت")
+        on("media pause", """pause the music|pause music|pause the song|stop the music|stop the song
+            وقف الاغنية|وقف الاغاني|وقف الموسيقى|اوقف الاغنية|اوقف الاغاني|اوقف الموسيقى""")
+        on("media play", """play the music|play music|resume the music|resume music|resume the song
+            شغل الموسيقى|كمل الموسيقى|كمل الاغنية""")
+        on("media next", """next song|next track|play the next song|skip this song|skip the song
+            الاغنية التالية|الاغنية اللي بعدها|شغل الاغنية التالية|شغل الاغنية اللي بعدها""")
+        on("media previous", """previous song|previous track|play the previous song
+            الاغنية السابقة|الاغنية اللي قبلها|شغل الاغنية السابقة|شغل الاغنية اللي قبلها""")
+        on("press notifications", """open notifications|open the notifications|open my notifications|show notifications|show my notifications
+            افتح الاشعارات|افتح لي الاشعارات|نزل الاشعارات|ورني الاشعارات""")
+        on("press recents", """open recent apps|open the recent apps|show recent apps|show the recent apps
+            افتح التطبيقات الاخيرة|افتح التطبيقات المفتوحة|ورني التطبيقات المفتوحة""")
+    }
+
+    /** The whole rest of the sentence must be one app's name. "افتح واتساب وارسل" is a task for the model. */
+    private fun app(key: String, apps: AppNames): String? {
+        val request = polite(key)
+        val page = openPage(key)
+        val names = when {
+            page != null -> listOfNotNull(
+                page, page.removePrefix("تطبيق "),
+                page.takeIf { it.endsWith(" app") }?.removeSuffix(" app")?.removePrefix("the "),
+            )
+            request.startsWith("شغل تطبيق ") -> listOf(request.removePrefix("شغل تطبيق "))
+            else -> return null
+        }
+        // The package is exact. A label could match another app if this one was removed meanwhile.
+        return names.distinct().mapNotNull(apps::find).distinct().singleOrNull()?.let { "open \"$it\"" }
     }
 
     // Accept only a complete open request followed by a known system page.
     // Never strip qualifiers from other commands or run a prefix of a longer task.
     private fun openPage(key: String): String? {
-        val request = key.removePrefix("please ").removePrefix("لو سمحت ")
+        val request = polite(key)
         return when {
             request.startsWith("open ") -> request.removePrefix("open ").removeSuffix(" please")
             request.startsWith("افتح ") -> request.removePrefix("افتح ").removePrefix("لي ")

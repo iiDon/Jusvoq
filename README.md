@@ -73,7 +73,9 @@ Alpha 29 and later start with Gemini Live 1 for calls and Gemini Helium for plan
 
 ### Quick commands
 
-During an active chat session, try **Scroll down**, **Go back**, **Go home**, or **Open Bluetooth settings**. When idle in control mode, Jusvoq handles exact navigation commands locally after receiving typed text or an Android speech transcript. The same permission and control checks apply. Questions and combined requests still go to the model. Gemini Live processes streaming microphone input directly.
+During an active chat session, try **Scroll down**, **Go back**, **Go home**, or **Open Bluetooth settings**. When idle in control mode, Jusvoq handles exact navigation commands locally after receiving typed text or an Android speech transcript. The same permission and control checks apply.
+
+The same works for **Open WhatsApp** (the exact name of one installed app), **Turn on the flashlight**, **Turn up the volume**, **Mute the sound**, **Pause the music**, **Next song**, **Open notifications** and **Show recent apps**. Jusvoq reports the flashlight and volume as Android confirms them. It can send “next song” but cannot confirm that the track changed. Questions and combined requests still go to the model. Gemini Live processes streaming microphone input directly.
 
 Scrolling uses the app's own controls where it offers them, and a swipe otherwise. You can also ask to jump to something further down the page, set a slider such as brightness to a percentage, or use an app's own item actions such as **Archive**. Sensitive ones still ask first.
 

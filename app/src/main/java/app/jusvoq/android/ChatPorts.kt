@@ -15,6 +15,8 @@ internal interface ChatHands {
     fun readOnlyGuard(): ReadOnlyTurn?
     /** The same token means this session is still on and the phone was never locked or off in between. Null otherwise. */
     fun presence(): Any? = null
+    /** Names a complete "open" request may use without a model. Read from memory, so partial words may ask too. */
+    val appNames: AppNames get() = AppNames.NONE
     fun systemPrompt(text: Boolean = false): String
     fun tools(text: Boolean = false): JSONArray
     suspend fun seen(): String

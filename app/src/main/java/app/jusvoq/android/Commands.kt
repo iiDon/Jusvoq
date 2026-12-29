@@ -51,11 +51,13 @@ data class Command(
 class BadLine(message: String) : Exception(message)
 
 object Lines {
-    val ACTING = setOf("settings", "open", "link", "click", "hold", "type", "press", "scroll", "drag", "alarm", "timer", "set", "do")
+    val ACTING = setOf("settings", "open", "link", "click", "hold", "type", "press", "scroll", "drag", "alarm", "timer", "set", "do",
+        "torch", "volume", "media")
     val KEYS = setOf(
         "back", "home", "recents", "notifications", "quick_settings", "enter", "lock", "power_menu", "screenshot",
         "volume_up", "volume_down", "close_shade",
     )
+    val MEDIA = setOf("play", "pause", "next", "previous")
     val SETTINGS = setOf(
         "home", "about", "wifi", "bluetooth", "display", "sound", "apps", "battery", "battery_saver",
         "language", "notifications", "accessibility", "storage", "date_time",
@@ -192,6 +194,21 @@ object Lines {
                 val t = element(q) ?: need("a slider (#N) and a percentage")
                 val p = q.removeFirstOrNull()?.let(::percent) ?: need("a percentage from 0 to 100")
                 Command(verb, target = t, text = p.toString())
+            }
+            "torch" -> {
+                val state = q.removeFirstOrNull()?.lowercase()
+                if (state != "on" && state != "off") need("on or off")
+                Command(verb, text = state)
+            }
+            "volume" -> {
+                val level = q.removeFirstOrNull()?.lowercase().orEmpty()
+                Command(verb, text = if (level == "mute" || level == "unmute") level
+                    else percent(level)?.toString() ?: need("a percentage from 0 to 100, mute or unmute"))
+            }
+            "media" -> {
+                val key = q.removeFirstOrNull()?.lowercase()
+                if (key !in MEDIA) need("one of: ${MEDIA.joinToString()}")
+                Command(verb, text = key!!)
             }
             "do" -> {
                 val t = element(q) ?: need("#N and the name of its action")
