@@ -93,6 +93,8 @@ Requests with a clear number work too: **Set a timer for 10 minutes**, **Timer f
 
 Your phone can answer short questions about itself: **What time is it?**, **What's the date?**, **What's the Hijri date?** (Umm al-Qura calendar), **How much battery is left?**, **Is my phone charging?** and **What's the volume?**. These answers need no model, change nothing and also work in guide mode. A question about another place or day goes to the model. If the volume is at zero, **Unmute the sound** raises it to about 30 percent.
 
+**Call Mohammed** opens your phone app with the number filled in; you press the call button. **Open my WhatsApp chat with Mohammed** opens that chat and sends nothing. Your phone looks the name up itself and does not send the contact to the model provider. This needs contacts access and one clear match: the full saved name, or a first name that only one contact has, with one number, a default number or a single mobile. Otherwise the request goes to the model as before. Whatever is on the screen, including a number in the phone app, is still shared if you then ask the model something.
+
 Scrolling uses the app's own controls where it offers them, and a swipe otherwise. You can also ask to jump to something further down the page, set a slider such as brightness to a percentage, or use an app's own item actions such as **Archive**. Sensitive ones still ask first.
 
 For other requests, a chat model can start preparing its answer while you finish speaking and send several clear steps at once. Jusvoq acts only after your final words, checks each target again and stops at the first step that fails. Sensitive actions still ask for confirmation.

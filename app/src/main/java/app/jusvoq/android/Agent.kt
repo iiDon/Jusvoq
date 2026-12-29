@@ -1,11 +1,8 @@
 package app.jusvoq.android
 
-import android.Manifest
 import android.content.Context
-import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.os.SystemClock
-import android.provider.ContactsContract.CommonDataKinds.Phone
 import android.util.Base64
 import androidx.core.graphics.scale
 import java.io.ByteArrayOutputStream
@@ -134,6 +131,17 @@ internal class Agent(
         timed({ it.optBoolean("ok") }) {
             actionBatch(listOf(attempt.line), screen = null) { execute(it, beforeDispatch) }
         }
+
+    private val phoneBook = DevicePhoneBook(context)
+
+    override suspend fun reach(request: ContactRequest, beforeDispatch: () -> Unit): Boolean = timed({ it }) {
+        if (readOnly || guide) return@timed false
+        // Checked again before the action. A locked phone should not read the contacts either.
+        if (control().isLocked()) throw ActionFailed(PhoneControl.LOCKED)
+        val command = ContactLookup.command(request, phoneBook) ?: return@timed false
+        execute(command, beforeDispatch)
+        true
+    }
 
     private suspend fun <T> timed(success: (T) -> Boolean, block: suspend () -> T): T {
         val window = timings ?: return block()
@@ -459,7 +467,7 @@ internal class Agent(
     override fun stop() { planner?.cancel() }
 
     private suspend fun contacts(name: String): JSONObject {
-        if (context.checkSelfPermission(Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) {
+        if (!phoneBook.allowed) {
             throw ActionFailed("no contacts permission: search for the name inside the app")
         }
         val want = Rules.norm(name)
@@ -471,14 +479,11 @@ internal class Agent(
         if (!Call.active || control().isLocked()) throw ActionFailed("Call unavailable")
         val found = JSONArray()
         val seen = HashSet<String>()
-        val columns = arrayOf(Phone.DISPLAY_NAME, Phone.NUMBER, Phone.NORMALIZED_NUMBER)
-        context.contentResolver.query(Phone.CONTENT_URI, columns, null, null, null)?.use { c ->
-            while (c.moveToNext() && found.length() < 10) {
-                val n = c.getString(0) ?: continue
-                val number = c.getString(2) ?: c.getString(1) ?: continue
-                if (Rules.norm(n).contains(want) && seen.add(n + number)) {
-                    found.put(JSONObject().put("name", n).put("number", number))
-                }
+        for (entry in phoneBook.entries()) {
+            if (found.length() == 10) break
+            val number = entry.normalized ?: entry.number
+            if (Rules.norm(entry.name).contains(want) && seen.add(entry.name + number)) {
+                found.put(JSONObject().put("name", entry.name).put("number", number))
             }
         }
         return JSONObject().put("ok", true).put("contacts", found)

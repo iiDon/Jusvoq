@@ -14,6 +14,8 @@ internal class SpeechDraft(private val now: () -> Long) {
         val unfinished: Boolean
         val repeat: Boolean
         val command: String?
+        /** Only the words. Whether such a contact exists is not known here. */
+        val contact: ContactRequest?
         /** Something the phone answers itself. It changes nothing, so it is separate from [command]. */
         val question: PhoneQuestion?
         val pausedQuestion: Boolean
@@ -24,6 +26,7 @@ internal class SpeechDraft(private val now: () -> Long) {
             unfinished = match.unfinished
             repeat = match.repeat
             command = match.command
+            contact = if (stop || unfinished || repeat || command != null) null else match.contact
             question = match.question
             pausedQuestion = match.pausedQuestion
         }
@@ -49,7 +52,7 @@ internal class SpeechDraft(private val now: () -> Long) {
     fun partial(text: String?) {
         if (ended || pending?.text == text) return
         pending = text?.takeIf { it.length <= 128 && it.isNotBlank() }?.let(::Prepared)
-            ?.takeIf { it.stop || it.repeat || it.command != null || it.question != null }
+            ?.takeIf { it.stop || it.repeat || it.command != null || it.contact != null || it.question != null }
     }
 
     @Synchronized

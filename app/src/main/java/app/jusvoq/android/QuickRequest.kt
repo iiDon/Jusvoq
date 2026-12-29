@@ -59,11 +59,14 @@ internal object QuickRequest {
             // A recognizer can leave a comma after the cue. Never strip it from an action.
             // Only a standalone cue or a complete shortcut followed by one. Leave prose to the model.
             val original = beforeCue(text.trimEnd(',', '،', ' '))
-            if (original != null && (original.isEmpty() || original in repeats || commandFor(original, apps) != null)) return true
-            return (key.endsWith("..") || key.endsWith('…')) && (text in repeats || commandFor(text, apps) != null)
+            if (original != null && (original.isEmpty() || original in repeats || acts(original))) return true
+            return (key.endsWith("..") || key.endsWith('…')) && (text in repeats || acts(text))
         }
+        private fun acts(text: String) = commandFor(text, apps) != null || ContactRequest.from(text) != null
         val repeat get() = key in repeats
         val command get() = commandFor(key, apps)
+        /** A person to call or a chat to open. The contacts are read later, for the final words only. */
+        val contact get() = ContactRequest.from(key)
         val question get() = PhoneQuestion.from(key)
         /** A question that trails off or ends in a correction cue. Kept apart from [unfinished], which stops running work. */
         val pausedQuestion get() = PhoneQuestion.paused(key) ||

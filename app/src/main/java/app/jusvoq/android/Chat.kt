@@ -38,6 +38,7 @@ internal class Chat(
         val parts: JSONArray,
         val text: Deferred<String>,
         val command: ScrollContext.Attempt? = null,
+        val contact: ContactRequest? = null,
         val speech: SpeechDraft.Final? = null,
         val early: Early? = null,
         /** Where things stood when the user asked. Only [tellDropped] reads them. */
@@ -80,6 +81,8 @@ internal class Chat(
         // Local commands need no model, and one word is rarely the whole request.
         if (request.question != null || request.pausedQuestion) return
         if (' ' !in key || request.stop || request.unfinished || request.repeat || request.command != null) return
+        // The phone may handle this itself, so the name must not leave it yet.
+        if (!prefs.guide && ContactRequest.expected(words)) return
         if (cycle !== this.cycle) { this.cycle = cycle; asked = 0 }
         if (asked >= MAX_EARLY) return
         asked++
@@ -181,7 +184,8 @@ internal class Chat(
             clarify(busy)
             return
         }
-        add(Said(JSONArray().put(words(text)), scope.async { text }, command, speech, ready, presence()))
+        val contact = if (readOnly || prefs.guide || busy) null else request.contact
+        add(Said(JSONArray().put(words(text)), scope.async { text }, command, contact, speech, ready, presence()))
     }
 
     /** Said, shown and kept like any other reply, so a follow-up question makes sense. */
@@ -323,6 +327,20 @@ internal class Chat(
                 ?: LocalReply.failed(line, error, prefs.english)
                 ?: if (prefs.english) "I couldn't verify that step."
                 else "ما قدرت أتأكد من تنفيذ الخطوة."
+        }
+        heard.singleOrNull()?.contact?.let { request ->
+            val failure = try {
+                val reached = agent.reach(request) {
+                    // The contacts take a moment to read. A correction can arrive meanwhile.
+                    if (corrected() || prefs.guide) throw ActionFailed("Shortcut expired")
+                    dispatch()
+                }
+                if (!reached) return@let
+                null
+            } catch (e: ActionFailed) { e.message.orEmpty() }
+            done += LocalReply.contactNote(request, failure == null)
+            if (corrected()) return if (failure == null) SILENT else ""
+            return LocalReply.contact(request, failure, prefs.english) ?: SILENT
         }
         val screen = agent.seen()
         // Early work counts only when the same window still shows exactly the same elements.

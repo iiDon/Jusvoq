@@ -25,6 +25,11 @@ internal interface ChatHands {
     fun window(): Any? = null
     suspend fun run(call: ToolCall): JSONObject
     suspend fun shortcut(attempt: ScrollContext.Attempt, beforeDispatch: () -> Unit): JSONObject
+    /**
+     * Fills in the dialer or opens the chat of the one contact meant. False: nothing happened and the model decides.
+     * Throws [ActionFailed] when the step was refused or could not be confirmed. Its message never holds a number.
+     */
+    suspend fun reach(request: ContactRequest, beforeDispatch: () -> Unit): Boolean = false
     suspend fun write(answer: String)
     /** The answer to a question about the phone itself. Reads only and never waits for an action. Null: ask the model. */
     fun answer(question: PhoneQuestion, english: Boolean): String? = null

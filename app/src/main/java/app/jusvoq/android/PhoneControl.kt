@@ -7,10 +7,12 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Path
 import android.graphics.Rect
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import android.provider.AlarmClock
+import android.telecom.TelecomManager
 import android.view.Display
 import android.view.KeyEvent
 import android.view.WindowManager
@@ -368,6 +370,10 @@ class PhoneControl : AccessibilityService() {
             "settings" -> openSettings(c.text)
             "open" -> openApp(c.text)
             "link" -> openUrl(c.text)
+            // ACTION_DIAL only fills in the number. The user presses the call button.
+            "dial" -> handOver(Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", c.text, null)),
+                getSystemService(TelecomManager::class.java)?.defaultDialerPackage, "the dialer")
+            "chat" -> handOver(Intent(Intent.ACTION_VIEW, "whatsapp://send?phone=${c.text}".toUri()), DevicePhoneBook.WHATSAPP, "the chat")
             "click" -> press(c.target!!, confirmRisky, long = false)
             "hold" -> press(c.target!!, confirmRisky, long = true)
             "type" -> type(c, confirmRisky)
@@ -657,6 +663,25 @@ class PhoneControl : AccessibilityService() {
         while (SystemClock.uptimeMillis() < end && rootInActiveWindow?.packageName == before) delay(60)
         settle(baseline = baseline)
         return "opened link"
+    }
+
+    /** Gives a number to one app and waits until that app is in front. No message here may hold the number. */
+    private suspend fun handOver(intent: Intent, target: String?, what: String): String {
+        val before = rootInActiveWindow?.packageName
+        val baseline = lastChange
+        pulse()
+        try {
+            startActivity(intent.setPackage(target).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        } catch (_: Exception) {
+            throw ActionFailed("no app can open $what")
+        }
+        fun arrived() = rootInActiveWindow?.packageName.let { if (target != null) it == target else it != null && it != before }
+        val end = SystemClock.uptimeMillis() + 5000
+        while (SystemClock.uptimeMillis() < end && !arrived() && !isController(rootInActiveWindow?.packageName)) delay(60)
+        settle(baseline = baseline)
+        if (isController(rootInActiveWindow?.packageName)) throw PromptStop(PROMPT_PENDING)
+        if (!arrived()) throw ActionFailed("Requested $what, but it did not come to the foreground.")
+        return "opened $what"
     }
 
     /** The element a target names (a visible text gets up to 3 s to appear), or null for plain X Y. */
