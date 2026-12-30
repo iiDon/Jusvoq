@@ -1264,3 +1264,63 @@ class StaleHangUpTest(unittest.TestCase):
             self.assertEqual({"reply": 1798570000.2, "front": 1798570000.25, "stop": 1798570000.51}, chat.device_events("0"))
         with patch.object(chat, "adb", return_value=b""):
             self.assertEqual({"reply": None, "front": None, "stop": None}, chat.device_events("0"))
+
+
+class SpeechTimingTest(unittest.TestCase):
+    def rows(self, *names):
+        return [(name, 1_000_000 * i) for i, name in enumerate(names)]
+
+    def early(self, case, names, requests, front, in_flight=False):
+        import speech_timing as timing
+        return timing.judge_early(case, self.rows(*names), requests, getattr(timing, front), in_flight)
+
+    def test_rows_come_from_the_two_timing_tags_only(self):
+        import speech_timing as timing
+        self.assertEqual(("final", 12), timing.parse("D/JusvoqTiming: final 12\r\n"))
+        self.assertEqual(("frame", 34), timing.parse("D/JusvoqLaunch: commit 34"))
+        for other in ("D/JusvoqLaunch: dispatch 5", "D/Jusvoq  : final 12", "--------- beginning of main"):
+            self.assertIsNone(timing.parse(other), other)
+        with self.assertRaisesRegex(RuntimeError, "^Malformed timing row$"):
+            timing.parse("D/JusvoqTiming: final soon")
+
+    def test_a_prepared_answer_counts_only_when_it_was_used(self):
+        names = ("offered", "final", "dispatch", "tool", "returned")
+        self.assertEqual([], self.early("unchanged", names, [(True, True, False)], "FIRST"))
+        self.assertTrue(self.early("unchanged", names, [(True, True, False), (False, True, False)], "SECOND"))
+        self.assertTrue(self.early("changed", names, [(True, True, False), (False, True, False)], "FIRST"), "the stale answer acted")
+
+    def test_a_tool_before_the_final_words_fails_even_with_the_right_page(self):
+        names = ("offered", "tool", "returned", "final", "dispatch")
+        self.assertIn("a tool ran before the final words", self.early("unchanged", names, [(True, True, False)], "FIRST"))
+        self.assertIn("a tool ran before the final words", self.early("mute", ("offered", "tool"), [(True, True, False)], "STAY"))
+
+    def test_a_dropped_running_request_must_be_cancelled(self):
+        for case in ("mute", "stop", "end"):
+            self.assertEqual([], self.early(case, ("offered",), [(True, False, True)], "STAY", in_flight=True))
+            self.assertTrue(self.early(case, ("offered",), [(True, True, False)], "STAY", in_flight=True))
+            self.assertEqual([], self.early(case, ("offered",), [(True, True, False)], "STAY"), "answered before the user decided")
+
+    def test_a_private_trial_needs_an_offer_and_sends_only_the_final_words(self):
+        self.assertEqual([], self.early("private", ("offered", "final"), [(False, True, False)], "STAY"))
+        self.assertTrue(self.early("private", ("offered", "final"), [(True, True, False)], "STAY"))
+        self.assertTrue(self.early("private", ("final",), [(False, True, False)], "STAY"), "without an offer nothing was tested")
+
+    def test_visible_times_start_at_the_final_words(self):
+        import speech_timing as timing
+        times, problem = timing.judge_visible([("final", 0), ("dispatch", 2_000_000), ("frame", 1_000_000), ("frame", 7_000_000),
+                                               ("changed", 9_000_000), ("verified", 9_500_000), ("returned", 30_000_000)])
+        self.assertIsNone(problem)
+        self.assertEqual({"dispatch": 2, "changed": 9, "verified": 9.5, "returned": 30, "frame": 7}, times)
+
+    def test_a_visible_trial_with_missing_double_or_reordered_events_is_a_failure(self):
+        import speech_timing as timing
+        for names, reason in ((("final", "dispatch", "returned"), "missing changed, verified"),
+                              (("final", "final", "dispatch", "changed", "verified", "returned"), "two final events"),
+                              (("final", "changed", "dispatch", "verified", "returned"), "out of order")):
+            times, problem = timing.judge_visible(self.rows(*names))
+            self.assertIsNone(times)
+            self.assertIn(reason, problem)
+
+    def test_percentiles_are_nearest_rank(self):
+        import speech_timing as timing
+        self.assertEqual((15, 29), (timing.percentile(range(1, 31), .5), timing.percentile(range(1, 31), .95)))

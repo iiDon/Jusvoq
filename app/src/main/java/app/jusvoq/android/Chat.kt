@@ -293,6 +293,7 @@ internal class Chat(
     ): String {
         fun dispatch() {
             if (BuildConfig.DEBUG) heard.lastOrNull()?.speech?.firstDispatch { ms, reused ->
+                StepTrace.dispatched()
                 android.util.Log.d("Jusvoq", "Speech final to first tool: ${ms}ms, prepared=$reused")
             }
         }
