@@ -1,5 +1,6 @@
 package app.jusvoq.android
 
+import android.media.AudioManager
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -28,5 +29,32 @@ class MicrophoneTest {
         assertSame(first, first.withMute(false))
         assertTrue(first.copy(speaker = false).acceptsAudioFrom(first))
         assertFalse(first.copy(startedAt = 11).acceptsAudioFrom(first))
+    }
+
+    @Test fun aCallHeldBySomeoneElseCountsButOurOwnCommunicationModeDoesNot() {
+        assertTrue(onPhone(AudioManager.MODE_IN_CALL, ownCommunication = true))
+        assertTrue(onPhone(AudioManager.MODE_IN_CALL, ownCommunication = false))
+        assertTrue(onPhone(AudioManager.MODE_IN_COMMUNICATION, ownCommunication = false))
+        assertFalse(onPhone(AudioManager.MODE_IN_COMMUNICATION, ownCommunication = true))
+        for (mode in listOf(AudioManager.MODE_NORMAL, AudioManager.MODE_RINGTONE)) assertFalse(onPhone(mode, ownCommunication = false))
+    }
+
+    @Test fun soundFromAPhoneCallIsNeverAcceptedNorIsWhatWasRecordedAcrossItsEnd() {
+        val call = first.withPhone(true)
+        val after = call.withPhone(false)
+        assertTrue(call.micBusy)
+        assertFalse(call.acceptsAudioFrom(call))
+        assertFalse(call.acceptsAudioFrom(first))
+        assertFalse(after.acceptsAudioFrom(call))
+        assertFalse("queued before the call ended", after.acceptsAudioFrom(first))
+        assertTrue(after.acceptsAudioFrom(after))
+        assertSame(first, first.withPhone(false))
+    }
+
+    @Test fun aSilencedMicrophoneIsBusyWithoutChangingTheMute() {
+        val silenced = first.copy(silenced = true)
+        assertTrue(silenced.micBusy)
+        assertFalse(silenced.muted)
+        assertFalse(first.micBusy)
     }
 }

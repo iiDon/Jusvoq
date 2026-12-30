@@ -64,6 +64,7 @@ class CallService : Service() {
     private val taskVoice = TaskVoice(SystemClock::elapsedRealtime)
     private val unsent = ArrayDeque<String>()
     private var replay: SpeechReplay? = null
+    private val phoneWatch = AudioCleanup()
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -118,6 +119,7 @@ class CallService : Service() {
             phase(Phase.Listening)
             return START_NOT_STICKY
         }
+        watchPhone(ownCommunication = !own && !written)
         if (own) {
             val systemInput = prefs.provider != "gemini"
             speech = SystemSpeech(this, prefs.english, prefs.replyVoice, onEarly = { cycle, words -> chat?.prepare(cycle, words) },
@@ -137,6 +139,21 @@ class CallService : Service() {
         scope.launch { connection(url) }
         if (!access.readOnly && prefs.vision) scope.launch { pictures() }
         return START_NOT_STICKY
+    }
+
+    /** Before Android 12 there is no such notice, and the session goes on as before. */
+    private fun watchPhone(ownCommunication: Boolean) {
+        if (android.os.Build.VERSION.SDK_INT < 31) return
+        val manager = getSystemService(android.media.AudioManager::class.java)
+        val listener = android.media.AudioManager.OnModeChangedListener { mode ->
+            val busy = onPhone(mode, ownCommunication)
+            Call.update { it.withPhone(busy) }
+            speech?.hold(busy)
+        }
+        manager.addOnModeChangedListener(mainExecutor, listener)
+        phoneWatch.add { manager.removeOnModeChangedListener(listener) }
+        // A session can also start during a call.
+        main.post { if (!stopped) listener.onModeChanged(manager.mode) }
     }
 
     /** A note for the live model. One that comes while the call reconnects waits for the new connection. */
@@ -536,6 +553,7 @@ class CallService : Service() {
         if (stopped) return
         synchronized(this) { stopped = true }
         pendingEnd.invalidate()
+        phoneWatch.close()
         speech?.close()
         speech = null
         if (chat == null && ::memory.isInitialized && !access.readOnly) memory.add(Call.state.value.lines.takeLast(20))

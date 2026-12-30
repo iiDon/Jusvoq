@@ -94,6 +94,7 @@ internal class SystemSpeech(
     private var voice: TextToSpeech? = null
     private var closed = false
     private var muted = false
+    private var held = false
     private var noVoice: Said? = NO_VOICE // null when replies can be read
     private var rate = 1f
     private var generation = 0
@@ -176,7 +177,7 @@ internal class SystemSpeech(
         gate.pause()
         place = null
         val playing = reading ?: return
-        if (Build.VERSION.SDK_INT < 33 || closed || !listenEnabled) return
+        if (Build.VERSION.SDK_INT < 33 || closed || held || !listenEnabled) return
         val proven = ownSoundFor()?.let(sound::proven) == true
         val here = place()
         if (!interruptions.allowed(muted || Call.state.value.muted, proven, here.private, canceller)) return
@@ -275,7 +276,7 @@ internal class SystemSpeech(
 
     private fun restart(delay: Long = 350) {
         main.removeCallbacks(listenAgain)
-        if (listenEnabled && !closed && !muted && !speaking) main.postDelayed(listenAgain, delay)
+        if (listenEnabled && !closed && !muted && !held && !speaking) main.postDelayed(listenAgain, delay)
     }
 
     fun mute(value: Boolean) {
@@ -285,9 +286,20 @@ internal class SystemSpeech(
         if (value) { pauseInput(); closeMic() } else { micLost = false; ladder.reset(); if (speaking) listenOver() else restart() }
     }
 
+    /** The user is on a call. An accessibility app would still hear them there, so stop listening and reading aloud. */
+    fun hold(value: Boolean) {
+        if (held == value || closed) return
+        held = value
+        if (value) {
+            pauseInput()
+            stopReading()
+            closeMic()
+        } else restart()
+    }
+
     fun speak(text: String) {
         main.post {
-            if (closed || !Call.active) return@post
+            if (closed || held || !Call.active) return@post // during a call the reply is only shown
             noVoice?.let { reason ->
                 Call.update { it.copy(error = reason) }
                 return@post
@@ -343,7 +355,7 @@ internal class SystemSpeech(
     private fun first(bundle: Bundle?) =
         bundle?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
 
-    private fun canHear() = !closed && !muted && !speaking && Call.active && !Call.state.value.muted
+    private fun canHear() = !closed && !muted && !held && !speaking && Call.active && !Call.state.value.muted
 
     private fun pauseInput() {
         main.removeCallbacks(listenAgain)

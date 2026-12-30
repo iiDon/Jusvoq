@@ -626,7 +626,8 @@ private fun Session(s: CallState, p: Prefs) {
         Phase.Connecting -> tr("Connecting…", "جارٍ الاتصال…")
         Phase.Speaking -> tr("Responding", "يرد عليك")
         Phase.Acting -> tr("Working", "ينفّذ")
-        else -> if (s.muted) tr("Muted", "الميكروفون مكتوم") else tr("Listening", "يسمعك")
+        else -> if (s.muted) tr("Muted", "الميكروفون مكتوم") else if (s.micBusy) tr("Microphone busy", "الميكروفون مشغول")
+            else tr("Listening", "يسمعك")
     }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val compact = maxHeight < 440.dp
@@ -675,6 +676,7 @@ private fun Session(s: CallState, p: Prefs) {
                   Note(when {
                       s.phase == Phase.Connecting -> tr("Preparing your session…", "نجهّز المكالمة…")
                       s.muted -> tr("Type below or unmute to speak.", "اكتب طلبك أو شغّل الميكروفون.")
+                      s.micBusy -> tr("In use by a call or another app.", "تستخدمه مكالمة أو تطبيق آخر.")
                       Call.restrictedPackage != null -> tr("Open your selected app for guidance.", "افتح التطبيق المحدّد للإرشاد.")
                       Call.preview -> tr("Describe the task to preview its steps.", "صِف المهمة لمعاينة خطواتها.")
                       p.guide -> tr("Ask where to tap. You stay in control.", "اسأل وين تضغط، والتحكّم بيدك.")

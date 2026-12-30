@@ -32,6 +32,10 @@ data class CallState(
     val phase: Phase = Phase.Idle,
     val muted: Boolean = false,
     val micGeneration: Long = 0,
+    /** Android hands our recording only silence, because a call or another app has the microphone. */
+    val silenced: Boolean = false,
+    /** The user is on a phone or video call. What they say there is not meant for the assistant. */
+    val onPhone: Boolean = false,
     /** Loudspeaker, or the earpiece / headset. */
     val speaker: Boolean = true,
     /** The agent answers in writing, so there is no voice to hear. */
@@ -47,11 +51,18 @@ data class CallState(
     /** The sites behind [caption]. */
     val captionSites get() = lines.lastOrNull()?.takeIf { !it.fromUser }?.sources.orEmpty().map { it.host }.distinct()
 
+    /** Nothing the user says arrives now, although they did not mute. */
+    val micBusy get() = silenced || onPhone
+
+    /** A new generation, so that sound recorded during the call is dropped. */
+    internal fun withPhone(value: Boolean) =
+        if (onPhone == value) this else copy(onPhone = value, micGeneration = micGeneration + 1)
+
     internal fun withMute(value: Boolean) =
         if (muted == value) this else copy(muted = value, micGeneration = micGeneration + 1)
 
     internal fun acceptsAudioFrom(start: CallState) =
-        !muted && !start.muted && start.micGeneration == micGeneration && start.startedAt == startedAt
+        !muted && !start.muted && !onPhone && !start.onPhone && start.micGeneration == micGeneration && start.startedAt == startedAt
 }
 
 /** The one call this app can have, shared by the screen, the service and the overlay. */
