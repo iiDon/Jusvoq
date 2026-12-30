@@ -283,6 +283,42 @@ class VoiceGateTest {
         assertFalse(gate.goesOn)
     }
 
+    /** The recognizer ends "open the" by itself while "settings" has already begun. */
+    @Test fun aVoiceThatCameBackBeforeTheRecognizerEndedGoesToTheNextCycle() {
+        gate.open()
+        gate.attach(Pipe())
+        hear(3000, 12); val stopped = time
+        hear(20, 22)
+        val begun = hear(3000, 6)
+        gate.finish()
+        assertEquals("The pause is no part of the sentence", stopped, gate.sound()?.last)
+        val rest = hear(3000, 10)
+        gate.end(words = true)
+        assertTrue(gate.goesOn)
+        assertTrue("Someone is already talking", gate.arm())
+        val pipe = Pipe()
+        gate.attach(pipe)
+        val live = hear(3000, 1)
+        assertEquals((begun + rest + live).size, pipe.got.size)
+        (begun + rest + live).zip(pipe.got).forEach { (a, b) -> assertSame(a, b) }
+    }
+
+    @Test fun soundTheRecognizerAlreadyUsedIsNotHandedOverTwice() {
+        val cases = listOf(Triple(VoiceGate.PAUSE - 1, 6, 0), Triple(22, 6, VoiceGate.PAUSE), Triple(22, VoiceGate.BACK + 1, 0))
+        for ((pause, more, after) in cases) {
+            gate.pause(); gate.open()
+            gate.attach(Pipe())
+            hear(3000, 12); hear(20, pause); hear(3000, more); hear(20, after)
+            gate.finish()
+            gate.end(words = true)
+            assertFalse("pause $pause", gate.arm())
+            val pipe = Pipe()
+            gate.attach(pipe)
+            assertEquals(1, hear(20, 1).size)
+            assertEquals("pause $pause", 1, pipe.got.size)
+        }
+    }
+
     @Test fun silenceOrAKnockAfterTheEndIsNotMoreSpeech() {
         quietUntilTheEnd(say(SentenceEnd.COMPLETE), 3)
         hear(20, 3); hear(3000, 2)
