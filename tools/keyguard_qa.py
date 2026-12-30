@@ -12,7 +12,8 @@ PIN = "7391"  # Throwaway QA PIN. It never outlives secure_lock().
 
 
 def credential():
-    return adb("shell", "dumpsys lock_settings | grep CredentialType", timeout=3).strip()
+    # Android 11 writes "None" and "Pin".
+    return adb("shell", "dumpsys lock_settings | grep CredentialType", timeout=3).strip().replace(b"None", b"NONE").replace(b"Pin", b"PIN")
 
 
 def require_nonsecure():

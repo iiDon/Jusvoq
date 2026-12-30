@@ -11,7 +11,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from e2e import ADB, adb, fixture_notifications_denied, on_qa_avd, qa_avd, start_call
+from e2e import ADB, adb, android, fixture_notifications_denied, on_qa_avd, qa_avd, start_call
 from read_only_e2e import memory_state
 from speech_evidence import read_samples, verify_change
 
@@ -174,14 +174,14 @@ def require_emulator():
         raise RuntimeError("Assertions must be enabled")
     if (adb("shell", "getprop", "ro.hardware").strip() != b"ranchu"
             or not on_qa_avd()
-            or adb("shell", "getprop", "ro.build.version.sdk").strip() != b"37"):
-        raise RuntimeError(f"Select the disposable {qa_avd()} API 37 emulator")
+            or android() not in (30, 33, 37)):
+        raise RuntimeError(f"Select the disposable {qa_avd()} emulator with API 30, 33 or 37")
     assert APP.encode() in adb("shell", "settings", "get", "secure", "enabled_accessibility_services")
     assert b".CallService" not in adb("shell", "dumpsys", "activity", "services", APP)
     assert fixture_notifications_denied(), "start with fixture notifications denied"
     version = re.search(rb"versionName=(\S+)", adb("shell", "dumpsys", "package", APP))
     assert version
-    print(f"{qa_avd()} API 37 debug {version[1].decode()}")
+    print(f"{qa_avd()} API {android()} debug {version[1].decode()}")
 
 
 def main(rounds, *, saver_only=False):

@@ -23,7 +23,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import keyguard_qa
-from e2e import adb, on_qa_avd, qa_avd, start_call
+from e2e import adb, android, on_qa_avd, qa_avd, start_call
 from keyguard_qa import require_nonsecure, wait_for_power
 from read_only_e2e import EDITOR, expect_keyboard, memory_state, selected_split
 
@@ -161,6 +161,11 @@ NOTICE = .3  # Accessibility tells the app about a new window 20 to 240 ms after
 END_TRIALS = 12
 
 
+# Android 11 does not log the focus. There the app on top counts, which comes a little earlier.
+FRONT = (r"input_focus.*Focus entering \S+ app\.jusvoq\.fixture/"
+         r"|wm_on_top_resumed_gained_called.*app\.jusvoq\.fixture\.SideTest,top(StateChangedWhenResumed|WhenResuming)")
+
+
 def device_events(since):
     """When the reply was accepted, the other app got the focus and the call stopped, on the device's own clock."""
     lines = adb("logcat", "-b", "main,system,events", "-d", "-v", "epoch", "-T", since).decode("utf-8", "replace").splitlines()
@@ -168,7 +173,7 @@ def device_events(since):
     def first(pattern):
         return next((float(line.split()[0]) for line in lines if re.search(pattern, line)), None)
 
-    return {"reply": first(r"JusvoqPrivateFixture.*\breply\b"), "front": first(r"input_focus.*Focus entering \S+ app\.jusvoq\.fixture/"),
+    return {"reply": first(r"JusvoqPrivateFixture.*\breply\b"), "front": first(FRONT),
             "stop": first(r"am_foreground_service_stop.*app\.jusvoq\.android\.debug/app\.jusvoq\.android\.CallService")}
 
 
@@ -355,6 +360,11 @@ def keyboard_boundary(server, pid):
     assert replies(pid) == count + 2, "missing restored-screen reply"
 
 
+def can_split():
+    """Android 11 opens an app beside another only when the screen is split already, and adb cannot split it."""
+    return android() >= 31
+
+
 def split_boundary(server, pid):
     settings()
     count = replies(pid)
@@ -381,6 +391,7 @@ def split_boundary(server, pid):
         assert sent.wait(4), "delayed reply not sent"
         time.sleep(1)
         assert replies(pid) == count, "stale reply after entering split view"
+        wait_for_windows()  # A turn that starts while the split still moves sends nothing, by design.
         probe(server, "fixtureSplit", visible=False)
         assert selected_split()
         assert replies(pid) == count + 1
@@ -713,7 +724,8 @@ def exercise(server, keyboard, keyguard=False, dropped=None):
         assert server.calls.empty(), "unexpected retry"
     shade_boundary(server, pid)
     sleep_boundary(server, pid)
-    split_boundary(server, pid)
+    if can_split():
+        split_boundary(server, pid)
     reject_delegation(server, pid)
     for name in ("screen", "end_call"):
         stale_tool_after_return(server, pid, name)
@@ -756,7 +768,8 @@ def main():
         print(f"{checks}/{checks} dropped request checks passed")
         return
     print("4/4 private keyboard checks passed" if args.keyboard else
-          "9/9 private keyguard checks passed" if args.keyguard else "17/17 private chat checks passed")
+          "9/9 private keyguard checks passed" if args.keyguard else "17/17 private chat checks passed" if can_split() else
+          "16/16 private chat checks passed, split view not checked before Android 12")
 
 
 if __name__ == "__main__":

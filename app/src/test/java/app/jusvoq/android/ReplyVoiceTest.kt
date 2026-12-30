@@ -44,6 +44,17 @@ class ReplyVoiceTest {
         for (saved in listOf("", "removed", "gone", "en")) assertEquals(saved, "a", ReplyVoices.pick(all, null, false, saved)?.name)
     }
 
+    @Test fun aChoiceIsFinalOnlyOnceTheVoiceIsOffered() {
+        val english = voice("en", "en-US")
+        val other = voice("other", "ar-SA")
+        val loading = voice("mine", "ar-SA", installed = false)
+        assertFalse("just started", ReplyVoices.offers(emptyList(), false, "mine"))
+        assertFalse("only another language yet", ReplyVoices.offers(listOf(english), false, ""))
+        assertFalse("listed but not ready", ReplyVoices.offers(listOf(english, other, loading), false, "mine"))
+        assertTrue(ReplyVoices.offers(listOf(other, voice("mine", "ar-SA")), false, "mine"))
+        assertTrue("the automatic choice needs any voice", ReplyVoices.offers(listOf(other), false, ""))
+    }
+
     @Test fun noVoiceAtAllIsNotAnError() {
         assertNull(automatic())
         assertNull(automatic(voice("en", "en-US")))

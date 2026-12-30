@@ -47,7 +47,7 @@ internal class Agent(
         if (!readOnly) return null
         return ReadOnlyTurn(access, { Call.access.takeIf { Call.active } }) {
             try {
-                PhoneControl.instance?.takeUnless { it.isLocked() }?.privateEpoch
+                PhoneControl.instance?.takeIf { it.awake() }?.privateEpoch
             } catch (_: RuntimeException) {
                 null
             }

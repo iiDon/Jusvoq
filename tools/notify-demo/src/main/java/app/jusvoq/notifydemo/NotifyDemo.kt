@@ -29,6 +29,7 @@ class NotifyDemo : Activity() {
     private val handler = Handler(Looper.getMainLooper())
     private var quiet = false
     private var scheduled = false
+    private var asked = false
     private var marks = 0
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -65,7 +66,8 @@ class NotifyDemo : Activity() {
 
     override fun onResume() {
         super.onResume()
-        scheduled = quiet
+        // Android 13 returns here after an answer. Once granted, asking again would answer itself forever.
+        scheduled = quiet || asked
         quiet = false
     }
 
@@ -74,6 +76,7 @@ class NotifyDemo : Activity() {
         scheduled = true
         val delay = runCatching { File(filesDir, "delay").readText().trim().toLong() }.getOrDefault(DELAY)
         handler.postDelayed({
+            asked = true
             Log.d(TAG, "requested ${SystemClock.elapsedRealtimeNanos()}")
             requestPermissions(arrayOf(POST_NOTIFICATIONS), 1)
         }, delay)
