@@ -98,4 +98,12 @@ class StepRulesTest {
             "a media key" to closing("media play", "sent play", full),
         )) assertNull(why, reply)
     }
+
+    /** Spoken Arabic joins "and" to "then". Missing it ended a request after its first half. */
+    @Test fun aJoinedThenIsASecondPart() {
+        for (words in listOf("ابي الساعة وبعدين حط منبه", "افتح يوتيوب وبعدها شغل القرآن", "افتح الاعدادات وبعد كذا ارجع", "افتح الساعة وثم ارجع", "افتح الساعة بعدين ارجع"))
+            assertEquals(words, 2, Difficulty.parts(words))
+        for (words in listOf("كم ثمن الجوال", "open android settings", "افتح صفحة الثمن"))
+            assertEquals("a word that only begins like it: $words", 1, Difficulty.parts(words))
+    }
 }

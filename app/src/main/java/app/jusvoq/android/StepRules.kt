@@ -55,7 +55,7 @@ internal object Difficulty {
     private val quoted = Regex("\"[^\"]*\"|“[^”]*”|«[^»]*»")
     // "Then", a new sentence or clause, "and", and the Arabic "and" on a common request verb. Not every word that starts with و.
     private val joins = Regex(
-        "(?:[,،;؛.!\\n]\\s*)?(?<![\\p{L}\\p{N}])(?:and then|after that|then|and|ثم|بعدين|بعدها|بعد كذا|و(?=(?:افتح|ارسل|رسل|شغل|ابحث|دور|روح|ادخل|اكتب|طف|حط|اضغط|اختر|اختار|قل|سو|اعمل|خل|غير|انسخ|احفظ|ارجع|شف|اقرا|قارن)\\p{L}{0,3}(?![\\p{L}\\p{N}])))" +
+        "(?:[,،;؛.!\\n]\\s*)?(?<![\\p{L}\\p{N}])(?:(?:and then|after that|then|and|و?(?:ثم|بعدين|بعدها|بعد (?:كذا|كذه|ذلك)))(?![\\p{L}\\p{N}])|و(?=(?:افتح|ارسل|رسل|شغل|ابحث|دور|روح|ادخل|اكتب|طف|حط|اضغط|اختر|اختار|قل|سو|اعمل|خل|غير|انسخ|احفظ|ارجع|شف|اقرا|قارن)\\p{L}{0,3}(?![\\p{L}\\p{N}])))" +
             "|[,،;؛]\\s*(?=\\S)|[.!\\n]\\s+(?=\\S)")
     private val compares = Regex(
         "(?<![\\p{L}\\p{N}])(?:compar(?:e|ing|ison)|versus|vs|cheap(?:er|est)|better|best|difference between|which one|" +
