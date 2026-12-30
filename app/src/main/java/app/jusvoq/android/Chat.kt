@@ -7,6 +7,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
@@ -40,6 +41,8 @@ internal class Chat(
     private val trace: (String) -> Unit,
     private val pendingEnd: PendingEnd,
     private val clock: () -> Long = { System.nanoTime() / 1_000_000 },
+    private val listening: Listening = Listening.NONE,
+    private val times: RequestTimes = RequestTimes.shared,
     private val hangUp: (PendingEnd.Ticket) -> Unit,
 ) {
     private class Said(
@@ -49,6 +52,7 @@ internal class Chat(
         val contact: ContactRequest? = null,
         val speech: SpeechDraft.Final? = null,
         val early: Early? = null,
+        val timing: RequestTiming? = null,
         /** Where things stood when the user asked. Only [tellDropped] reads them. */
         val presence: Any? = null,
         val mic: Long = Call.state.value.micGeneration,
@@ -58,7 +62,8 @@ internal class Chat(
     private class Look(val window: Any, val screen: String, val jpeg: String?, val at: Long)
 
     /** A model request made from a partial transcript. It never acts: only [turn] runs tools, after the final words. */
-    private class Early(val key: String, val words: String, val now: String?, val lines: Int, val look: Deferred<Look?>, val reply: Deferred<Result<Turn>?>) {
+    private class Early(val key: String, val words: String, val now: String?, val lines: Int, val look: Deferred<Look?>, val asked: ModelClock,
+        val reply: Deferred<Result<Turn>?>) {
         fun cancel() { reply.cancel(); look.cancel() }
     }
 
@@ -72,6 +77,8 @@ internal class Chat(
     private var early: Early? = null
     private var cycle: Any? = null
     private var asked = 0 // early requests of this cycle
+    @Volatile private var inputs = 0 // everything the user said, typed or stopped
+    @Volatile private var reading: RequestTiming? = null // the request whose reply is about to be heard
 
     val busy get() = work?.isActive == true
 
@@ -108,11 +115,15 @@ internal class Chat(
                 }
             } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
         }
-        early = Early(key, words, now, lines, look, scope.async {
+        val asked = ModelClock(clock)
+        early = Early(key, words, now, lines, look, asked, scope.async {
             look.await()?.let { seen ->
                 try {
                     val user = userTurn(JSONArray().put(words(words)), seen.screen, now)
-                    Result.success(brain.chat(agent.systemPrompt(text = true), before + user, agent.tools(text = true), seen.jpeg, null))
+                    asked.sent()
+                    Result.success(withContext(asked) {
+                        brain.chat(agent.systemPrompt(text = true), before + user, agent.tools(text = true), seen.jpeg, null)
+                    }.also { asked.answered() })
                 } catch (e: CancellationException) { throw e } catch (e: Exception) { Result.failure(e) }
             }
         })
@@ -123,6 +134,42 @@ internal class Chat(
     fun dropEarly() {
         early?.cancel()
         early = null
+    }
+
+    /** Pieces of silence that end a sentence with these partial words. */
+    fun silenceAfter(words: String) =
+        SentenceEnd.after(words, if (readOnly) AppNames.NONE else agent.appNames, prefs.guide, readOnly)
+
+    /** The first sound of the latest reply. */
+    fun replyHeard() {
+        reading?.heard()
+        reading = null
+    }
+
+    /**
+     * The user went on after a short pause. Waits for the rest of the sentence, but not for a noise that never ends.
+     * With [quiet] it also waits until the pause is long enough to be the end.
+     */
+    private suspend fun awaitRest(quiet: Boolean = false) {
+        val until = clock() + LONGEST_REST
+        while ((if (quiet) listening.mayGoOn else listening.goesOn) && clock() < until) delay(40)
+    }
+
+    /**
+     * Reading a reply closes the microphone, so it must not start over the rest of the user's sentence. When more words
+     * came, they get their own reply and this one is only shown. A private reply also needs its screen until it starts.
+     */
+    private fun aloud(text: String, timing: RequestTiming?, guard: ReadOnlyTurn? = null) {
+        fun start() {
+            reading = timing?.also { it.replying() }
+            speak(text)
+        }
+        if (!listening.mayGoOn) return start()
+        val before = inputs
+        scope.launch {
+            awaitRest(quiet = true)
+            if (inputs == before && Call.active && guard?.valid() != false) start()
+        }
     }
 
     /** Hands the early work to the final words. Different words keep only the look. */
@@ -139,6 +186,7 @@ internal class Chat(
 
     @Synchronized
     fun hear(pcm: ByteArray) {
+        inputs++
         dropEarly()
         pendingEnd.invalidate()
         LaunchWatch.cancelCurrent()
@@ -149,7 +197,7 @@ internal class Chat(
             val t = try { brain.transcribe(sound) } catch (e: CancellationException) { throw e } catch (_: Exception) { "" }
             show(t)
             t
-        }, presence = presence()))
+        }, timing = times.start(clock, null), presence = presence()))
     }
 
     fun ask(text: String) = accept(SpeechDraft.Prepared(text), null)
@@ -158,6 +206,8 @@ internal class Chat(
 
     @Synchronized
     private fun accept(words: SpeechDraft.Prepared, speech: SpeechDraft.Final?) {
+        val timing = speech?.let { times.start(clock, it.sound) }
+        inputs++
         val request = if (readOnly) words else words.withApps(agent.appNames)
         pendingEnd.invalidate()
         val answer = if (readOnly) null else request.question?.let { agent.answer(it, prefs.english) }
@@ -177,7 +227,8 @@ internal class Chat(
             // It changes nothing, so running work goes on and is not corrected by it.
             ready?.cancel()
             if (!busy) scrolls.clear()
-            tell(text, answer)
+            timing?.answered()
+            tell(text, answer, timing)
             return
         }
         if (!readOnly && (request.unfinished || request.pausedQuestion && !busy)) {
@@ -194,17 +245,17 @@ internal class Chat(
             return
         }
         val contact = if (readOnly || prefs.guide || busy) null else request.contact
-        add(Said(JSONArray().put(words(text)), scope.async { text }, command, contact, speech, ready, presence()))
+        add(Said(JSONArray().put(words(text)), scope.async { text }, command, contact, speech, ready, timing, presence()))
     }
 
     /** Said, shown and kept like any other reply, so a follow-up question makes sense. */
-    private fun tell(question: String, answer: String) {
+    private fun tell(question: String, answer: String, timing: RequestTiming?) {
         val lines = listOf(Line(true, question), Line(false, answer))
         synchronized(log) { log += lines }
         // Saving encrypts and writes a file.
         scope.launch { memory.add(lines) }
         if (prefs.silent || !Call.active) return
-        if (!prefs.quiet) speak(answer)
+        if (!prefs.quiet) aloud(answer, timing)
         Call.endLine()
         Call.transcript(false, answer)
         Call.endLine()
@@ -215,7 +266,7 @@ internal class Chat(
     private fun clarify(interrupted: Boolean) {
         if (!Call.active) return
         val reply = QuickRequest.clarification(prefs.english, prefs.quiet, prefs.silent, interrupted) ?: return
-        if (reply.speak) speak(reply.text)
+        if (reply.speak) aloud(reply.text, null)
         Call.endLine()
         Call.transcript(false, reply.text)
         Call.endLine()
@@ -248,6 +299,7 @@ internal class Chat(
 
     @Synchronized
     fun stop() {
+        inputs++ // a reply that still waits to be read is not wanted any more
         pendingEnd.invalidate()
         LaunchWatch.cancelCurrent()
         scrolls.clear()
@@ -309,6 +361,12 @@ internal class Chat(
         }
         val first = JSONArray()
         listen(first)
+        // The phone would act at once. When the user is still talking, the model gets the whole sentence instead.
+        if (heard.any { it.command != null || it.contact != null }) {
+            awaitRest()
+            if (corrected()) listen(first)
+        }
+        val timing = heard.lastOrNull()?.timing
         heard.singleOrNull()?.command?.let { attempt ->
             if (attempt.repeat && !scrolls.valid(attempt, prefs.guide)) {
                 clarify(corrected())
@@ -319,8 +377,10 @@ internal class Chat(
                 // Recheck after acquiring the action lock. A correction can arrive while queued.
                 if (corrected() || !scrolls.valid(attempt, prefs.guide)) throw ActionFailed("Shortcut expired")
                 dispatch()
+                timing?.acting()
             }
             val ok = result.optBoolean("ok")
+            if (ok) timing?.acted()
             val receipt = result.optJSONArray("done")?.optString(0).orEmpty()
             val error = result.optString("error")
             scrolls.finish(attempt, ok && !prefs.guide && attempt.verified(receipt))
@@ -344,8 +404,10 @@ internal class Chat(
                     // The contacts take a moment to read. A correction can arrive meanwhile.
                     if (corrected() || prefs.guide) throw ActionFailed("Shortcut expired")
                     dispatch()
+                    timing?.acting()
                 }
                 if (!reached) return@let
+                timing?.acted()
                 null
             } catch (e: ActionFailed) { e.message.orEmpty() }
             done += LocalReply.contactNote(request, failure == null)
@@ -377,13 +439,16 @@ internal class Chat(
         for (step in 1..40) {
             val revision = pendingEnd.snapshot()
             // A private session never shares a picture, whatever the hands would offer.
-            val prepared = if (step == 1) reply?.await() else null
-            val out = prepared?.getOrThrow() ?: run {
+            val early = if (step == 1) reply else null
+            val request = if (early != null) ready!!.asked else ModelClock(clock)
+            val out = try { early?.await()?.getOrThrow() ?: run {
                 val jpeg = if (readOnly) null else shot.takeIf { step == 1 } ?: agent.picture()
                 StepTrace.mark("picture")
                 now[now.lastIndex] = now.last().pictured(jpeg != null)
-                brain.chat(system, before + now, tools, jpeg, guard)
-            }
+                request.sent()
+                withContext(request) { brain.chat(system, before + now, tools, jpeg, guard) }.also { request.answered() }
+            } } finally { heard.lastOrNull()?.timing?.model(request, early != null, brain.onPlan) }
+            awaitRest()
             guard?.requireCurrent()
             // A correction during inference supersedes every pending tool, including hang-up.
             if (corrected()) {
@@ -403,6 +468,7 @@ internal class Chat(
             val back = JSONArray()
             val accepted = toolScope.accepts(calls)
             if (accepted && calls.singleOrNull()?.optString("name") == "end_call") {
+                awaitRest(quiet = true)
                 currentCoroutineContext().ensureActive()
                 pendingEnd.schedule(revision, null, guard)?.let(hangUp)
                 sources += cited
@@ -422,8 +488,13 @@ internal class Chat(
                     if (completed.has(call)) CompletedCalls.refusal() else {
                         dispatch()
                         steps.last = index == calls.lastIndex
+                        val action = call.name in ACTIONS
+                        if (action) heard.lastOrNull()?.timing?.acting()
                         withContext(ChatInputGuard(::corrected) + steps) { agent.run(call) }
-                            .also { completed.add(call) }
+                            .also {
+                                completed.add(call)
+                                if (action && it.optBoolean("ok")) heard.lastOrNull()?.timing?.acted()
+                            }
                     }
                 } else JSONObject().put("ok", false).put("error", "Not executed. Review the latest request and screen before choosing another step.")
                 stands = stands && nextStepStands(call.name, result)
@@ -477,7 +548,7 @@ internal class Chat(
         if (request.mic != Call.state.value.micGeneration) return
         if (request.presence == null || request.presence !== agent.presence()) return
         val text = if (prefs.english) DROPPED_EN else DROPPED_AR
-        if (!prefs.quiet && !prefs.silent) speak(text)
+        if (!prefs.quiet && !prefs.silent) aloud(text, null)
         Call.endLine()
         Call.transcript(false, text)
         Call.endLine()
@@ -490,7 +561,7 @@ internal class Chat(
         val silent = reply.isBlank() || SILENT in reply
         val aloud = !silent && !prefs.quiet && !prefs.silent && Call.active
         // Speak first: a transcription can take seconds, and saving encrypts and writes a file.
-        if (aloud) speak(Call.plain(reply))
+        if (aloud) aloud(Call.plain(reply), heard.lastOrNull()?.timing, guard)
         val said = heard.mapNotNull { s -> runCatching { withTimeoutOrNull(4000) { s.text.await() } }.getOrNull() }
             .filter { it.isNotBlank() }.joinToString(" ")
         // Waiting for a transcription can outlive the protected window.
@@ -515,6 +586,8 @@ internal class Chat(
     internal companion object {
         private const val SILENT = "[silent]"
         private const val MAX_EARLY = 2
+        private const val LONGEST_REST = 8_000L
+        private val ACTIONS = setOf("act", "settings")
         const val CUT = " (the user stopped this reply before its end)"
         const val DROPPED_EN = "The screen changed, so I dropped that request. Ask again."
         const val DROPPED_AR = "تغيّرت الشاشة، فتركت طلبك. اطلبه مرة ثانية."

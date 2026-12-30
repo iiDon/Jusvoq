@@ -103,6 +103,10 @@ Scrolling uses the app's own controls where it offers them, and a swipe otherwis
 
 For other requests, a chat model can start preparing its answer while you finish speaking and send several clear steps at once. Jusvoq acts only after your final words, checks each target again and stops at the first step that fails. Sensitive actions still ask for confirmation.
 
+With a chat model on Android 13 and later, if the phone's speech service supports it, Jusvoq waits less after you finish: about half a second for a complete request your phone handles itself, and about three quarters of a second for other sentences. If your words sound unfinished, such as “and…”, a contact or a timer without its length, it waits a second and a half as before. If you go on after a short pause, the rest joins your request.
+
+To see where the time goes, open **Settings → Advanced settings → Speed of the last request**. It shows times and token counts for the last 20 voice requests with a chat model, never your words. They stay in memory until the app closes and are never sent. You can copy them.
+
 While the assistant is working, select **Stop task** to interrupt the current operation and keep the call open. Stopping cannot reverse a completed action.
 
 Chat model replies are read by your phone's speech engine. Jusvoq picks the best installed voice for the app language. With **Voice** replies on, choose another voice or a speed in **Settings**, and listen to a sample first. Voices marked as needing internet send the reply text to the speech service, so Jusvoq never prefers one by itself. If your phone has no offline voice for the language, its own default is used.

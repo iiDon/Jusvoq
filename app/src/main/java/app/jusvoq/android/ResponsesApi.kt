@@ -334,7 +334,9 @@ internal suspend fun responsesStream(
         .readTimeout(40, TimeUnit.SECONDS).callTimeout(120, TimeUnit.SECONDS).build().newCall(request)
     val watcher = launch(start = CoroutineStart.UNDISPATCHED) { try { awaitCancellation() } finally { call.cancel() } }
     var answered = false
+    val clock = coroutineContext[ModelClock]
     try {
+        clock?.sent()
         call.execute().use { response ->
             answered = true
             if (!response.isSuccessful) throw refused(response)
@@ -342,7 +344,9 @@ internal suspend fun responsesStream(
             val source = response.body.source()
             while (true) {
                 ensureActive()
-                if (reader.accept(source.nextEvent())) break
+                val event = source.nextEvent()
+                clock?.event(event.optString("type"))
+                if (reader.accept(event)) break
             }
             reader.usage?.let(onUsage)
             reader.result()

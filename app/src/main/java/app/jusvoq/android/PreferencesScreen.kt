@@ -159,7 +159,7 @@ private fun ProviderPreset.detail() = when (this) {
 }
 
 @Composable
-private fun ChoiceDialog(title: String, close: () -> Unit, body: @Composable ColumnScope.() -> Unit) {
+internal fun ChoiceDialog(title: String, close: () -> Unit, body: @Composable ColumnScope.() -> Unit) {
     Dialog(onDismissRequest = close, properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn)) {
         Surface(readingOrder, shape = RoundedCornerShape(28.dp), color = colors.surface) {
             Column(Modifier.fillMaxWidth().padding(16.dp)) {
@@ -491,6 +491,7 @@ internal fun PreferencesScreen(p: Prefs, resumes: Int, close: () -> Unit) {
                     }
                     if (!readOnly) ContactPermission()
                 }
+                SpeedRow()
                 if (initial.custom) TextButton({ remove = true }) { Text(tr("Delete profile", "حذف الملف"), color = colors.error) }
             } }
         }

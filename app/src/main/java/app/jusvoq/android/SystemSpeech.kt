@@ -30,6 +30,10 @@ internal class SystemSpeech(
     onEarlyDrop: () -> Unit,
     /** The user stopped this reply before its end. */
     private val onCut: (String) -> Unit,
+    /** How much silence ends a sentence with these partial words, see [SentenceEnd]. */
+    private val silenceAfter: (String) -> Int,
+    /** The first sound of a reply. */
+    private val onHeard: () -> Unit,
     private val onText: (SpeechDraft.Final) -> Unit,
 ) {
     private val main = Handler(Looper.getMainLooper())
@@ -81,6 +85,9 @@ internal class SystemSpeech(
         onLevel = { Call.level.value = it },
     )
 
+    /** What our own microphone knows about someone who goes on after a pause. */
+    val listening: Listening get() = gate
+
     /** Where a reply is heard. A change makes it louder or quieter in the microphone, so what was learned is wrong then. */
     private data class Place(val devices: Set<Int>, val volume: Int, val private: Boolean)
     /** One reply being read. */
@@ -122,7 +129,9 @@ internal class SystemSpeech(
                         if (format == AudioFormat.ENCODING_PCM_16BIT) sound(id)?.format(rate, channels)
                     }
                     override fun onAudioAvailable(id: String, audio: ByteArray) { sound(id)?.add(audio) }
-                    override fun onStart(id: String) { sound(id)?.reached(0) }
+                    override fun onStart(id: String) {
+                        sound(id)?.run { reached(0); onHeard() }
+                    }
                     override fun onRangeStart(id: String, start: Int, end: Int, frame: Int) { sound(id)?.reached(frame) }
                     override fun onDone(id: String) = complete(id)
                     @Deprecated("Legacy callback")
@@ -402,14 +411,24 @@ internal class SystemSpeech(
     }
 
     private inner class Listener(private val cycle: SpeechDraft) : RecognitionListener {
-        private val route = SpeechRoute(cycles, cycle, ::canHear) { if (interruptions.settle(it.request)) onText(it) }
+        private val route = SpeechRoute(cycles, cycle, ::canHear) {
+            it.sound = gate.sound() ?: ended?.let { at -> VoiceGate.Sound(null, at) }
+            if (interruptions.settle(it.request)) onText(it)
+        }
         private var words = false
+        private var heard = ""
+        private var ended: Long? = null // when a recognizer with its own microphone heard the end
 
         override fun onPartialResults(partialResults: Bundle?) {
             val text = first(partialResults)
             route.partial(text)
             if (!text.isNullOrBlank()) words = true
-            if (route.hears() && !interruptions.doubtful) cue.partial(cycle, text)
+            if (!route.hears()) return
+            // Words that may be the reply's own never shorten the silence.
+            val key = EarlyCue.key(text.orEmpty())
+            if (gate.attached && key != heard) gate.words(if (interruptions.doubtful) SentenceEnd.OPEN else silenceAfter(key))
+            heard = key
+            if (!interruptions.doubtful) cue.partial(cycle, text)
         }
 
         override fun onResults(results: Bundle?) {
@@ -436,6 +455,7 @@ internal class SystemSpeech(
         override fun onEndOfSpeech() {
             if (route.live) {
                 Call.level.value = 0f
+                ended = android.os.SystemClock.elapsedRealtime()
                 gate.finish()
             }
             if (route.hears()) cue.speechEnded()
