@@ -21,6 +21,8 @@ internal object AppLinks {
     /** Stands for a web search. Without the Google app the default browser takes it. */
     const val GOOGLE = "com.google.android.googlequicksearchbox"
 
+    const val CHROME = "com.android.chrome"
+
     private const val SEARCH = Intent.ACTION_SEARCH
     private const val WEB_SEARCH = Intent.ACTION_WEB_SEARCH
     private const val PLAY = MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH
@@ -34,7 +36,11 @@ internal object AppLinks {
 
         fun intent(target: String): Intent = Intent(action).setPackage(target).also { i ->
             link?.let { i.data = it.toUri() }
-            query?.let { i.putExtra(SearchManager.QUERY, it) }
+            query?.let {
+                i.putExtra(SearchManager.QUERY, it)
+                // Android ignores extras when it compares intents: a second search would only bring the first one's results back.
+                i.identifier = it
+            }
             // Required extra, here for a search without a known type. developer.android.com/guide/components/intents-common#PlaySearch
             if (plays) i.putExtra(MediaStore.EXTRA_MEDIA_FOCUS, "vnd.android.cursor.item/*")
         }
@@ -60,6 +66,8 @@ internal object AppLinks {
             // Android opens a web address given to ACTION_WEB_SEARCH instead of searching for it.
             GOOGLE -> listOfNotNull(ask(WEB_SEARCH).takeIf { !words.startsWith("http", ignoreCase = true) },
                 Ask(null, VIEW, link = "https://www.google.com/search?q=$q"))
+            // Chrome takes the search actions too, but only opens its search box with suggestions.
+            CHROME -> listOf(link("https://www.google.com/search?q=$q"))
             in music -> listOf(ask(PLAY), ask(SEARCH))
             else -> listOf(ask(SEARCH), ask(WEB_SEARCH), ask(PLAY))
         }

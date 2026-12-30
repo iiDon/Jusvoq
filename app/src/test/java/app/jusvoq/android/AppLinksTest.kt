@@ -65,6 +65,7 @@ class AppLinksTest {
         assertEquals(listOf("MEDIA_PLAY_FROM_SEARCH", "SEARCH"), links(AppLinks.SPOTIFY))
         assertEquals(listOf("SEARCH", "WEB_SEARCH", "MEDIA_PLAY_FROM_SEARCH"), links("com.google.android.gm"))
         assertEquals(listOf("WEB_SEARCH", "https://www.google.com/search?q=x%20y"), links(AppLinks.GOOGLE))
+        assertEquals("its search action only opens the search box", listOf("https://www.google.com/search?q=x%20y"), links(AppLinks.CHROME))
         // Only the web search may leave its app, for the default browser.
         for (app in listOf(AppLinks.YOUTUBE, AppLinks.MAPS, AppLinks.X, "app.any")) assertTrue(AppLinks.search(app, "x").all { it.app == app })
         assertEquals("an address is searched for, not opened", listOf(null), AppLinks.search(AppLinks.GOOGLE, "https://a.example").map { it.app })
