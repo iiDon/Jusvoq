@@ -346,9 +346,11 @@ class ScreenReader(private val service: PhoneControl) {
                 out += Element(id, n, label, box, line(id, n, label, box, w, h))
             }
         }
+        // Chrome makes a whole page clickable. Only a row's label can hold all the text inside it.
+        val row = n.isClickable && Rect().also(n::getBoundsInScreen).let { it.width().toLong() * it.height() * 2 < w.toLong() * h }
         for (i in 0 until n.childCount) {
             if (out.size >= MAX) break
-            n.getChild(i)?.let { walk(it, covered || n.isClickable, w, h, out, texts, depth + 1) }
+            n.getChild(i)?.let { walk(it, covered || row, w, h, out, texts, depth + 1) }
         }
     }
 
