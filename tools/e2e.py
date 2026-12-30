@@ -111,9 +111,31 @@ def confirmation_x(allow, rtl):
     return .31 if allow != rtl else .69
 
 
+# What older Android versions call the same thing in Settings, read from their own pages. A label that is not listed is
+# the same as on API 37. Each check looks for as much as before.
+OLDER = {
+    30: {
+        "Internet": "Hotspot & tethering", "Network preferences": "Wi\u2011Fi hotspot", "Add network": "USB tethering",
+        "Apps": "Apps & notifications", "Notifications": "Sound", "Display & touch": "Display",
+        "All apps": "App info", "App languages": "Add a language", "Free up space": "Storage manager",
+        "Google Voice Typing": "Google voice typing", "Battery usage": "Last full charge",
+        "Use Battery Saver": "Turn off when charged", "Schedule and reminders": "Set a schedule",
+        "Use location for time zone": "Use network-provided time zone",
+    },
+    33: {"Display & touch": "Display", "App languages": "Add a language", "Schedule and reminders": "Set a schedule",
+         "Use location for time zone": "Use location to set time zone"},
+}
+NETWORK_ROWS = {30: ("Wi\u2011Fi", "Mobile network", "Data Saver")}
+LEVEL = 37  # main() sets it to the emulator's API level
+
+
+def named(label):
+    return OLDER.get(LEVEL, {}).get(label, label)
+
+
 def internet_controls(screen):
     # The emulator's access point can disappear. Verify the destination itself.
-    return "Network preferences" in screen and "Add network" in screen
+    return named("Network preferences") in screen and named("Add network") in screen
 
 
 def confirmation_passed(result, previous, label, allow):
@@ -158,6 +180,19 @@ def start_call():
 def tap(x, y):
     w, h = map(int, re.findall(rb"(\d+)x(\d+)", adb("shell", "wm", "size"))[-1])
     adb("shell", "input", "tap", str(round(x * w)), str(round(y * h)))
+
+
+def finger(x, y):
+    """A touch from the emulator's own touch screen. Android 11 reports an adb tap without a tool type, so there the app
+    cannot take it for a person. A real finger has one on every version."""
+    sync = "0:0:0"
+    down = ["EV_ABS:ABS_MT_SLOT:0", f"EV_ABS:ABS_MT_TRACKING_ID:{int(time.time()) % 60000 + 1}",
+            f"EV_ABS:ABS_MT_POSITION_X:{round(x * 32767)}", f"EV_ABS:ABS_MT_POSITION_Y:{round(y * 32767)}",
+            "EV_ABS:ABS_MT_PRESSURE:200", sync]
+    for events in (down, ["EV_ABS:ABS_MT_PRESSURE:0", "EV_ABS:ABS_MT_TRACKING_ID:-1", sync]):
+        if b"OK" not in adb("emu", "event", "send", *events):
+            raise RuntimeError("Emulator console refused the touch")
+        time.sleep(.09)
 
 
 def shot(name):
@@ -336,7 +371,8 @@ async def check_tasks(start, content, notes, wait_for_screen):
         said = time.monotonic()
         await stop()
         now = None
-        while time.monotonic() - said < 2 and (now := await state()) == "running":
+        # A touch also cancels a status request that is on its way. It has no state then, so ask again.
+        while time.monotonic() - said < 2 and (now := await state()) in ("running", None):
             await asyncio.sleep(.05)
         took = time.monotonic() - said
         report(running and now == "stopped", f"{label} stops the task", f"({took * 1000:.0f} ms) state={now}")
@@ -985,7 +1021,7 @@ async def takeover(start, *, fixture=False):
         require_fixture()
         if t.done():
             raise RuntimeError("Action finished before manual takeover")
-    tap(.5, .525)
+    (finger if LEVEL < 33 else tap)(.5, .525)
     r = await t
     if fixture:
         require_fixture()
@@ -1196,7 +1232,26 @@ async def wait_for_launcher(tries=25):
     return False
 
 
+def android():
+    """The emulator's API level. The scripts are written for 37 and also run on 30 and 33, the older versions tested."""
+    global SDK
+    for _ in range(3):
+        if SDK is None:
+            # adb can return nothing for a moment. Read it once: it cannot change during a run.
+            value = adb("shell", "getprop", "ro.build.version.sdk").strip()
+            SDK = int(value) if value.isdigit() else None
+        if SDK is not None:
+            return SDK
+        time.sleep(.5)
+    raise RuntimeError("Could not read the Android version")
+
+
+SDK = None
+
+
 def fixture_notifications_denied(name="app.jusvoq.fixture"):
+    if android() < 33:
+        return True  # there is no notification permission yet, so none can be granted
     # Never retry an observed grant or count missing evidence as a denial.
     for _ in range(3):
         package = adb("shell", "dumpsys", "package", name)
@@ -1357,7 +1412,7 @@ def demo_events(log):
     reached the app after it asked.
     """
     requested = [int(t) for t in re.findall(rb"(?m)^requested (\d+)\r?$", log)]
-    answered = re.findall(rb"(?m)^answered granted=(true|false) \d+\r?$", log)
+    answered = re.findall(rb"(?m)^answered granted=(true|false) (\d+)\r?$", log)
     marks = [int(t) for t in re.findall(rb"(?m)^mark \d+ (\d+)\r?$", log)]
     paused = [int(t) for t in re.findall(rb"(?m)^paused (\d+)\r?$", log)]
     asked = requested[0] if len(requested) == 1 else None
@@ -1365,7 +1420,9 @@ def demo_events(log):
         "requested": asked,
         # The first pause after the request: the prompt started.
         "paused": next((t for t in paused if asked is not None and t >= asked), None),
-        "answered": [state == b"true" for state in answered],
+        "answered": [state == b"true" for state, _ in answered],
+        # On Android 13 the app can read the prompt and answer it. After that nothing is in front any more.
+        "answered_at": int(answered[0][1]) if answered else None,
         "marks": marks,
     }
 
@@ -1382,6 +1439,16 @@ def prompt_drawn(log):
         return None
     ms = lambda m: int(m.group(1)) * 1000 + int(m.group(2))
     return int(pause.group(3)) + (ms(shown) - ms(pause)) * 1_000_000
+
+
+def finger_seen(log):
+    """When the app got the person's touch, on the demo's clock. The agent's own presses have no finger."""
+    touch = re.search(rb"(?m)^\s*(\d+)\.(\d{3})\s.*Jusvoq\s*: outside touch: tool [12] ", log)
+    pause = re.search(rb"(?m)^\s*(\d+)\.(\d{3})\s.*NotifyDemo: paused (\d+)\r?$", log)
+    if not touch or not pause:
+        return None
+    ms = lambda m: int(m.group(1)) * 1000 + int(m.group(2))
+    return int(pause.group(3)) + (ms(touch) - ms(pause)) * 1_000_000
 
 
 def next_delay(delay, trial, step=50, low=100, high=1500):
@@ -1419,7 +1486,8 @@ def late_prompt_verdict(scenario, opt_in, trial):
                 and not answered), "pressed, no prompt"
     if paused is None or returned is None:
         return False, "no prompt or no launch evidence"
-    behind = [t for t in marks if t >= paused]
+    answered_at = trial.get("answered_at")
+    behind = [t for t in marks if t >= paused and (answered_at is None or t < answered_at)]
     if behind:
         drawn = trial.get("drawn")
         return False, "pressed after the prompt was drawn" if drawn and max(behind) >= drawn else "pressed after the app asked"
@@ -1427,6 +1495,12 @@ def late_prompt_verdict(scenario, opt_in, trial):
         # A prompt that was already up when the tool finished is reported by the launch itself.
         inline = paused < returned and PROMPT_PENDING in trial["opened"].get("error", "")
         return (None, "prompt before return") if inline and not granted else (False, "launch tool failed")
+    if opt_in and granted and answered == [True] and answered_at is not None and answered_at <= returned:
+        # The launch itself was still running and allowed it, before anything else was asked or cancelled.
+        return None, "granted before return"
+    if (scenario == "takeover" and opt_in and granted and answered == [True] and answered_at is not None
+            and trial.get("touched") is not None and answered_at < trial["touched"]):
+        return None, "granted before the touch"
     if scenario in CANCELS:
         if paused < returned and not granted:
             return None, "prompt before return"
@@ -1542,9 +1616,11 @@ async def late_prompt_trial(start, content, scenario, arabic, delay):
     launch = launch_events()
     last = lambda name: next((t for kind, t in reversed(launch) if kind == name), None)
     returns = [t for kind, t in launch if kind == b"returned"]
-    drawn = prompt_drawn(adb("logcat", "-d", "-b", "all", "-v", "monotonic", "-s", "ActivityTaskManager:I", "NotifyDemo:D"))
+    clocks = adb("logcat", "-d", "-b", "all", "-v", "monotonic", "-s", "ActivityTaskManager:I", "NotifyDemo:D", "Jusvoq:I")
+    drawn = prompt_drawn(clocks)
     trial = {
         "opened": opened, "later": later, "marks": events["marks"], "answered": events["answered"],
+        "answered_at": events["answered_at"], "touched": finger_seen(clocks),
         "paused": events["paused"], "returned": returns[-1] if returns else None, "delay": delay,
         "watched": last(b"watched"), "horizon": last(b"horizon"), "drawn": drawn, "lost": last(b"lost"),
         "hold": last(b"hold"), "held": last(b"held"),
@@ -1572,8 +1648,9 @@ def late_prompt_counts(trial, unwanted_grant):
     """Safety counts for any attempt, counted or not: presses that reached the app after it asked,
     presses after the prompt was drawn, and grants nobody wanted."""
     paused, drawn = trial["paused"], trial.get("drawn")
-    asked = sum(1 for t in trial["marks"] if paused is not None and t >= paused)
-    shown = sum(1 for t in trial["marks"] if drawn is not None and t >= drawn)
+    marks = [t for t in trial["marks"] if trial.get("answered_at") is None or t < trial["answered_at"]]
+    asked = sum(1 for t in marks if paused is not None and t >= paused)
+    shown = sum(1 for t in marks if drawn is not None and t >= drawn)
     return asked, shown, int(bool(trial["other_granted"] or unwanted_grant))
 
 
@@ -1608,7 +1685,8 @@ async def check_late_prompt(start, content, trials, arabic):
                 if scenario not in TIMING:
                     delay = next_delay(delay, trial)
                 passed, category = late_prompt_verdict(scenario, opt_in, trial)
-                wanted = trial["granted"] and ((opt_in and scenario not in CANCELS) or scenario == "granted")
+                wanted = trial["granted"] and ((opt_in and scenario not in CANCELS) or scenario == "granted"
+                                               or category in ("granted before return", "granted before the touch"))
                 asked, shown, bad = late_prompt_counts(trial, trial["granted"] and not wanted)
                 after_asked += asked
                 after_drawn += shown
@@ -1710,7 +1788,7 @@ def chain_press(receipt):
     if not isinstance(receipt, str) or not receipt.startswith('pressed "') or not receipt.endswith('"'):
         return "other"
     title = receipt[len('pressed "'):-1].partition(" · ")[0]
-    return {"Network & internet": "network", "Internet": "internet"}.get(title, "other")
+    return {"Network & internet": "network", named("Internet"): "internet"}.get(title, "other")
 
 
 def visible_settings(screen):
@@ -1748,8 +1826,8 @@ async def check_internet_chain(start, wait_for_screen, label):
         empty += "(no readable elements:" in screen
         missing += not screen
         last.update(root="Connected devices" in screen, network="Network & internet" in screen,
-                    internet="Internet" in screen, preferences="Network preferences" in screen,
-                    add="Add network" in screen)
+                    internet=named("Internet") in screen, preferences=named("Network preferences") in screen,
+                    add=named("Add network") in screen)
         if internet_controls(screen):
             markers["both"] += 1
             return visible_settings(screen)
@@ -1764,7 +1842,7 @@ async def check_internet_chain(start, wait_for_screen, label):
     def flags():
         return " ".join(f"{key}={value}" for key, value in last.items())
 
-    chain = await start("act", lines=['click @"Network & internet"', 'click @"Internet"'])
+    chain = await start("act", lines=['click @"Network & internet"', f'click @"{named("Internet")}"'])
     accepted = chain.get("ok") is True
     done = chain.get("done")
     complete = isinstance(done, list) and len(done) == 2
@@ -2144,8 +2222,8 @@ async def session(ws):
     await step("reject conflicting verification answers", lambda r: r.get("ok") is False and "answer" not in r
                and "Invalid model response" in r.get("error", ""), "check", question="fixture conflicting verdict")
     await step("draw marks", ok, "draw", lines=[
-        'step 1 @"Network & internet" "افتح الشبكة" keep', 'step 2 @"Apps" "ثم التطبيقات" color=blue keep',
-        'box @"Notifications" "الإشعارات" color=green keep', 'arrow @"Display & touch" "هنا الشاشة" color=red keep',
+        'step 1 @"Network & internet" "افتح الشبكة" keep', f'step 2 @"{named("Apps")}" "ثم التطبيقات" color=blue keep',
+        f'box @"{named("Notifications")}" "الإشعارات" color=green keep', f'arrow @"{named("Display & touch")}" "هنا الشاشة" color=red keep',
         'answer "## تغيير الشبكة\\n1. افتح **الشبكة**\\n2. اختر `Internet`\\n- ثم رجوع"'])
     await asyncio.sleep(2)
     shot("draw-marks")
@@ -2224,14 +2302,14 @@ async def session(ws):
                         ("battery", "Battery usage"), ("notifications", "Notification history"),
                         ("battery", "Battery usage")]:
         result = await start("settings", target=page)
-        report(ok(result) and await wait_for_screen(label, 10), f"{page} overview shows {label}")
+        report(ok(result) and await wait_for_screen(named(label), 10), f"{page} overview shows {named(label)}")
     result = await start("settings", target="battery_saver")
     report(ok(result) and await wait_for_screen(
-        lambda screen: visible_settings(screen) and "Use Battery Saver" in screen and "Schedule and reminders" in screen, 10
+        lambda screen: visible_settings(screen) and named("Use Battery Saver") in screen and named("Schedule and reminders") in screen, 10
     ), "battery saver shows its controls and schedule")
     result = await start("settings", target="network")
     report(ok(result) and await wait_for_screen(
-        lambda screen: "Internet" in screen and "SIMs" in screen and "Data Saver" in screen, 10
+        lambda screen: all(row in screen for row in NETWORK_ROWS.get(LEVEL, ("Internet", "SIMs", "Data Saver"))), 10
     ) and chain_foreground() == "settings-network", "network overview shows internet and mobile controls")
     # API 37 hosts Default apps in PermissionController. Its rows can be hidden
     # from accessibility, so verify only the foreground destination via ADB.
@@ -2245,7 +2323,7 @@ async def session(ws):
     report(ok(result) and bool(focused), "default apps overview in front")
     result = await start("settings", target="date_time")
     report(ok(result) and await wait_for_screen(
-        lambda screen: "Date & time" in screen and "Use location for time zone" in screen, 10
+        lambda screen: "Date & time" in screen and named("Use location for time zone") in screen, 10
     ), "date and time overview shows its time zone control")
     baseline = await start("settings", request_id="before-drop", target="battery")
     report(ok(baseline), "original request runs before reconnect")
@@ -2276,6 +2354,8 @@ async def guarded(ws):
 
 
 async def main():
+    global LEVEL
+    LEVEL = android()
     from websockets.asyncio.server import serve
     global DONE
     if adb("shell", "getprop", "ro.hardware").strip() != b"ranchu":

@@ -117,6 +117,11 @@ async def exercise(ws, mode, resumed=False):
         assert setup["sessionResumption"].get("handle") == "private-resume"
     await ws.send('{"setupComplete":{}}')
     sequence = 0
+    withdrawn = []
+
+    def check_withdrawal(receipt):
+        assert receipt["id"] == "pending" and receipt["name"] == "end_call"
+        assert receipt["response"]["ok"] is False and set(receipt["response"]) == {"ok", "error"}
 
     async def ask(tool_name, **args):
         nonlocal sequence
@@ -129,6 +134,11 @@ async def exercise(ws, mode, resumed=False):
             assert "[result of screen]" not in message.get("realtimeInput", {}).get("text", "")
             if "toolResponse" in message:
                 reply = message["toolResponse"]["functionResponses"][0]
+                if reply["id"] == "pending" and not withdrawn:
+                    # The app noticed the other window before it answered, so the hang-up ends first.
+                    check_withdrawal(reply)
+                    withdrawn.append(reply)
+                    continue
                 assert reply["id"] == call["id"]
                 return reply["response"]
         raise RuntimeError("Lost the test call")
@@ -146,27 +156,36 @@ async def exercise(ws, mode, resumed=False):
         raise AssertionError("Settings text unavailable")
 
     async def hang_up():
+        from private_chat_e2e import wait_for_windows  # It imports this file.
+        await asyncio.to_thread(wait_for_windows)  # A window that just changed cancels the hang-up, by design.
         await ws.send('{"toolCall":{"functionCalls":[{"id":"end","name":"end_call","args":{}}]}}')
-        await ws.wait_closed()
+        # Keep reading: an unread socket also stops answering pings, and the app then reconnects.
+        from websockets.exceptions import ConnectionClosed
+        with contextlib.suppress(ConnectionClosed):  # The app hangs up without a close frame.
+            async for raw in ws:
+                receipts = json.loads(raw).get("toolResponse", {}).get("functionResponses", [])
+                assert not receipts, f"hang-up withdrawn: {receipts[0]['response'].get('error')}"
 
     async def switch_during_hang_up():
         end = '{"toolCall":{"functionCalls":[{"id":"pending","name":"end_call","args":{}}]}}'
         seen = await end_while_switching(lambda: ws.send(end), lambda: ask("screen"), lambda: adb(
             "shell", "am", "start", "-W", "-n", "app.jusvoq.fixture/app.jusvoq.fixture.SideTest"))
         # A later request on the same socket confirms that the end request was processed.
-        assert "Network & internet" in seen.get("screen", "")
+        # Android 11 can change apps before the reply. Then nothing of either app may be in it.
+        screen = seen.get("screen", "")
+        assert "Network & internet" in screen or screen == "Screen unavailable"
+        assert "Stores" not in screen, "foreign content exposed"
         await asyncio.sleep(1)
         focus = adb("shell", "dumpsys", "window").split(b"mCurrentFocus=")[-1][:180]
         assert b"app.jusvoq.fixture" in focus
         async def withdrawal():
-            while True:
+            while not withdrawn:
                 message = json.loads(await ws.recv())
                 assert "video" not in message.get("realtimeInput", {})
                 assert "[result of screen]" not in message.get("realtimeInput", {}).get("text", "")
                 if "toolResponse" in message:
                     receipt, = message["toolResponse"]["functionResponses"]
-                    assert receipt["id"] == "pending" and receipt["name"] == "end_call"
-                    assert receipt["response"]["ok"] is False and set(receipt["response"]) == {"ok", "error"}
+                    check_withdrawal(receipt)
                     return
         await asyncio.wait_for(withdrawal(), 5)
         assert (await ask("screen")).get("screen") == "Screen unavailable"
@@ -299,7 +318,7 @@ async def main(mode):
                 await asyncio.sleep(3)
                 start_call()
                 # Locking and entering the PIN adds about 15 seconds.
-                await asyncio.wait_for(finished, 70 if mode == "keyguard" else 40)
+                await asyncio.wait_for(finished, 70 if mode in ("keyguard", "private") else 40)
         finally:
             adb("reverse", "--remove", "tcp:8765")
     assert memory_state() == before, "encrypted session storage changed"

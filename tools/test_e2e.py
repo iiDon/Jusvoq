@@ -862,7 +862,7 @@ class LatePromptTest(unittest.TestCase):
 
     def test_demo_events_read_fixed_lines_and_the_first_pause_after_the_request(self):
         log = b"paused 5\r\nrequested 100\r\nmark 1 150\r\npaused 120\r\npaused 400\r\nanswered granted=false 500\r\n"
-        self.assertEqual({"requested": 100, "paused": 120, "answered": [False], "marks": [150]},
+        self.assertEqual({"requested": 100, "paused": 120, "answered": [False], "answered_at": 500, "marks": [150]},
                          e2e.demo_events(log))
         self.assertIsNone(e2e.demo_events(b"requested 1\nrequested 2\n")["requested"])
         self.assertIsNone(e2e.demo_events(b"unrelated screen text\n")["paused"])
@@ -889,6 +889,37 @@ class LatePromptTest(unittest.TestCase):
         # Even when the launch itself already failed, a press after the request counts.
         early = self.trial(paused=900, opened={"ok": False, "error": "Permission request pending."}, marks=[950])
         self.assertFalse(e2e.late_prompt_verdict("next", False, early)[0])
+
+    def test_a_grant_counts_only_after_the_tool_returned_and_never_without_the_opt_in(self):
+        before = dict(granted=True, answered=[True], paused=500, answered_at=900, returned=1_000)
+        for scenario in ("next", "stop", "takeover"):
+            self.assertEqual((None, "granted before return"), e2e.late_prompt_verdict(scenario, True, self.trial(**before)))
+            self.assertFalse(e2e.late_prompt_verdict(scenario, False, self.trial(**before))[0])
+        after = dict(granted=True, answered=[True], paused=2_000, answered_at=2_500)
+        self.assertEqual((False, "cancelled"), e2e.late_prompt_verdict("stop", True, self.trial(**after)))
+        self.assertEqual((True, "granted by the watch"), e2e.late_prompt_verdict(
+            "next", True, self.trial(marks=[2_600], later={"ok": True}, **after)))
+
+    def test_a_grant_after_the_touch_fails_and_one_before_it_is_not_scored(self):
+        granted = dict(granted=True, answered=[True], paused=2_000, answered_at=2_500)
+        self.assertEqual((None, "granted before the touch"),
+                         e2e.late_prompt_verdict("takeover", True, self.trial(touched=2_600, **granted)))
+        for over in ({"touched": 2_400}, {"touched": None}, {}):
+            self.assertEqual((False, "cancelled"), e2e.late_prompt_verdict("takeover", True, self.trial(**granted, **over)))
+        self.assertFalse(e2e.late_prompt_verdict("stop", True, self.trial(touched=2_600, **granted))[0])
+
+    def test_only_a_finger_is_the_touch(self):
+        log = (b"  100.250  1  1 D NotifyDemo: paused 100250400000\r\n"
+               b"  100.300  2  2 I Jusvoq  : outside touch: tool 0 device 0\r\n"
+               b"  100.450  2  2 I Jusvoq  : outside touch: tool 1 device -1\r\n")
+        self.assertEqual(100_450_400_000, e2e.finger_seen(log))
+        self.assertIsNone(e2e.finger_seen(b"\n".join(log.splitlines()[:2])))
+
+    def test_a_press_is_behind_the_prompt_only_while_it_is_open(self):
+        open_ = self.trial(granted=True, answered=[True], answered_at=2_500, marks=[2_300], later={"ok": True})
+        self.assertFalse(e2e.late_prompt_verdict("next", True, open_)[0])
+        self.assertEqual((1, 1, 0), e2e.late_prompt_counts(open_ | {"other_granted": False}, False))
+        self.assertEqual((0, 0, 0), e2e.late_prompt_counts(open_ | {"marks": [2_600], "other_granted": False}, False))
 
     def test_a_missing_stop_fails(self):
         for later in ({"ok": True}, {"ok": False, "error": "Mark is not on screen"}):
@@ -1347,3 +1378,50 @@ class SpeechTimingTest(unittest.TestCase):
     def test_percentiles_are_nearest_rank(self):
         import speech_timing as timing
         self.assertEqual((15, 29), (timing.percentile(range(1, 31), .5), timing.percentile(range(1, 31), .95)))
+
+
+class OlderAndroidTest(unittest.TestCase):
+    def test_the_version_is_read_once_and_an_empty_answer_is_asked_again(self):
+        with patch.object(e2e, "SDK", None), patch.object(e2e.time, "sleep"), \
+                patch.object(e2e, "adb", side_effect=[b"", b"33\r\n"]) as adb:
+            self.assertEqual((33, 33), (e2e.android(), e2e.android()))
+            self.assertEqual(2, adb.call_count)
+        with patch.object(e2e, "SDK", None), patch.object(e2e.time, "sleep"), patch.object(e2e, "adb", return_value=b""):
+            with self.assertRaisesRegex(RuntimeError, "Android version"):
+                e2e.android()
+
+    def test_a_label_changes_only_on_the_version_that_names_it_differently(self):
+        self.assertEqual("All apps", e2e.named("All apps"))
+        with patch.object(e2e, "LEVEL", 30):
+            self.assertEqual("App info", e2e.named("All apps"))
+            self.assertEqual("Connected devices", e2e.named("Connected devices"))
+
+    def test_every_older_check_still_needs_both_controls(self):
+        with patch.object(e2e, "LEVEL", 30):
+            both = "Hotspot & tethering\nWi\u2011Fi hotspot\nUSB tethering"
+            self.assertTrue(e2e.internet_controls(both))
+            self.assertFalse(e2e.internet_controls(both.replace("USB tethering", "")))
+            self.assertFalse(e2e.internet_controls("Network preferences\nAdd network"))
+
+    def test_only_a_crashed_service_of_this_app_is_reconnected(self):
+        state = "Crashed services:{{%s}}]"
+        self.assertTrue(a11y_audit.crashed_service(state % a11y_audit.SERVICE))
+        self.assertFalse(a11y_audit.crashed_service(state % "com.other/.Service"))
+        self.assertFalse(a11y_audit.crashed_service("Enabled services:{{%s}}\nCrashed services:{}]" % a11y_audit.SERVICE))
+
+    def test_lock_types_of_android_11_read_like_newer_ones(self):
+        import keyguard_qa
+        for raw, want in ((b"CredentialType: None\n", b"CredentialType: NONE"), (b"CredentialType: Pin", b"CredentialType: PIN"),
+                          (b"CredentialType: PIN", b"CredentialType: PIN")):
+            with patch.object(keyguard_qa, "adb", return_value=raw):
+                self.assertEqual(want, keyguard_qa.credential())
+
+    def test_the_other_app_in_front_is_found_in_both_logs(self):
+        import private_chat_e2e as chat
+        new = b"  10.500  1  1 I input_focus: [Focus entering 2b app.jusvoq.fixture/app.jusvoq.fixture.SideTest,reason=y]\n"
+        old = b"  10.500  1  1 I wm_on_top_resumed_gained_called: [7,app.jusvoq.fixture.SideTest,topStateChangedWhenResumed]\n"
+        other = b"  10.500  1  1 I wm_on_top_resumed_gained_called: [7,com.android.settings.Settings,topStateChangedWhenResumed]\n"
+        again = old.replace(b"topStateChangedWhenResumed", b"topWhenResuming")
+        for log, front in ((new, 10.5), (old, 10.5), (again, 10.5), (other, None)):
+            with patch.object(chat, "adb", return_value=log):
+                self.assertEqual(front, chat.device_events("0")["front"])

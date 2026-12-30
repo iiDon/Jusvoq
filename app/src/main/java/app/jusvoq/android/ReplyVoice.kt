@@ -78,6 +78,13 @@ internal object ReplyVoices {
     fun pick(all: List<PhoneVoice>, current: String?, english: Boolean, saved: String) =
         choices(all, english).find { it.name == saved } ?: automatic(all, current, english)
 
+    /**
+     * An engine that has only just started can report no voices, or only some, for its first moments (seen on Android 11).
+     * A choice made while this is false is not final.
+     */
+    fun offers(all: List<PhoneVoice>, english: Boolean, saved: String) =
+        choices(all, english).any { saved.isBlank() || it.name == saved }
+
     /** How long one reply may take before it counts as stuck, at a [rate] where 1 is normal. */
     fun limit(rate: Float) = (120_000 / rate.coerceIn(0.2f, 1f)).toLong()
 }
@@ -113,6 +120,10 @@ internal fun TextToSpeech.setReplyVoice(english: Boolean, saved: String): Said? 
     return if (supported) null else NO_VOICE
 }
 
+/** Whether [saved], or any voice for the language when it is blank, is there to choose. */
+internal fun TextToSpeech.offers(english: Boolean, saved: String) =
+    ReplyVoices.offers(installedVoices().map { it.plain() }, english, saved)
+
 internal val NO_VOICE = Said("Voice output unavailable. Showing captions.", "الصوت غير متاح. الرد يظهر كنص.")
 
 /** The phone's speech engine while Settings is open: its voices, and a short sample of one. Use it on the main thread. */
@@ -137,16 +148,23 @@ internal class VoiceSampler(private val context: Context, private val english: B
                     val ready = mine
                     if (ready == null || ready !== engine) return@post
                     if (result == TextToSpeech.SUCCESS) {
-                        ready.setLanguage(replyLanguage(english))
-                        default = runCatching { ready.voice }.getOrNull()?.name
-                        installed = ready.installedVoices()
-                    }
-                    voices = installed.map { it.plain() }
+                        list(ready, LATE_TRIES)
+                    } else voices = emptyList()
                 }
             }
         }.getOrNull()
         engine = mine
         if (mine == null) voices = emptyList()
+    }
+
+    /** Asks again for a while when the engine has no voice for the language yet, before Settings says that there are none. */
+    private fun list(ready: TextToSpeech, tries: Int) {
+        if (ready !== engine) return
+        ready.setLanguage(replyLanguage(english))
+        default = runCatching { ready.voice }.getOrNull()?.name
+        installed = ready.installedVoices()
+        if (ReplyVoices.choices(installed.map { it.plain() }, english).isEmpty() && tries > 0) main.postDelayed({ list(ready, tries - 1) }, LATE_MS)
+        else voices = installed.map { it.plain() }
     }
 
     /** Never during a session, where it could cover a reply. */
@@ -166,5 +184,10 @@ internal class VoiceSampler(private val context: Context, private val english: B
         engine?.shutdown()
         engine = null
         installed = emptyList()
+    }
+
+    private companion object {
+        const val LATE_MS = 500L
+        const val LATE_TRIES = 6
     }
 }

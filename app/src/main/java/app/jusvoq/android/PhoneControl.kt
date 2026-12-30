@@ -142,7 +142,10 @@ class PhoneControl : AccessibilityService() {
 
     /** The same token means the phone stayed awake and unlocked. Null while it is off or locked. */
     internal val awakeEpoch: Any?
-        get() = epochs.screen.takeIf { getSystemService(android.os.PowerManager::class.java).isInteractive && !isLocked() }
+        get() = epochs.screen.takeIf { awake() }
+
+    /** Asked directly: Android 11 can tell apps about a screen that went off a second late. */
+    internal fun awake() = getSystemService(android.os.PowerManager::class.java).isInteractive && !isLocked()
 
     internal fun scrollWindow(): ScrollWindow? {
         if (Call.access.readOnly) return null

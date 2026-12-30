@@ -96,6 +96,8 @@ internal class SystemSpeech(
     private var muted = false
     private var held = false
     private var noVoice: Said? = NO_VOICE // null when replies can be read
+    private var voiceReady = false // the engine answered
+    private var voiceTries = VOICE_TRIES // left while the engine does not offer the chosen voice yet
     private var rate = 1f
     private var generation = 0
     @Volatile var speaking = false
@@ -109,7 +111,8 @@ internal class SystemSpeech(
                 main.post {
                     val engine = voice
                     if (closed || engine == null || result != TextToSpeech.SUCCESS) return@post
-                    noVoice = engine.setReplyVoice(english, replyVoice.name)
+                    voiceReady = true
+                    chooseVoice(engine)
                     rate = engine.setSpeed(context, replyVoice.speed)
                 }
             }.apply {
@@ -127,6 +130,12 @@ internal class SystemSpeech(
                 })
             }
         }.getOrNull()
+    }
+
+    /** Also called before the first replies while the engine does not offer the voice, or it would be lost for the session. */
+    private fun chooseVoice(engine: TextToSpeech) {
+        noVoice = engine.setReplyVoice(english, replyVoice.name)
+        voiceTries = if (engine.offers(english, replyVoice.name)) 0 else voiceTries - 1
     }
 
     private val listenAgain: Runnable = Runnable {
@@ -300,6 +309,7 @@ internal class SystemSpeech(
     fun speak(text: String) {
         main.post {
             if (closed || held || !Call.active) return@post // during a call the reply is only shown
+            if (voiceReady && voiceTries > 0) voice?.let(::chooseVoice)
             noVoice?.let { reason ->
                 Call.update { it.copy(error = reason) }
                 return@post
@@ -439,6 +449,8 @@ internal class SystemSpeech(
         @SuppressLint("InlinedApi") // Plain numbers. Older versions of Android never report them.
         val PRIVATE = setOf(AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
             AudioDeviceInfo.TYPE_USB_HEADSET, AudioDeviceInfo.TYPE_BLE_HEADSET, AudioDeviceInfo.TYPE_HEARING_AID)
+        /** A voice that was really removed must not cost a look before every reply. */
+        const val VOICE_TRIES = 4
         val GOOGLE = listOf("com.google.android.googlequicksearchbox", "com.google.android.tts")
     }
 }

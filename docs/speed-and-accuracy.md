@@ -47,6 +47,17 @@ Build the Notify Demo with `./gradlew -PwithFixture :app:assembleDebug :notifyde
 On API 37 the permission dialog is the focused window with no readable root, so Jusvoq cannot see what it is or press Allow. The late-prompt watch ends with the person to respond, and the first action after such a launch stops with a message that does not name the permission.
 - **Tool round trip** runs on the host clock from the synthetic tool request to its response. It includes screen settling, notification observation and the final screen read. These measurements exclude speech recognition and cloud inference. The difference in host p95 values includes run-to-run variation and cannot isolate the cost of observation.
 
+### Android 13
+
+On API 33 (`Jusvoq_API33`, the Google APIs image, debug build, other programs running) the benchmark ran six times with notification handling off and seven times with it on, 30 launches each. Six launches failed in two of these runs: 1 with it off and 5 with it on.
+
+| Median of the runs | Off | On |
+| --- | ---: | ---: |
+| p50 | 712 ms | 716 ms |
+| p95 | 870 ms | 806 ms |
+
+One run says little here: p95 ranged from 736 to 1079 ms with it off and from 748 to 1251 ms with it on. Of the four pairs that `--compare-launch` accepts, two met the 150 ms budget (-263 and -99 ms) and two did not (+340 and +161 ms). The runs together show no added cost.
+
 ### Late notification prompts
 
 With automatic notification handling on, Android can show the prompt up to 650 ms after the app's content first appears. The launch tool returns once the normal 250 ms settle ends. If the app is in front, the watch then finishes its 700 ms window in the background, while the model reads the result. The next phone action, launch, drawing or screen read for a model waits for the watch first. The launch tool's own result is the only screen read that does not wait. If the watch answers a prompt, the next screen read shows the result. If a prompt it may not answer is still in front, the next action stops and asks the person to respond. A stop, correction, new input, touch takeover, session change or call end cancels the watch. A cancelled watch never touches the screen. A prompt already in front when settling ends is answered before the tool returns, as before. In chat mode with vision on, the next model request carries a fresh screenshot, so it waits for the watch.

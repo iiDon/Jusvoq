@@ -382,7 +382,16 @@ def tap_text(*names, wait=1.5, scroll=0, up=True):
     time.sleep(wait)
 
 
+def crashed_service(state):
+    """Android 11 lists a service whose app was force-stopped as crashed and leaves it off. The setting still names it."""
+    return re.search(r"Crashed services:\{[^\n]*" + re.escape(SERVICE), state) is not None
+
+
 def ensure_service():
+    if crashed_service(shell("dumpsys", "accessibility")):
+        # Only another value connects it again. Android 11 does not notice that the setting was deleted.
+        adb("shell", "settings", "put", "secure", "enabled_accessibility_services", "none/none")
+        time.sleep(2)
     if SERVICE not in shell("settings", "get", "secure", "enabled_accessibility_services"):
         adb("shell", "settings", "put", "secure", "enabled_accessibility_services", SERVICE)
         adb("shell", "settings", "put", "secure", "accessibility_enabled", "1")

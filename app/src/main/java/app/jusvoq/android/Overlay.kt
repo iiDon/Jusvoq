@@ -75,6 +75,8 @@ class Overlay(private val context: PhoneControl) {
                 // The agent's own presses also arrive here, but not as a finger or a pen.
                 val person = e.getToolType(0) == MotionEvent.TOOL_TYPE_FINGER || e.getToolType(0) == MotionEvent.TOOL_TYPE_STYLUS
                 if (person && PhoneControl.instance?.gesturing == false) {
+                    // At once: during the wait below the watch could still answer a permission prompt for the user.
+                    LaunchWatch.cancelCurrent()
                     val at = e.eventTime
                     // Sending, scrolling or typing in our own app is not taking the phone over. Its Stop button is.
                     val inside = MainActivity.focused && MainActivity.alone
