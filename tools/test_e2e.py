@@ -1264,3 +1264,20 @@ class StaleHangUpTest(unittest.TestCase):
             self.assertEqual({"reply": 1798570000.2, "front": 1798570000.25, "stop": 1798570000.51}, chat.device_events("0"))
         with patch.object(chat, "adb", return_value=b""):
             self.assertEqual({"reply": None, "front": None, "stop": None}, chat.device_events("0"))
+
+
+class CaptureScreensTest(unittest.TestCase):
+    def test_every_look_language_and_screen_is_wanted_once(self):
+        import capture_screens as capture
+        pictures = capture.wanted(list(capture.LOOKS), ["en", "ar"])
+        self.assertEqual(56, len(pictures))
+        self.assertEqual(56, len(set(pictures)))
+        self.assertEqual({"home", "call"}, {screen for look, _, screen in pictures if look in ("compact", "landscape")})
+
+    def test_pictures_stay_outside_the_repository(self):
+        import capture_screens as capture
+        root = Path(capture.__file__).resolve().parent.parent
+        for inside in (root, root / "captures", root / "tools" / ".." / "docs"):
+            with self.assertRaises(ValueError):
+                capture.outside(inside)
+        self.assertEqual(root.parent.resolve() / "pictures", capture.outside(root.parent / "pictures"))
