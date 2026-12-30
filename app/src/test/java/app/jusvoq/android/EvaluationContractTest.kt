@@ -106,7 +106,7 @@ class EvaluationContractTest {
         val c = try { Lines.parse(line) } catch (_: BadLine) { return out.put("error", true) }
         out.put("verb", c.verb).put("acts", c.acts)
         c.ink?.let { return out.put("shape", it.shape).put("target", name(it.places.firstOrNull())) }
-        return out.put("target", name(c.target)).put("text", c.text).put("enter", c.enter).put("with", c.with)
+        return out.put("target", name(c.target)).put("text", c.text).put("enter", c.enter).put("with", c.with).put("app", c.app)
     }
 
     private fun contract(pages: Set<String>, requests: Set<String>): JSONObject {
@@ -138,6 +138,7 @@ class EvaluationContractTest {
             .put("next_step_stands", JSONObject().apply { names.forEach { put(it, nextStepStands(it, good)) } })
             .put("find_miss_stands", nextStepStands("find", JSONObject().put("ok", true).put("found", false)))
             .put("settings", JSONArray(Lines.SETTINGS.sorted()))
+            .put("app_settings", JSONArray(Lines.APP_SETTINGS.sorted())).put("switches", JSONArray(Way.entries.map { it.key }.sorted()))
             .put("lines", JSONArray(LINES.map(::parsed)))
             .put("picks", JSONArray(PICKS.map { (wanted, labels) ->
                 JSONObject().put("wanted", wanted).put("labels", JSONArray(labels))
@@ -193,7 +194,10 @@ class EvaluationContractTest {
             "timer 60", "timer 0", "torch on", "torch", "volume 40%", "volume mute", "volume 101", "media next", "media loud", "set #3 40", "set 40",
             "do #3 Archive", "do #3", "drag 1 2 3 4", "drag 1 2", "wait 300", "say \"hi\"", "link \"https://example.com\"",
             "search \"YouTube\" \"سورة الكهف\"", "search Google Maps \"a \\\"b\\\" \\n c\"", "search \"YouTube\"", "search \"YouTube\" \" \"", "search YouTube cats",
-            "route \"Riyadh Park\"", "route \"المطار\" walk", "route \"المطار\" fly", "route Jeddah", "dial 5", "refuse",
+            "route \"Riyadh Park\"", "route \"المطار\" walk", "route \"المطار\" fly", "route Jeddah",
+            "switch wifi off", "switch WIFI On", "switch wifi", "switch nfc on", "switch notifications \"YouTube\" off", "switch notifications off", "switch ringer vibrate",
+            "switch ringer on", "switch brightness 40%", "switch brightness up", "switch brightness 101", "settings app_info \"YouTube\"", "settings app_info", "settings alarms",
+            "dial 5", "refuse",
             "box #3 \"Here\"", "circle #3", "highlight #3", "arrow #3", "label #3", "step 1 #3", "clear", "card #3 \"text\"", "box",
         )
         val PICKS = listOf(

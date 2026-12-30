@@ -11,9 +11,9 @@ import re
 CONTRACT_FILE = Path(__file__).with_name("app_request.json")
 CONTRACT = json.loads(CONTRACT_FILE.read_text(encoding="utf-8")) if CONTRACT_FILE.exists() else {}
 
-Command = namedtuple("Command", "verb target text enter shape with_", defaults=(None, "", False, None, ""))
+Command = namedtuple("Command", "verb target text enter shape with_ app", defaults=(None, "", False, None, "", ""))
 ACTING = {"settings", "open", "link", "click", "hold", "type", "press", "scroll", "drag", "alarm", "timer", "set", "do",
-          "torch", "volume", "media", "search", "route"}
+          "torch", "volume", "media", "search", "route", "switch"}
 KEYS = {"back", "home", "recents", "notifications", "quick_settings", "enter", "lock", "power_menu", "screenshot",
         "volume_up", "volume_down", "close_shade"}
 ALIASES = {"tap": "click", "long_press": "hold", "key": "press", "highlight": "box", "rect": "box", "point": "label",
@@ -103,7 +103,17 @@ def parse(raw):
         need(verb == "route" or app.strip())
         command = Command(verb, text=words, with_=app.strip() if verb == "search" else one_of(("drive", "walk")) if q else "")
     elif verb == "settings":
-        command = Command(verb, text=one_of(CONTRACT["settings"]) if q else "home")
+        page = one_of([*CONTRACT["settings"], *CONTRACT["app_settings"]]) if q else "home"
+        command = Command(verb, text=page, app=need((_quoted(q) or "").strip()) if page in CONTRACT["app_settings"] else "")
+    elif verb == "switch":
+        what = one_of([*CONTRACT["switches"], "ringer", "brightness"])
+        app = need((_quoted(q) or "").strip()) if what == "notifications" else ""
+        if what == "brightness" and q and q[0].lower() not in ("up", "down"):
+            level = q.pop(0).rstrip("%٪")
+            state = need(level.isdecimal() and int(level) <= 100 and str(int(level)))
+        else:
+            state = one_of({"ringer": ("ring", "vibrate", "silent"), "brightness": ("up", "down")}.get(what, ("on", "off")))
+        command = Command(verb, text=state, with_=what, app=app)
     elif verb in ("click", "hold"):
         command = Command(verb, need(_place(q)))
     elif verb == "type":
@@ -378,7 +388,7 @@ class Phone:
                 return re.search(rf'^{c.target} switch "([^"]+)" (on|off)\b', screen, re.M)
             was, now = state(before), state(after)
             return bool(was and now and was[1] == now[1] and was[2] != now[2])
-        if c.verb in ("torch", "volume", "search", "route"):
+        if c.verb in ("torch", "volume", "search", "route", "switch"):
             return True
         named = re.findall(r'^#\d+ [a-z-]+ "[^"\s]', after, re.M)
         return len(named) >= 3 and (c.verb == "open" or c.verb == "settings" and after != before)
@@ -516,7 +526,7 @@ class Phone:
             if c.text == "to":
                 return "it is on screen"
             raise Refused("nothing moved: this is the end of the list")
-        self.effects.append((c.verb, self.items[number][1].label if number else "", c.text))
+        self.effects.append((c.verb, c.app or c.with_ if c.verb == "switch" else self.items[number][1].label if number else "", c.text))
         return "done"
 
     def _go(self, page, receipt):

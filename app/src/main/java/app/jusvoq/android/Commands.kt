@@ -38,6 +38,8 @@ data class Command(
     val ink: Ink? = null,
     /** The app of a search, or how to travel on a route. */
     val with: String = "",
+    /** The one app a setting or a Settings page is about. */
+    val app: String = "",
 ) {
     /** Changes something on the phone. Guide mode refuses these. */
     val acts get() = verb in Lines.ACTING
@@ -55,7 +57,7 @@ class BadLine(message: String) : Exception(message)
 object Lines {
     // "dial" and "chat" come only from [ContactLookup]. [parse] does not know them, so no model can write them.
     val ACTING = setOf("settings", "open", "link", "click", "hold", "type", "press", "scroll", "drag", "alarm", "timer", "set", "do",
-        "torch", "volume", "media", "search", "route", "dial", "chat")
+        "torch", "volume", "media", "search", "route", "switch", "dial", "chat")
     val KEYS = setOf(
         "back", "home", "recents", "notifications", "quick_settings", "enter", "lock", "power_menu", "screenshot",
         "volume_up", "volume_down", "close_shade",
@@ -64,8 +66,10 @@ object Lines {
     val SETTINGS = setOf(
         "home", "about", "wifi", "bluetooth", "display", "sound", "apps", "battery", "battery_saver",
         "language", "notifications", "accessibility", "storage", "date_time",
-        "location", "default_apps", "network", "keyboard",
+        "location", "default_apps", "network", "keyboard", "alarms", "timers", "data_usage", "vpn", "cast",
     )
+    /** Pages about one app, which must be named. */
+    val APP_SETTINGS = setOf("app_info", "app_notifications", "app_language")
     private val DIRECTIONS = setOf("up", "down", "left", "right")
     private val SHAPES = setOf(
         "box", "circle", "ellipse", "line", "arrow", "stroke", "step", "label", "card", "text", "pen", "marker",
@@ -150,6 +154,7 @@ object Lines {
         if (verb in SHAPES) return Command("draw", ink = ink(verb, q))
         fun need(what: String): Nothing = throw BadLine("$verb needs $what")
         fun text(): String? = q.firstOrNull()?.takeIf(::quoted)?.let { q.removeFirst(); unquote(it) }
+        fun name(): String? = text()?.trim()?.takeIf { it.length in 1..AppLinks.MAX_WORDS }
         val c = when (verb) {
             "open", "link", "say", "note", "done" -> {
                 // An unquoted name is clear enough: open WhatsApp
@@ -172,8 +177,19 @@ object Lines {
             }
             "settings" -> {
                 val page = q.removeFirstOrNull()?.lowercase() ?: "home"
-                if (page !in SETTINGS) need("one of: ${SETTINGS.joinToString()}")
-                Command(verb, text = page)
+                if (page !in SETTINGS && page !in APP_SETTINGS) need("one of: ${SETTINGS.joinToString()}")
+                Command(verb, text = page, app = if (page in APP_SETTINGS) name() ?: need("$page and an \"App\"") else "")
+            }
+            "switch" -> {
+                val what = q.removeFirstOrNull()?.lowercase().orEmpty()
+                val app = if (what == Way.NOTIFICATIONS.key) name() ?: need("notifications \"App\" on or off") else ""
+                val state = q.removeFirstOrNull()?.lowercase().orEmpty()
+                val known = when (what) {
+                    Ways.RINGER -> state.takeIf { it in Ways.RINGS }
+                    Ways.BRIGHTNESS -> state.takeIf { it == "up" || it == "down" } ?: percent(state)?.toString()
+                    else -> state.takeIf { Way.of(what) != null && (it == "on" || it == "off") }
+                } ?: need("one of: ${Way.entries.joinToString { it.key }} and on or off, ${Ways.RINGER} and ${Ways.RINGS.joinToString("|")}, or ${Ways.BRIGHTNESS} and a percentage, up or down")
+                Command(verb, text = known, with = what, app = app)
             }
             "click", "hold" -> Command(verb, target = place(q) ?: need("""#N, @"text" or X Y"""))
             "type" -> {

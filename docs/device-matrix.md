@@ -12,6 +12,7 @@ What ran on which device. An emulator result never counts as a phone result. Emp
 | Interrupting a spoken reply | By tap only | | | |
 | ChatGPT plan sign-in | Browser and cancel only | Not tested | One account | |
 | Assistant key, tile, app icon | Passed, also from a locked phone | Passed on an unlocked phone | | |
+| Common switches (`switch`) | | | | |
 | Flashlight | No flash on the emulator | The setting changes, no light to see | | |
 | Wired and Bluetooth audio | | | | |
 | Incoming call during a session | [Stops listening and resumes](https://github.com/iiDon/Jusvoq/pull/307), simulated call | API 30: a Gemini Live session shows that the microphone is busy. A chat session is not told and keeps listening | | |

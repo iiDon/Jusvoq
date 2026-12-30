@@ -6,6 +6,8 @@ Keep fast decisions separate from planning and measure where time goes. Try the 
 | --- | --- | --- |
 | Complete standalone shortcut from text or final speech in idle control chat | Dispatch locally | No planner request. Check the resulting page or scroll receipt. |
 | Complete request for one installed app, the flashlight, media volume or playback in idle control chat | Dispatch locally with `open`, `torch`, `volume` or `media` | Require the exact app name and one matching package. Read the flashlight and volume back from Android. A media key is only sent, so check whether sound started or stopped. |
+| Complete request for a common setting: Wi-Fi, Bluetooth, dark mode, Do Not Disturb, battery saver, airplane mode, auto-rotate, night light, location, one app's notifications, ringer, brightness | Dispatch locally with `switch` | Open the documented page, require exactly one switch with a known title, press once. Success is the state Android reports, or the switch on the page where Android reports none. A press alone proves nothing: some switches ignore apps. Anything unexpected goes to the model with a note of what was done. An ignored press goes to the user, never to a retry. |
+| A name to press, `click @"Family"` | Press only an element whose title is exactly that | Wait up to 1.5 s for the exact title. Then report at most three similar titles with their numbers. A state or count after the name is allowed. Words inside a message never count. |
 | Known full UI label | Ask for `find(target="Language", exact=true)` | Match normalized text on each observed screen. A duplicate on that screen needs clarification. No visual lookup. |
 | Visible icon or uncertain label | Use ordinary find with vision if available | Check fresh evidence. A miss on a text search cannot rule out an icon. |
 | One explicit correction between two different named Settings pages in idle control chat | Dispatch the replacement locally | Require a complete open request, a correction cue and the full replacement label. Never reuse the first destination. |
@@ -181,7 +183,7 @@ The wait starts at the last spoken word, not at the final transcript. With our o
 
 | Partial words | Silence | Before |
 | --- | ---: | ---: |
-| A complete request the phone handles itself: an app, the flashlight, a timer with its length, a question about the phone | 0.48 s | 1.52 s |
+| A complete request the phone handles itself: an app, the flashlight, a common setting, a timer with its length, a question about the phone | 0.48 s | 1.52 s |
 | Other words that can stand alone, or a number that can still grow (“volume twenty”) | 0.76 s | 1.52 s |
 | Words that trail off: a joining word, a preposition, a correction cue, a contact, a message, a timer without its length, a single word | 1.52 s | 1.52 s |
 | No partial words, or words that still change | 1.52 s | 1.52 s |

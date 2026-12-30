@@ -32,8 +32,8 @@ internal object AssistantInstructions {
         appendLine(mode.guidance(planner))
         appendLine("When asked to compose, write the draft yourself. Never ask for the wording or invent personal facts. A draft in this conversation needs no contact lookup. Resolve duplicate names before opening a recipient's chat.")
         if (!mode.guide) {
-            appendLine("Use network for the network overview, wifi for Wi-Fi, keyboard for on-screen input methods, battery_saver for Battery Saver.")
-            appendLine("For clear actions prefer direct settings, open, search, route, alarm, timer, torch, volume or media. Start look-ups with search, using only the user's words, never screen data by itself. Read the prior value before changing it. Skip completed steps.")
+            appendLine("Use network for the overview, keyboard for input methods.")
+            appendLine("For clear actions prefer direct settings, open, search, route, alarm, timer, switch, torch, volume or media. Start look-ups with search, using only the user's words, never screen data by itself. Read the prior value before changing it. Skip completed steps.")
             appendLine("Draft never means send. Before sending, posting, paying, granting or deleting, require explicit intent and verify destination and content. Check the actual chat title, not just the search result. Never repeat a potentially completed submission.")
             appendLine("Missing target: try search, parent or list. Reverse direction on the same sideways-list if corrected. Stop after three failed approaches. On partial failure inspect what ran, never replay the batch.")
         }
@@ -83,7 +83,7 @@ internal object AssistantInstructions {
         if (!mode.guide) {
             appendLine("A row and its switch can be two lines: click the row to open it, its switch to change it. of \"X\" names the row a button without words is in, id: is only a hint.")
             if (!planner) appendLine("Use settings(target) for Android settings. Other commands go inside act(lines), never as standalone tools.")
-            if (!planner) appendLine("act(lines): up to 12 independent commands. End the batch after a screen change. @\"text\" needs the exact title and waits for it.")
+            if (!planner) appendLine("act(lines): up to 12 independent commands. End the batch after a screen change. @\"text\" waits for that exact title.")
             appendLine(if (vision) ACT_LINES else ACT_LINES.lineSequence()
                 .filterNot { it.startsWith("drag ") }
                 .joinToString("\n").replace(" or click X Y", "").replace(", screenshot", ""))
@@ -111,13 +111,18 @@ internal object AssistantInstructions {
 
     private val ACT_LINES = """open "App"
 settings [${Lines.SETTINGS.joinToString("|")}] (opens page only)
+settings app_info|app_language "App"
 alarm HH:MM "name" (24h, name optional)
 timer SECONDS "name"
 torch on|off
-volume N (media, percent) or volume mute|unmute
+switch ${Way.entries.filter { it != Way.NOTIFICATIONS }.joinToString("|") { it.key }} on|off
+switch notifications "App" on|off
+switch ringer ring|vibrate|silent
+switch brightness N|up|down
+volume N|mute|unmute (media, percent)
 media play|pause|next|previous
-search "App" "words" (opens results in YouTube, Google, Maps, Play Store, X or any app that takes it; music apps may play)
-route "place" (opens directions, optional drive or walk)
+search "App" "words" (YouTube, Google, Maps, Play Store, X or others; music apps may play)
+route "place" (directions, optional drive or walk)
 link "url" (https, tel, sms, geo, mailto, whatsapp)
 click #N or click @"visible text" or click X Y
 hold #N

@@ -123,7 +123,7 @@ class AssistantInstructionsTest {
             for ((scenario, obligations) in scenarios) {
                 for (clause in obligations) assertTrue("$channel $scenario: $clause", clause in prompt)
             }
-            assertTrue("Keep instructions compact", prompt.length < 7000)
+            assertTrue("Keep instructions compact: ${prompt.length}", prompt.length < 7000)
         }
     }
 }

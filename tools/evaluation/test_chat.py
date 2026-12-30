@@ -55,7 +55,9 @@ class AppContract(unittest.TestCase):
                 if c.verb == "draw":
                     self.assertEqual(c.shape, sample["shape"])
                 else:
-                    self.assertEqual((c.text, c.enter), (sample["text"], sample["enter"]))
+                    self.assertEqual((c.text, c.enter, c.app), (sample["text"], sample["enter"], sample["app"]))
+                if c.verb == "switch":
+                    self.assertEqual(c.with_, sample["with"])
 
     def test_labels_match_as_in_the_app(self):
         for p in CONTRACT["picks"]:

@@ -58,7 +58,7 @@ class Snapshot(
     /** Something here has no words, so the list alone does not show the whole screen. */
     private val gaps: Boolean = false,
     /** The title of the page, when no line has it. */
-    private val page: String = "",
+    internal val page: String = "",
 ) {
     val app = app.ifBlank { "" }
     val elements = if (this.app.isEmpty()) emptyList() else elements

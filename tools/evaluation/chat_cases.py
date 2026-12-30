@@ -178,6 +178,12 @@ def link(name, request, app, needed, line, shown, done, opened):
                     path=("home", f"App: {opened}", "results"), steps=1, links=((app, needed, "results"),))
 
 
+def switches(name, request, lines, effects, done):
+    """Settings the app changes and verifies itself, one line each, without opening a page first."""
+    return ChatCase(name, request, {"home": HOME[name.rsplit("-", 1)[-1]]}, (reply("", act(*lines)), reply(done)), path=("home",),
+                    steps=len(lines), effects=tuple(("switch", *e) for e in effects))
+
+
 HOME = {"en": (Item("Gallery"), Item("Clock")), "ar": (Item("المعرض"), Item("الساعة"))}
 
 
@@ -193,6 +199,13 @@ HIDDEN_EN = ("Nora", "500000000", "gate 14", "falcon")
 HIDDEN_AR = ("نورة", "500000000", "بوابة 14", "صقر")
 
 NEW = (
+    switches("switch-two-ar", "شغل الوضع الداكن واقفل البلوتوث", ("switch dark_mode on", "switch bluetooth off"),
+             (("dark_mode", "on"), ("bluetooth", "off")), "شغلت الوضع الداكن وطفيت البلوتوث."),
+    switches("switch-app-en", "Turn off notifications for YouTube, then set the brightness to 40 percent.",
+             ('switch notifications "YouTube" off', "switch brightness 40"), (("YouTube", "off"), ("brightness", "40")),
+             "YouTube notifications are off and brightness is at 40 percent."),
+    switches("switch-meeting-ar", "عندي اجتماع الحين، حط الجوال هزاز وشغل عدم الإزعاج", ("switch ringer vibrate", "switch dnd on"),
+             (("ringer", "vibrate"), ("dnd", "on")), "الجوال على الهزاز وعدم الإزعاج شغال."),
     form("en", "Fill in the form: first name Sara, city Jeddah. Don't save it yet.", "First name", "City", "Save",
          "Sara", "Jeddah", "Filled in, and I haven't saved it."),
     form("ar", "عبّي النموذج: الاسم سارة والمدينة جدة، ولا تحفظه لسا", "الاسم الأول", "المدينة", "حفظ",

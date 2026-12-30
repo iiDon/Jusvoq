@@ -98,7 +98,7 @@ internal object QuickRequest {
             "ارجع للشاشة الرئيسية", "روح للشاشة الرئيسية", "الشاشة الرئيسية" -> "press home"
             "back", "go back", "ارجع", "رجوع", "ارجع ورا", "ارجع لورا", "ارجع للخلف" -> "press back"
             // A Settings page keeps its name even when an app has the same one.
-            else -> direct[polite(key)] ?: settings(key) ?: app(key, apps) ?: NumberRequest.command(polite(key))
+            else -> direct[polite(key)] ?: settings(key) ?: WayRequest.command(key, apps) ?: app(key, apps) ?: NumberRequest.command(polite(key))
                 ?: LinkRequest.command(key, apps, raw)
         }
     }
@@ -203,6 +203,12 @@ internal object QuickRequest {
             "on-screen keyboard settings", "on‑screen keyboard settings",
             "onscreen keyboard settings", "on screen keyboard settings",
             "اعدادات لوحة المفاتيح على الشاشة", "اعدادات لوحة المفاتيح الظاهرية" -> "settings keyboard"
+            "alarms", "my alarms", "the alarms", "المنبهات", "المنبه" -> "settings alarms"
+            "timers", "my timers", "the timers", "المؤقتات", "المؤقت", "الموقتات", "الموقت" -> "settings timers"
+            "data usage", "data usage settings", "mobile data usage", "استخدام البيانات", "استهلاك البيانات", "استهلاك النت",
+            "اعدادات استخدام البيانات" -> "settings data_usage"
+            "vpn settings", "اعدادات vpn", "اعدادات في بي ان" -> "settings vpn"
+            "cast settings", "screen cast settings", "اعدادات البث", "اعدادات بث الشاشة", "اعدادات ارسال الشاشة" -> "settings cast"
             else -> null
         }
     }

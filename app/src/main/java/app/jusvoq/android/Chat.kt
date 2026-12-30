@@ -377,11 +377,13 @@ internal class Chat(
                 return SILENT
             }
             val line = attempt.line
-            val result = agent.shortcut(attempt) {
-                // Recheck after acquiring the action lock. A correction can arrive while queued.
-                if (corrected() || !scrolls.valid(attempt, prefs.guide)) throw ActionFailed("Shortcut expired")
-                dispatch()
-                timing?.acting()
+            val result = withContext(ChatInputGuard({ awaitRest() }, ::corrected)) {
+                agent.shortcut(attempt) {
+                    // Recheck after acquiring the action lock. A correction can arrive while queued.
+                    if (corrected() || !scrolls.valid(attempt, prefs.guide)) throw ActionFailed("Shortcut expired")
+                    dispatch()
+                    timing?.acting()
+                }
             }
             val ok = result.optBoolean("ok")
             if (ok) timing?.acted()
@@ -395,6 +397,12 @@ internal class Chat(
                 else -> "performed"
             }
             if (corrected()) return if (ok) SILENT else ""
+            val why = error.removePrefix("$line: ")
+            if (why.startsWith(HandedOver.START)) {
+                // The model goes on from the page that is open now, and knows what was already done.
+                first.put(words("[from the app, not the user: it ran \"${line.replace('"', '\'')}\" for this request. $why Continue from the screen below.]"))
+                return@let
+            }
             // An opened page or app is its own answer. A flashlight or a volume may not be visible.
             if (ok) return LocalReply.done(line, receipt, prefs.english) ?: SILENT
             return SettingsNavigation.failureReply(line, error, prefs.english)
@@ -446,6 +454,8 @@ internal class Chat(
         val before = if (readOnly) emptyList() else history()
         // One user request. A call that already ran here never runs again, even if a gateway sends it back.
         val completed = CompletedCalls()
+        // Said when the model cannot be reached because of what it just switched off.
+        var cut: String? = null
         // The last pages cited for this request. An answer after a tool step may rest on the search before it.
         var cited = emptyList<Source>()
         for (step in 1..40) {
@@ -459,7 +469,11 @@ internal class Chat(
                 StepTrace.mark("picture")
                 now[now.lastIndex] = now.last().pictured(jpeg != null)
                 request.sent()
-                withContext(request) { brain.chat(system, before + now, tools, jpeg, guard) }.also { request.answered() }
+                try {
+                    withContext(request) { brain.chat(system, before + now, tools, jpeg, guard) }.also { request.answered() }
+                } catch (e: CancellationException) { throw e } catch (e: Exception) {
+                    return cut ?: throw e
+                }
             } } finally { heard.lastOrNull()?.timing?.model(request, early != null, brain.onPlan) }
             awaitRest()
             guard?.requireCurrent()
@@ -509,7 +523,7 @@ internal class Chat(
                         steps.last = index == calls.lastIndex
                         val action = call.name in ACTIONS
                         if (action) heard.lastOrNull()?.timing?.acting()
-                        withContext(ChatInputGuard(::corrected) + steps) { agent.run(call) }
+                        withContext(ChatInputGuard({ awaitRest() }, ::corrected) + steps) { agent.run(call) }
                             .also {
                                 completed.add(call)
                                 if (action && it.optBoolean("ok")) heard.lastOrNull()?.timing?.acted()
@@ -520,6 +534,7 @@ internal class Chat(
                 if (result.has("screen")) unseen = false
                 else if (!steps.last && call.name in setOf("act", "settings") && result.optBoolean("ok")) unseen = true
                 last = result
+                result.optJSONArray("done")?.let { ran -> (0 until ran.length()).map(ran::optString).lastOrNull(Ways::offline)?.let { cut = Ways.said(it, prefs.english) } }
                 missed = missed || StepResult.missed(result)
                 if (result.has("screen")) seen = result.optString("screen")
                 trace("${call.name} ${call.args} -> ${result.toString().take(500)}")
