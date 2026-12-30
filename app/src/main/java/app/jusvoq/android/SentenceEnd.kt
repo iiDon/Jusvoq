@@ -22,8 +22,9 @@ internal object SentenceEnd {
             val request = SpeechDraft.Prepared(words).withApps(apps)
             if (request.unfinished || request.pausedQuestion) return OPEN
             if (request.stop || !readOnly && request.question != null) return COMPLETE
-            // "Volume twenty" can still become twenty-five.
-            if (request.command != null || request.repeat) return if (readOnly || guide || number(last)) SETTLED else COMPLETE
+            // "Volume twenty" can still become twenty-five, and "search YouTube for surah" always takes another word.
+            if (request.command != null || request.repeat)
+                return if (readOnly || guide || number(last) || LocalReply.link(request.command.orEmpty())) SETTLED else COMPLETE
             if (ContactRequest.expected(words)) return OPEN
         }
         val grows = said.size == 1 || number(last) || last in LEADS || said.first() in OPENERS || said.any { bare(it) in TIMERS } ||

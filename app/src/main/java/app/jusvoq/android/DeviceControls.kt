@@ -202,7 +202,8 @@ internal object LocalReply {
     fun needed(line: String) = line.startsWith("torch ") || line.startsWith("volume ") || line.startsWith("media ") ||
         line.startsWith("timer ") || link(line) || line == "press volume_up" || line == "press volume_down"
 
-    private fun link(line: String) = line.startsWith("search ") || line.startsWith("route ")
+    /** These carry the user's own words. */
+    internal fun link(line: String) = line.startsWith("search ") || line.startsWith("route ")
 
     fun done(line: String, receipt: String, english: Boolean): String? {
         if (!needed(line)) return null

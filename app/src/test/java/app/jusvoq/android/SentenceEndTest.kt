@@ -49,6 +49,15 @@ class SentenceEndTest {
 
     @Test fun anAppThatIsNotInstalledIsNotAPhoneRequest() = check(SentenceEnd.SETTLED, "open Snapchat", "افتح سناب شات")
 
+    @Test fun searchWordsAndPlacesCanAlwaysTakeOneMore() {
+        val some = AppNames(listOf("YouTube" to AppLinks.YOUTUBE, "Maps" to AppLinks.MAPS))
+        for (words in listOf("ابحث في يوتيوب عن سورة", "search YouTube for surah", "navigate to Riyadh", "وين أقرب صيدلية")) {
+            assertNotNull(words, SpeechDraft.Prepared(words).withApps(some).command)
+            assertEquals(words, SentenceEnd.SETTLED, SentenceEnd.after(words, some))
+        }
+        for (words in listOf("ابحث في يوتيوب عن", "search YouTube for", "navigate to", "search YouTube for the")) assertEquals(words, SentenceEnd.OPEN, SentenceEnd.after(words, some))
+    }
+
     @Test fun theThreeWaitsStayInOrder() {
         assertTrue(SentenceEnd.COMPLETE * 40 in 400..500)
         assertTrue(SentenceEnd.SETTLED * 40 in 700..800)
