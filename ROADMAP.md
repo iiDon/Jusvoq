@@ -27,10 +27,10 @@ The [release review](docs/release-review.md) says what each release proves and w
 
 [Validation milestone](https://github.com/iiDon/Jusvoq/milestone/2)
 
-1. [#6 Evaluate models in both languages](https://github.com/iiDon/Jusvoq/issues/6). Evaluate tool choice, destination, visible guidance, correction, refusal and verified completion separately, for Gemini Live and for chat models that send several steps in one reply. Separate provider time from Android execution. Publish the device, model, network, sample count and failure rate with each timing comparison. A live run needs an API key.
-2. [#7 Prepare during speech](https://github.com/iiDon/Jusvoq/issues/7). Shortcuts are prepared on the phone only. For chat models, unfinished words and the current screen may go to the provider early, never in one-app or preview sessions. No phone action runs until the request is final.
-3. [#10 Check provider parity](https://github.com/iiDon/Jusvoq/issues/10). Exercise mixed languages, tool arguments, unsupported capabilities, streamed responses, interruptions and reconnects. Track fixture results separately from live accounts.
-4. [#75 Measure the delay a user feels](https://github.com/iiDon/Jusvoq/issues/75), from the final words to the first visible change and to the verified result, on one clock.
+1. [#6 Evaluate models in both languages](https://github.com/iiDon/Jusvoq/issues/6). The [evaluator](tools/evaluation/README.md) covers Gemini Live and chat models that send several steps in one reply, and passes offline. What remains is a live run, which needs an API key. Publish the device, model, network, sample count and failure rate with each comparison.
+2. **Preparing during speech** ([#7](https://github.com/iiDon/Jusvoq/issues/7), done). Shortcuts are prepared on the phone only. For chat models, unfinished words and the current screen may go to the provider early, never in one-app or preview sessions. No phone action runs until the request is final.
+3. **Provider parity** ([#10](https://github.com/iiDon/Jusvoq/issues/10), done offline). Every untested route is marked in the [provider table](docs/provider-validation.md). Keep fixture results separate from live accounts.
+4. [#75 The delay a user feels](https://github.com/iiDon/Jusvoq/issues/75), from the final words to the first visible change and to the verified result, is measured on an emulator. Provider time, speech recognition and real phones are still open.
 
 Reject a latency improvement that introduces unintended actions, duplicate submissions or missed stops. Every result needs its own measurement on Android.
 
@@ -49,11 +49,11 @@ Both are in advanced settings. Every new shortcut, provider feature or early req
 
 ## 5 · Everyday use
 
-Memory deletion ([#71](https://github.com/iiDon/Jusvoq/issues/71)), readable captions ([#72](https://github.com/iiDon/Jusvoq/issues/72)) and microphone setup ([#73](https://github.com/iiDon/Jusvoq/issues/73)) are done. Open in [Android quality and polish](https://github.com/iiDon/Jusvoq/milestone/3):
+Memory deletion ([#71](https://github.com/iiDon/Jusvoq/issues/71)), readable captions ([#72](https://github.com/iiDon/Jusvoq/issues/72)) and microphone setup ([#73](https://github.com/iiDon/Jusvoq/issues/73)) are done. Tracked in [Android quality and polish](https://github.com/iiDon/Jusvoq/milestone/3):
 
 | Priority | Workstream | Acceptance evidence |
 | --- | --- | --- |
-| P1 | [#74 Validate visual consistency and real pointer targeting](https://github.com/iiDon/Jusvoq/issues/74) | A set of synthetic captures for setup, call, profiles and errors, in light and dark, both languages and large text. Settings blocks screenshots, so its layout is checked through the accessibility tree. |
+| Done | [#74 Visual consistency and pointer targeting](https://github.com/iiDon/Jusvoq/issues/74) | `tools/capture_screens.py` saves the synthetic captures. Repeat it after a visual change. Settings blocks screenshots, so its layout is checked through the accessibility tree. |
 | P1 | [#75 Measure first visible action and launch delay](https://github.com/iiDon/Jusvoq/issues/75) | Time the first visible action separately from screen reads and provider responses. Track mistakes and cancellations alongside latency. |
 
 ### Proposed performance targets
