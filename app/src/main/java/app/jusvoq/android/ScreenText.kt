@@ -93,7 +93,12 @@ internal class ScreenText(private val w: Int, private val h: Int) {
     val full get() = rows.size >= MAX
 
     private fun walk(n: UiNode, covered: Boolean, merged: UiNode?, depth: Int) {
-        if (full || depth > 60 || !n.visible) return
+        if (full || depth > 60) return
+        if (!n.visible) {
+            // Android 17's own sliders call themselves invisible, and only the thumb inside is not.
+            if (n.kind.endsWith("SeekBar")) n.children.forEach { walk(it, covered, merged, depth + 1) }
+            return
+        }
         val own = own(n)
         val box = n.area
         if (own.isNotEmpty() && texts.length < 6000) texts.append(own).append('\n')
@@ -102,7 +107,7 @@ internal class ScreenText(private val w: Int, private val h: Int) {
         if (!drawn && !under) {
             val seen = Area(maxOf(box.left, 0), maxOf(box.top, 0), minOf(box.right, w), minOf(box.bottom, h))
             if (seen.width > 0 && seen.height > 0) drawn = PictureRule.drawn(n.kind, own,
-                n.important && n.count == 0 && !n.scrollable, seen.size.toFloat() / (w.toFloat() * h))
+                n.important && n.count == 0 && !n.scrollable && !n.collection, seen.size.toFloat() / (w.toFloat() * h))
         }
         val row = n.clickable && box.size * 2 < w.toLong() * h
         val toggle = if (n.checkable) n else if (row) inner(n) else null

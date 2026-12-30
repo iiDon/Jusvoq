@@ -245,6 +245,24 @@ class ScreenTextTest {
 
     // ---- pictures and size ----
 
+    /** The volume page of Android 17. */
+    @Test fun aSliderThatSaysItIsInvisibleIsReadThroughItsThumb() {
+        val slider = node(40, 160, 900, 260, node(400, 160, 500, 260) { kind = "android.widget.SeekBar"; desc = "Media volume"; percent = 53 }) {
+            kind = "android.widget.SeekBar"; desc = "Media volume"; visible = false; clickable = true
+        }
+        assertTrue("slider \"Media volume\" 53%" in plain(node(0, 100, w, 300, text("Media volume", 40, 110), slider)))
+        assertEquals("Other invisible parts stay hidden", emptyList<String>(), plain(node(0, 100, w, 300, text("Secret", 40, 110)) { visible = false }))
+    }
+
+    @Test fun anEmptyPlaceIsNoPicture() {
+        val rows = arrayOf(text("One", 0, 1500), text("Two", 0, 1600), text("Three", 0, 1700))
+        fun gaps(set: FakeNode.() -> Unit) = read(node(0, 0, w, h, node(0, 0, w, 1200) { important = true; set() }, *rows)).gaps()
+        for (kind in listOf("android.view.ViewGroup", "android.widget.LinearLayout", "android.widget.ScrollView")) assertFalse(kind, gaps { this.kind = kind })
+        assertFalse("An empty list", gaps { collection = true })
+        assertTrue("A drawing", gaps { })
+        assertTrue("A photo", gaps { kind = "android.widget.ImageView" })
+    }
+
     /** A dialer as phones build it: named keys in frames, and a few buttons that only their id names. */
     private fun dialer(): FakeNode {
         val keys = "123456789*0#".mapIndexed { i, c ->

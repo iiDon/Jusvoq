@@ -14,12 +14,15 @@ internal object PictureRule {
 
     private val drawing = Regex("(?:WebView|SurfaceView|TextureView|VideoView|MapView|PreviewView)$")
 
+    // One of these with nothing in it is only an empty place.
+    private val box = Regex("(?:Layout|ViewGroup|ScrollView|RecyclerView|ListView|GridView)$")
+
     /**
      * Content the list cannot describe: a page, map, game, camera or video, or a large image or drawing without words.
      * [share] is its part of the screen. [leaf]: it matters for accessibility and holds nothing else.
      */
     fun drawn(className: String, label: String, leaf: Boolean, share: Float): Boolean =
-        share >= 0.2f && (drawing.containsMatchIn(className) || label.isEmpty() && leaf)
+        share >= 0.2f && (drawing.containsMatchIn(className) || label.isEmpty() && leaf && !box.containsMatchIn(className))
 
     /** Something drawn, or several controls whose purpose no word tells. A plain frame around named things does not count. */
     fun gaps(parts: List<Part>, drawn: Boolean): Boolean {
