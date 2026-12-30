@@ -353,6 +353,7 @@ internal class Chat(
             return LocalReply.contact(request, failure, prefs.english) ?: SILENT
         }
         val screen = agent.seen()
+        StepTrace.mark("read")
         // Early work counts only when the same window still shows exactly the same elements.
         val ready = heard.singleOrNull()?.early
         val look = ready?.look?.await()?.takeIf { it.window == agent.window() && it.screen == screen }
@@ -379,6 +380,7 @@ internal class Chat(
             val prepared = if (step == 1) reply?.await() else null
             val out = prepared?.getOrThrow() ?: run {
                 val jpeg = if (readOnly) null else shot.takeIf { step == 1 } ?: agent.picture()
+                StepTrace.mark("picture")
                 now[now.lastIndex] = now.last().pictured(jpeg != null)
                 brain.chat(system, before + now, tools, jpeg, guard)
             }

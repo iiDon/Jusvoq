@@ -105,13 +105,17 @@ internal class Brain(
                 val from = android.os.SystemClock.elapsedRealtime()
                 val content = try {
                     kotlinx.coroutines.withTimeoutOrNull(wait) {
-                        sendIfCurrent(guard, { request(system, turns, tools, jpeg, model) }) { once(model, it) }
+                        sendIfCurrent(guard, { request(system, turns, tools, jpeg, model) }) {
+                            StepTrace.mark("built")
+                            once(model, it)
+                        }
                     } ?: throw GeminiBusy("model $model took too long")
                 } catch (e: GeminiBusy) {
                     resting[model] = android.os.SystemClock.elapsedRealtime() + if (e.limit) 10 * 60_000 else 2 * 60_000
                     trace("$model: ${e.message} after ${android.os.SystemClock.elapsedRealtime() - from} ms")
                     throw e
                 }
+                StepTrace.mark("answered")
                 trace("$model answered in ${android.os.SystemClock.elapsedRealtime() - from} ms")
                 return Turn(content.put("role", "model"), model)
             } catch (e: GeminiBusy) {
