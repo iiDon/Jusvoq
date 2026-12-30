@@ -95,6 +95,8 @@ class StepRulesTest {
             "another switch has the number" to closing("click #3", "pressed", full.replace("Dark theme\" off", "Other\" on")),
             "a button" to closing("click #1", "pressed", full),
             "a send" to closing("type #1 \"hi\" enter", "typed", full),
+            "results that are not there yet" to closing("search \"Maps\" \"pizza\"", AppLinks.unseen("Maps", AppLinks.RESULTS), full),
+            "a route that is not there yet" to closing("route \"Jeddah\"", AppLinks.unseen("Maps", AppLinks.DIRECTIONS), full),
             "a media key" to closing("media play", "sent play", full),
         )) assertNull(why, reply)
     }

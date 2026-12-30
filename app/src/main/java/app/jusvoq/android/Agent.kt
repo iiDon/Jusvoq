@@ -314,7 +314,10 @@ internal class Agent(
             val candidates = if (bounds == null) shown.elements else shown.elements.filter {
                 !it.node.isScrollable && bounds.contains(it.box.centerX(), it.box.centerY())
             }
-            val labelsOnPage = candidates.map { it.label }
+            // A switch answers to the name of its row only when nothing else on the page has that name.
+            val labelsOnPage = candidates.map { e ->
+                e.label.ifEmpty { e.called.name.takeIf { name -> candidates.none { titled(it, name) } }.orEmpty() }
+            }
             val i = if (exact) Rules.exactLabel(target, labelsOnPage) else Rules.pick(target, labelsOnPage)
             val e = when {
                 i == null -> return failed("Several items match. Use a fresh #N or ask which item.")
@@ -352,6 +355,8 @@ internal class Agent(
             currentCoroutineContext()[ChatInputGuard]?.requireCurrent()
             if (e != null) {
                 val out = JSONObject().put("ok", true).put("found", true).put("element", e.line)
+                // Opening the row and changing its switch are two targets, so the model gets both.
+                candidates.filter { it !== e && it.control && it.name.isNotEmpty() && titled(e, it.name) }.singleOrNull()?.let { out.put("control", it.line) }
                 if (mark.isBlank() || !prefs.drawing) {
                     if (prefs.drawing) c.overlay.point(e.box.centerX(), e.box.centerY())
                     return out
@@ -395,6 +400,8 @@ internal class Agent(
         if (rows.isNotEmpty() && !guide) out.put("not_searched", "these lists move sideways; call find again with list: " + rows.take(4).joinToString("; ") { it.line })
         return out.put("searched", if (guide) "this screen only" else "current page, up to 6 downward scrolls")
     }
+
+    private fun titled(e: Element, name: String) = Rules.norm(e.label.substringBefore(" · ")) == Rules.norm(name)
 
     private suspend fun reveal(target: String): Boolean = try {
         execute(Command("scroll", Target.Named(target), text = "to"))

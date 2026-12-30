@@ -26,7 +26,9 @@ internal object PictureRule {
         if (drawn) return true
         val named = parts.filter { it.label.isNotBlank() }
         val pressable = parts.filter { it.pressable }
-        val nameless = pressable.count { p -> p.label.isBlank() && named.none(p::holds) }
+        val blank = pressable.filter { p -> p.label.isBlank() && named.none(p::holds) }
+        // A box and the button in it are one thing without words. The tree lists the box first.
+        val nameless = blank.withIndex().count { (i, p) -> blank.drop(i + 1).none(p::holds) }
         return nameless >= 3 || nameless > 0 && nameless * 4 >= pressable.size
     }
 
@@ -93,20 +95,27 @@ internal object StepResult {
             "open" -> silent.takeIf { readable && receipt.startsWith("opened ") && !isController(app) }
             // The launch only requests the page, so a Settings page must have replaced what was there.
             "settings" -> silent.takeIf { readable && after != before && "settings" in app }
-            // Read back from Android. A search or a route says that its page is open, and promises no more.
-            "torch", "volume", "search", "route" -> LocalReply.done(line, receipt, english).takeIf { LocalReply.needed(line) }
+            // Read back from Android. A search or a route whose words are not on the page yet needs a look.
+            "torch", "volume", "search", "route" -> LocalReply.done(line, receipt, english).takeIf { LocalReply.needed(line) && !AppLinks.unseen(receipt) }
             "click" -> (command.target as? Target.Ref)?.let { switched(it.id, before, after, english) }
             else -> null
         }
     }
 
-    /** The same switch with the same name, now in the other state. */
+    private val switch = Regex("""^#(\d+) switch "([^"]+)" (on|off)\b""", RegexOption.MULTILINE)
+    private fun switches(screen: String) = switch.findAll(screen).map { it.destructured.let { (id, name, state) -> Triple(id, name.substringBefore(" · "), state) } }.toList()
+
+    /**
+     * The same switch, now in the other state. The rest of its row may change with it, and its number with that, so its title
+     * must be the only one of its kind on both screens.
+     */
     private fun switched(id: Int, before: String, after: String, english: Boolean): String? {
-        val pattern = Regex("""^#$id switch "([^"]+)" (on|off)\b""", RegexOption.MULTILINE)
-        val (name, was) = pattern.find(before)?.destructured ?: return null
-        val (now, state) = pattern.find(after)?.destructured ?: return null
-        if (name != now || was == state) return null
-        val label = name.substringBefore(" · ")
+        if (before.lineSequence().first() != after.lineSequence().first()) return null // another app
+        val old = switches(before)
+        val (_, label, was) = old.singleOrNull { it.first == "$id" } ?: return null
+        if (old.count { it.second == label } != 1) return null
+        val state = switches(after).singleOrNull { it.second == label }?.third ?: return null
+        if (was == state) return null
         val on = state == "on"
         return if (english) "$label is ${if (on) "on" else "off"}." else "$label: ${if (on) "شغال" else "مطفي"}."
     }
