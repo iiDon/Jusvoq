@@ -95,7 +95,17 @@ class StepRulesTest {
             "another switch has the number" to closing("click #3", "pressed", full.replace("Dark theme\" off", "Other\" on")),
             "a button" to closing("click #1", "pressed", full),
             "a send" to closing("type #1 \"hi\" enter", "typed", full),
+            "results that are not there yet" to closing("search \"Maps\" \"pizza\"", AppLinks.unseen("Maps", AppLinks.RESULTS), full),
+            "a route that is not there yet" to closing("route \"Jeddah\"", AppLinks.unseen("Maps", AppLinks.DIRECTIONS), full),
             "a media key" to closing("media play", "sent play", full),
         )) assertNull(why, reply)
+    }
+
+    /** Spoken Arabic joins "and" to "then". Missing it ended a request after its first half. */
+    @Test fun aJoinedThenIsASecondPart() {
+        for (words in listOf("ابي الساعة وبعدين حط منبه", "افتح يوتيوب وبعدها شغل القرآن", "افتح الاعدادات وبعد كذا ارجع", "افتح الساعة وثم ارجع", "افتح الساعة بعدين ارجع"))
+            assertEquals(words, 2, Difficulty.parts(words))
+        for (words in listOf("كم ثمن الجوال", "open android settings", "افتح صفحة الثمن"))
+            assertEquals("a word that only begins like it: $words", 1, Difficulty.parts(words))
     }
 }

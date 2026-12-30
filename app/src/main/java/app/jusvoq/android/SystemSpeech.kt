@@ -415,12 +415,14 @@ internal class SystemSpeech(
             it.sound = gate.sound() ?: ended?.let { at -> VoiceGate.Sound(null, at) }
             if (interruptions.settle(it.request)) onText(it)
         }
+        private val said = HeardWords()
         private var words = false
         private var heard = ""
         private var ended: Long? = null // when a recognizer with its own microphone heard the end
 
         override fun onPartialResults(partialResults: Bundle?) {
-            val text = first(partialResults)
+            val text = said.partial(first(partialResults), partialResults?.getStringArrayList(HeardWords.NEWEST)?.firstOrNull(),
+                partialResults?.getBoolean(HeardWords.MARKED) == true)
             route.partial(text)
             if (!text.isNullOrBlank()) words = true
             if (!route.hears()) return
@@ -432,7 +434,7 @@ internal class SystemSpeech(
         }
 
         override fun onResults(results: Bundle?) {
-            val text = first(results)
+            val text = said.result(first(results))
             if (!route.result(text)) return
             if (text.isNullOrBlank()) interruptions.settle(null)
             soundEnded(words || !text.isNullOrBlank(), error = null)

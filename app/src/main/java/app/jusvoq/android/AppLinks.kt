@@ -21,6 +21,8 @@ internal object AppLinks {
     /** Stands for a web search. Without the Google app the default browser takes it. */
     const val GOOGLE = "com.google.android.googlequicksearchbox"
 
+    const val CHROME = "com.android.chrome"
+
     private const val SEARCH = Intent.ACTION_SEARCH
     private const val WEB_SEARCH = Intent.ACTION_WEB_SEARCH
     private const val PLAY = MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH
@@ -34,7 +36,11 @@ internal object AppLinks {
 
         fun intent(target: String): Intent = Intent(action).setPackage(target).also { i ->
             link?.let { i.data = it.toUri() }
-            query?.let { i.putExtra(SearchManager.QUERY, it) }
+            query?.let {
+                i.putExtra(SearchManager.QUERY, it)
+                // Android ignores extras when it compares intents: a second search would only bring the first one's results back.
+                i.identifier = it
+            }
             // Required extra, here for a search without a known type. developer.android.com/guide/components/intents-common#PlaySearch
             if (plays) i.putExtra(MediaStore.EXTRA_MEDIA_FOCUS, "vnd.android.cursor.item/*")
         }
@@ -60,6 +66,8 @@ internal object AppLinks {
             // Android opens a web address given to ACTION_WEB_SEARCH instead of searching for it.
             GOOGLE -> listOfNotNull(ask(WEB_SEARCH).takeIf { !words.startsWith("http", ignoreCase = true) },
                 Ask(null, VIEW, link = "https://www.google.com/search?q=$q"))
+            // Chrome takes the search actions too, but only opens its search box with suggestions.
+            CHROME -> listOf(link("https://www.google.com/search?q=$q"))
             in music -> listOf(ask(PLAY), ask(SEARCH))
             else -> listOf(ask(SEARCH), ask(WEB_SEARCH), ask(PLAY))
         }
@@ -104,6 +112,11 @@ internal object AppLinks {
     fun results(label: String) = "$label is in front, results opened"
     fun asked(label: String) = "$label is in front, asked it to play, playback unverified"
     fun directions(label: String) = "$label is in front, directions opened, navigation not started"
+    const val RESULTS = "results"
+    const val DIRECTIONS = "directions"
+    private const val UNSEEN = "are not visible yet"
+    fun unseen(label: String, what: String) = "$label opened, but the $what $UNSEEN"
+    fun unseen(receipt: String) = receipt.endsWith(UNSEEN)
     const val NO_SEARCH = "takes no direct search. Open it and use its own search field"
     const val NOT_INSTALLED = "is not installed"
     const val NOT_IN_FRONT = "did not come to the foreground"
@@ -111,7 +124,31 @@ internal object AppLinks {
 
     private val receipt = Regex("(.+) is in front, (results|asked|directions) .*")
 
+    private val hidden = Regex("(.+) opened, but the (results|directions) $UNSEEN")
+
+    // An address holds the words before anything was found.
+    private val address = Regex("\\S*(?:://|[?&][\\w.-]+=)\\S*")
+    private val word = Regex("[\\p{L}\\p{N}]+")
+    /** Words that nearly every page has. */
+    private val common = setOf("the", "and", "for", "with", "from", "near", "best", "how", "what", "you", "your", "this", "that", "app",
+        "من", "في", "على", "الى", "عن", "مع", "او", "هذا", "هذه", "كيف", "وش", "ما", "افضل", "احسن", "قريب").mapTo(HashSet(), Rules::norm)
+
+    /** At least one of [words] begins a word on [page]. Arabic may join "and", "in" or "the" to it. */
+    fun shows(words: String, page: String): Boolean {
+        val all = word.findAll(Rules.norm(words)).map { it.value }.toList()
+        val telling = all.filter { it.length > 2 && it !in common }.ifEmpty { all.filter { it !in common } }.ifEmpty { all }
+        val text = Rules.norm(page.replace(address, " "))
+        return telling.any { w ->
+            val bare = if (w.startsWith("ال") && w.length > 4) w.drop(2) else w
+            Regex("(?<![\\p{L}\\p{N}])(?:[وف]?(?:[بكل]?ال|لل|[بكل]))?" + Regex.escape(bare)).containsMatchIn(text)
+        }
+    }
+
     fun said(line: String): Said? {
+        hidden.matchEntire(line)?.destructured?.let { (label, what) ->
+            return if (what == RESULTS) Said("$label is open, but I can't see the results yet.", "فتحت $label، بس النتائج ما ظهرت لي للحين.")
+                else Said("$label is open, but I can't see the directions yet.", "فتحت $label، بس الطريق ما ظهر لي للحين.")
+        }
         val (label, what) = receipt.matchEntire(line)?.destructured ?: return null
         return when (what) {
             "results" -> Said("Results are open in $label.", "فتحت لك النتائج في $label.")

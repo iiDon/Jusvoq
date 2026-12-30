@@ -6,7 +6,10 @@ package app.jusvoq.android
  */
 internal object FollowUp {
     /** One element of a screen, without Android types. */
-    data class Spot(val id: Int, val label: String, val window: Int, val pressable: Boolean, val editable: Boolean)
+    data class Spot(val id: Int, val label: String, val window: Int, val pressable: Boolean, val editable: Boolean,
+        /** The name a switch has from its row, and everything that can make it sensitive. See [Element]. */
+        val name: String = "", val shared: Boolean = false, val names: List<String> = listOf(label),
+        val control: Boolean = false)
     class Screen(val spots: List<Spot>, val texts: String)
 
     private class Use(val target: Target, val press: Boolean)
@@ -65,18 +68,16 @@ internal object FollowUp {
     private fun find(target: Target, screen: Screen): Spot? = when (target) {
         is Target.Ref -> screen.spots.find { it.id == target.id }
         // The same order of preference as the press itself.
-        is Target.Named -> listOf(screen.spots.filter { it.pressable || it.editable }, screen.spots).firstNotNullOfOrNull { group ->
-            val i = Rules.pick(target.text, group.map { it.label }, loose = false) ?: return null
-            group.getOrNull(i)
-        }
+        is Target.Named -> ScreenText.meant(target.text,
+            screen.spots.map { ScreenText.Called(it.label, it.name, it.shared, it.pressable || it.editable, it.control) }, loose = false)?.let(screen.spots::getOrNull)
         is Target.At -> null
     }
 
     /** Sending, paying and unknown buttons need the result of the step before them first. */
     private fun harmless(spot: Spot, texts: String) =
-        spot.label.isNotBlank() && !Rules.isSend(spot.label) && !Rules.needsConfirm(spot.label, texts)
+        spot.names.first().isNotBlank() && Rules.ask(spot.names, texts) == Rules.Ask.NOTHING
 
     fun screen(s: Snapshot) = Screen(s.elements.map {
-        Spot(it.id, it.label, it.node.windowId, it.node.isClickable, it.node.isEditable)
+        Spot(it.id, it.label, it.node.windowId, it.node.isClickable, it.node.isEditable, if (it.control) it.name else "", it.shared, it.names, it.control)
     }, s.texts)
 }

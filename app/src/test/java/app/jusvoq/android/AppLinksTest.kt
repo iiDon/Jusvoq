@@ -65,6 +65,7 @@ class AppLinksTest {
         assertEquals(listOf("MEDIA_PLAY_FROM_SEARCH", "SEARCH"), links(AppLinks.SPOTIFY))
         assertEquals(listOf("SEARCH", "WEB_SEARCH", "MEDIA_PLAY_FROM_SEARCH"), links("com.google.android.gm"))
         assertEquals(listOf("WEB_SEARCH", "https://www.google.com/search?q=x%20y"), links(AppLinks.GOOGLE))
+        assertEquals("its search action only opens the search box", listOf("https://www.google.com/search?q=x%20y"), links(AppLinks.CHROME))
         // Only the web search may leave its app, for the default browser.
         for (app in listOf(AppLinks.YOUTUBE, AppLinks.MAPS, AppLinks.X, "app.any")) assertTrue(AppLinks.search(app, "x").all { it.app == app })
         assertEquals("an address is searched for, not opened", listOf(null), AppLinks.search(AppLinks.GOOGLE, "https://a.example").map { it.app })
@@ -183,5 +184,19 @@ class AppLinksTest {
                 assertNotNull(why, LocalReply.failed("route \"b\"", "route \"b\": $why", english))
         }
         assertNull(AppLinks.said("opened YouTube"))
+    }
+
+    @Test fun resultsAreOnlyClaimedWhenTheirWordsAreOnThePage() {
+        for ((words, page) in listOf("pizza near me" to "Pizza Hut\nOpen now", "restaurant" to "12 restaurants", "مطاعم الرياض" to "أفضل المطاعم",
+            "المطار" to "طريق مطار الملك", "سورة الكهف" to "سوره الكهف كامله", "a b" to "plan b", "قهوة" to "والقهوة المختصة")) assertTrue(words, AppLinks.shows(words, page))
+        for ((words, page) in listOf("pizza" to "Make it your map\nSkip", "spotify" to "Sign in to find the latest apps", "how to fix the tap" to "Here is how to use the app",
+            "pizza" to "https://www.google.com/search?q=pizza", "pizza" to "google.com/search?q=pizza&c=1", "art" to "Start", "مطعم في جدة" to "سجل الدخول في التطبيق", "pizza" to ""))
+            assertFalse("$words / $page", AppLinks.shows(words, page))
+        for (what in listOf(AppLinks.RESULTS, AppLinks.DIRECTIONS)) {
+            val receipt = AppLinks.unseen("Maps", what)
+            assertTrue(receipt, AppLinks.unseen(receipt))
+            assertTrue(AppLinks.said(receipt)!!.en.contains("can't see the $what yet"))
+        }
+        assertFalse(AppLinks.unseen(AppLinks.results("Maps")) || AppLinks.unseen(AppLinks.directions("Maps")))
     }
 }

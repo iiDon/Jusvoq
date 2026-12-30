@@ -58,6 +58,11 @@ internal class VoiceGate(
     private var voiceAt: Long? = null
     private var sound: Sound? = null
 
+    // Handed over since a voice came back after a pause. A recognizer that ends the sentence in that pause skips it.
+    private val back = ArrayDeque<ByteArray>()
+    private var backLoud = 0
+    private var beforeBack: Long? = null // the last loud moment before the pause
+
     // After a sentence ends, a voice within [SENTENCE_END] of its last word is the same person going on.
     private var gap = false
     private var more = 0
@@ -97,6 +102,7 @@ internal class VoiceGate(
         gap = false
         next = false
         going = false
+        forgetBack()
         detach()
     }
 
@@ -143,6 +149,7 @@ internal class VoiceGate(
         changedAt = null
         sound = null
         going = next
+        forgetBack()
         next = false
     }
 
@@ -169,12 +176,14 @@ internal class VoiceGate(
         return sink != null && !taken && written > 0 && now() - maxOf(since, firstAt) >= IGNORED_MS
     }
 
-    /** This sentence is over. Later sound waits for the next cycle. */
+    /** The recognizer says that the sentence is over. Later sound waits for the next cycle. */
     @Synchronized
-    fun finish() {
+    fun finish() = over(itself = true)
+
+    private fun over(itself: Boolean) {
         if (!feeding) return
         feeding = false
-        sentenceOver()
+        sentenceOver(itself)
         sink?.finish()
         onFinished()
     }
@@ -187,18 +196,27 @@ internal class VoiceGate(
         val result = Ended(if (written == 0L) null else taken, voiced)
         // Steady noise is not a voice. Without this it would start one cycle after another.
         if (!words && recent > floor) floor = recent
-        if (feeding) sentenceOver()
+        if (feeding) sentenceOver(itself = true)
         going = false
         detach()
         return result
     }
 
-    private fun sentenceOver() {
-        talking = waiting.size > BEFORE
+    /** [itself]: the recognizer noticed the end, so a voice that had just come back belongs to the next cycle. */
+    private fun sentenceOver(itself: Boolean) {
+        val goesOn = itself && backLoud >= 2
+        if (goesOn) waiting.addAll(0, back.filter { piece -> waiting.none { it === piece } })
+        talking = goesOn || waiting.size > BEFORE
         loud = 0
-        sound = Sound(voiceAt, now())
+        sound = Sound(if (goesOn) beforeBack else voiceAt, now())
         gap = voiced && quiet < SENTENCE_END
-        more = 0
+        more = if (goesOn) backLoud else 0
+        forgetBack()
+    }
+
+    private fun forgetBack() {
+        back.clear()
+        backLoud = 0
     }
 
     /** [pcm] is 40 ms of 16 kHz sound, recorded after [at] was read from [epoch]. */
@@ -223,6 +241,17 @@ internal class VoiceGate(
         recent += (level - recent) * 0.1
         if (!talking) floor += (level - floor) * (if (level < floor) 0.1 else 0.01)
         loud = if (voice) loud + 1 else 0
+        if (feeding && voiced && voice && quiet >= PAUSE) {
+            forgetBack()
+            beforeBack = voiceAt
+            back.add(pcm)
+            backLoud = 1
+        } else if (backLoud > 0) {
+            if (!voice && quiet + 1 >= PAUSE || back.size >= BACK) forgetBack() else {
+                back.add(pcm)
+                if (voice) backLoud++
+            }
+        }
         quiet = if (voice) 0 else quiet + 1
         if (voice) voiceAt = now()
         if (gap) {
@@ -259,13 +288,13 @@ internal class VoiceGate(
             onIgnored()
             return
         }
-        val over = when {
+        val done = when {
             pieces >= LONGEST -> true
             waiting.isNotEmpty() -> time - movedAt >= STUCK_MS
             talking -> quiet >= SENTENCE_END || quiet >= enough && settled(to, time)
             else -> pieces >= SILENCE
         }
-        if (over) finish()
+        if (done) over(itself = false)
     }
 
     /** The partial words stopped changing, and the recognizer has heard everything they should contain. */
@@ -288,6 +317,8 @@ internal class VoiceGate(
         const val BEFORE = 12 // the moment before the voice, so the first letter is not lost
         const val WAITING = 250
         const val SENTENCE_END = 38 // without words that allow less. The recognizer can also notice the end before this
+        const val PAUSE = 10 // silence after which a recognizer may already have ended the sentence
+        const val BACK = 25 // a recognizer that still listens after this did not end in the pause
         const val GOES_ON = 5 // loud pieces after a sentence that count as more of it, not as a knock
         const val SILENCE = 200
         const val LONGEST = 1500
