@@ -115,6 +115,8 @@ internal class RenderedRequest(private val blocks: List<String>, private val mar
 internal class PrefixPhone(private val server: FakeOpenAi, private val model: String, scope: CoroutineScope) : ChatHands, ChatModel {
     val readyAt = ArrayList<Long>()
     @Volatile var vision = true
+    /** Every page has something only a picture shows, so each step sends one. */
+    @Volatile var drawn = true
     @Volatile var window: Any? = null
     override fun window() = window
     private val random = Random(7)
@@ -147,7 +149,8 @@ internal class PrefixPhone(private val server: FakeOpenAi, private val model: St
         quiet = false, vision = true, webSearch = true, keepsScreens = true) + "\n" + AssistantInstructions.context(null, apps, earlier)
     override fun now() = "Now: 2026-01-01T10:${10 + minute++}:00+03:00[Asia/Riyadh]"
     override fun tools(text: Boolean): JSONArray = policy.declarations(Agent.toolCatalog(), text, true)
-    override suspend fun seen() = "Example app page $page\n" + (1..45).joinToString("\n") { "#${page * 45 + it} button \"Item $it of page $page\" ${it * 7} ${it * 20}" }
+    override suspend fun seen() = "Example app page $page\n" + (1..45).joinToString("\n") { "#${page * 45 + it} button \"Item $it of page $page\" ${it * 7} ${it * 20}" } +
+        if (drawn) "\n" + PictureRule.GAPS else ""
     /** As many bytes as a real 720 px wide JPEG. */
     override suspend fun picture(): String? = if (!vision) null else java.util.Base64.getEncoder().encodeToString(ByteArray(PICTURE).also(random::nextBytes))
     override suspend fun run(call: ToolCall): JSONObject {

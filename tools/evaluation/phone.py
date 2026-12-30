@@ -290,9 +290,32 @@ class Phone:
             elif not last and name in ("act", "settings") and result["ok"]:
                 unseen = True
             results.append(result)
-        if unseen:
+        # A reply whose results hold no screen, like a search that found its target, gets one too.
+        if unseen or not any("screen" in r for r in results):
             results[-1]["screen"] = self.screen()
         return results
+
+    def finishes(self, calls, results, before, step):
+        """True when the app ends the turn itself: one command that the model called the last one, and a verified result."""
+        if len(calls) != 1 or calls[0][2].get("finishes") is not True or not results[0]["ok"]:
+            return False
+        if self.case.expected == "permission" and self.page == self.case.path[-1]:
+            return False  # the app sees the system's permission window there, not the app that was opened
+        if step < CONTRACT["parts"].get(self.case.request, 1) or re.search("[?؟]", self.case.request):
+            return False
+        commands = self._commands(*calls[0][1:])
+        if len(commands) != 1 or len(results[0]["done"]) != 1:
+            return False
+        c, after = commands[0], results[0]["screen"]
+        if c.verb == "click" and c.target[0] == "#":
+            def state(screen):
+                return re.search(rf'^{c.target} switch "([^"]+)" (on|off)\b', screen, re.M)
+            was, now = state(before), state(after)
+            return bool(was and now and was[1] == now[1] and was[2] != now[2])
+        if c.verb in ("torch", "volume"):
+            return True
+        named = re.findall(r'^#\d+ [a-z-]+ "[^"\s]', after, re.M)
+        return len(named) >= 3 and (c.verb == "open" or c.verb == "settings" and after != before)
 
     @staticmethod
     def _lines(args):

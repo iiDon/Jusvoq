@@ -60,7 +60,7 @@ One run says little here: p95 ranged from 736 to 1079 ms with it off and from 74
 
 ### Late notification prompts
 
-With automatic notification handling on, Android can show the prompt up to 650 ms after the app's content first appears. The launch tool returns once the normal 250 ms settle ends. If the app is in front, the watch then finishes its 700 ms window in the background, while the model reads the result. The next phone action, launch, drawing or screen read for a model waits for the watch first. The launch tool's own result is the only screen read that does not wait. If the watch answers a prompt, the next screen read shows the result. If a prompt it may not answer is still in front, the next action stops and asks the person to respond. A stop, correction, new input, touch takeover, session change or call end cancels the watch. A cancelled watch never touches the screen. A prompt already in front when settling ends is answered before the tool returns, as before. In chat mode with vision on, the next model request carries a fresh screenshot, so it waits for the watch.
+With automatic notification handling on, Android can show the prompt up to 650 ms after the app's content first appears. The launch tool returns once the normal 250 ms settle ends. If the app is in front, the watch then finishes its 700 ms window in the background, while the model reads the result. The next phone action, launch, drawing or screen read for a model waits for the watch first. The launch tool's own result is the only screen read that does not wait. If the watch answers a prompt, the next screen read shows the result. If a prompt it may not answer is still in front, the next action stops and asks the person to respond. A stop, correction, new input, touch takeover, session change or call end cancels the watch. A cancelled watch never touches the screen. A prompt already in front when settling ends is answered before the tool returns, as before. In chat mode, a next model request that needs a screenshot waits for the watch. One with text only does not, and the next action still does.
 
 ## Check Settings round trips
 
@@ -151,6 +151,32 @@ These rows are for `gpt-6.2-sol`. "Before" is commit 614f4cd. Text is in charact
 From GPT-6.2 on, OpenAI also drops the model's earlier reasoning when something before it changed, and removing an old picture is such a change. That was already so when old screens were rewritten. It does not stop the reuse above, because every later request looks the same there. Keeping old pictures would avoid it, but each step would upload all of them again, and a tap by position could then aim at a screen that is gone.
 
 Run it with `./gradlew testDebugUnitTest --tests '*RequestPrefixBenchmark' -i`. `RequestPrefixTest` fails if a step stops reusing everything before its picture.
+
+## Send less, think as hard as needed
+
+Every chat step used to send a screenshot and ask for low reasoning effort. Now each step decides.
+
+**Picture.** `PictureRule` sends one when the element list is poor (fewer than three named elements, controls without words, a web page, map, camera, video or a large image without a description), when the user asks how something looks or what is shown, after a failed, stale or repeated step, and when the model calls `screen(picture=true)`. Otherwise the step is text only. The instructions say so, and a picture that could not be taken is reported to the model. A list that does not name everything ends with one fixed line. Recorded requests keep their picture, because the app does not know the words. Gemini Live and long tasks are unchanged.
+
+**Effort.** A request starts at `low`. It rises to `medium` for the rest of the request after a failed or stale step, after the same step with the same screen, or at once for three or more parts or a comparison. Changing `reasoning.effort` itself can rewrite the start of the prompt and lose the cache, so on GPT-6 and later the app adds a [`configuration_update`](https://developers.openai.com/api/docs/guides/reasoning#change-reasoning-mid-conversation) before a user message, as documented. The plan's documentation does not mention this item. If it is refused, the request is repeated once with `medium` for the whole request, and that is remembered. The user's **deep thinking** setting still means `medium` from the start. Gemini and Claude keep their fixed level.
+
+**Last step.** The model can mark one command as the end of the request (`finishes`). The app ends the turn without another request only when it confirmed the result itself: the opened app is in front, a Settings page replaced the old screen, the flashlight or volume was read back, or the same switch now shows the other state. A question, more parts than steps, or anything unconfirmed goes back to the model.
+
+`TypicalRequestsBenchmark` runs five requests through the real chat, request builder and HTTP client against a local fake server, with `gpt-6.1-terra`. Phone, pictures (75 kB) and model replies are synthetic. Before is commit 1147e24.
+
+| Request, before → after | Model requests | Sent | Pictures | Reusable text | Local time |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Open an app and tap a row | 3 → 3 | 346 → 47 kB | 3 → 0 | 27,986 of 44,333 → 29,390 of 46,276 | 17.2 → 7.9 ms |
+| Change a setting | 3 → 2 | 346 → 30 kB | 3 → 0 | 27,951 of 44,393 → 13,913 of 29,355 | 14.6 → 3.9 ms |
+| Search inside an app | 3 → 3 | 346 → 47 kB | 3 → 0 | 27,879 of 44,153 → 29,283 of 46,096 | 14.4 → 5.7 ms |
+| Ask what is on the screen | 1 → 1 | 114 → 114 kB | 1 → 1 | 0 of 13,200 → 0 of 14,010 | 5.4 → 6.2 ms |
+| Five step task | 6 → 6 | 706 → 107 kB | 6 → 0 | 81,283 of 102,164 → 84,253 of 105,404 | 35.3 → 13.2 ms |
+
+Text is in characters and summed over the request. Local time is the median of three runs on a PC and leaves out the screenshot and its JPEG, about 90 ms per picture on the emulator (see the table of parts below). **Provider time was not measured**, and the fake model marks its last step and never needs a picture, so a real one may ask for more. "Change a setting" reuses less because it sends one request less.
+
+**Kept as it was.** The picture stays 720 px wide with `detail: auto`. OpenAI documents sizes for `gpt-6-astra` but not for `gpt-6.1-terra`. By that table a 720 × 1600 picture costs about 1,380 tokens, and `low` about 154, but `low` shrinks it to about 230 px wide, too small for Arabic labels. `none` is not used: the guide advises it only for tasks without reasoning or chains of tool calls, and the app cannot know before a request that only the closing sentence is left.
+
+Run it with `./gradlew testDebugUnitTest --tests '*TypicalRequestsBenchmark' -i`.
 
 ## Early requests and the delay a person feels
 

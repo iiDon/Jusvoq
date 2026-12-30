@@ -27,7 +27,14 @@ internal data class AssistancePolicy(val guide: Boolean, val drawing: Boolean, v
             if (!drawing && name == "draw" || silent && name == "say") continue
             if (!remember && name in setOf("remember", "forget")) continue
             // The schema is nested. Never strip options from a catalog reused by another profile.
-            val tool = if (name == "find") JSONObject(original.toString()) else original
+            val closes = text && name in setOf("act", "settings")
+            val pictures = text && vision && name == "screen"
+            val tool = if (name == "find" || closes || pictures) JSONObject(original.toString()) else original
+            if (closes) tool.optJSONObject("parameters")?.optJSONObject("properties")?.put("finishes", JSONObject().put("type", "boolean")
+                .put("description", "True only if this one command is the whole request or its last step: open, settings, torch, volume or a switch, " +
+                    "with nothing left to do, check or say. The app verifies it and ends the turn, or returns the result."))
+            if (pictures) tool.put("parameters", JSONObject().put("type", "object").put("properties", JSONObject().put("picture",
+                JSONObject().put("type", "boolean").put("description", "Also send a picture of the screen."))))
             if (name == "find") {
                 tool.put("description", if (guide) "Locate a visible item on this screen without scrolling."
                     else "Search by name or appearance. Optionally scope to a sideways list by number.")

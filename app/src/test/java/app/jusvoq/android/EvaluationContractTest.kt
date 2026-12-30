@@ -109,7 +109,7 @@ class EvaluationContractTest {
         return out.put("target", name(c.target)).put("text", c.text).put("enter", c.enter)
     }
 
-    private fun contract(pages: Set<String>): JSONObject {
+    private fun contract(pages: Set<String>, requests: Set<String>): JSONObject {
         val search = JSONObject().put("type", WebSearch.CALL).put("id", "ws_1").put("status", "completed")
             .put("action", JSONObject().put("type", "search").put("queries", JSONArray().put("example")))
         val items = listOf(FakeOpenAi.reasoning(), search, act("a", "click #1"), act("b", "click #2")).onEach { it.put("unknown_field", "x") }
@@ -132,7 +132,9 @@ class EvaluationContractTest {
             .put("outputs", JSONObject()
                 .put("failed", failed[0]).put("not_executed", failed[1])
                 .put("rejected", outputs(ask(listOf(act("a", "click #1"), FakeOpenAi.call("b", "end_call", "{}")), listOf(end)).last())[0])
-                .put("already_done", outputs(ask(listOf(act("a", "click #1")), listOf(act("a", "click #1")), listOf(end)).last())[1]))
+                // The app adds the current screen to a reply without one. The evaluator adds its own.
+                .put("already_done", outputs(ask(listOf(act("a", "click #1")), listOf(act("a", "click #1")), listOf(end)).last())[1].apply { remove("screen") }))
+            .put("parts", JSONObject().apply { requests.forEach { put(it, Difficulty.parts(it)) } })
             .put("next_step_stands", JSONObject().apply { names.forEach { put(it, nextStepStands(it, good)) } })
             .put("find_miss_stands", nextStepStands("find", JSONObject().put("ok", true).put("found", false)))
             .put("settings", JSONArray(Lines.SETTINGS.sorted()))
@@ -166,7 +168,7 @@ class EvaluationContractTest {
     @Test fun theEvaluatorUsesExactlyWhatTheAppSends() {
         val file = File("../tools/evaluation/app_request.json")
         val committed = if (file.exists()) JSONObject(file.readText()) else JSONObject()
-        val built = contract(committed.optJSONObject("pages")?.keyNames().orEmpty())
+        val built = contract(committed.optJSONObject("pages")?.keyNames().orEmpty(), committed.optJSONObject("parts")?.keyNames().orEmpty())
         File("build/evaluation").mkdirs()
         File("build/evaluation/app_request.json").writeText(built.toString(1))
         val changed = (built.keyNames() + committed.keyNames()).filter { canonical(built.opt(it)) != canonical(committed.opt(it)) }

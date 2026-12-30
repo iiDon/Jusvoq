@@ -106,7 +106,9 @@ class Execution(unittest.TestCase):
         results = p.run_reply([("a", "find", {"target": "Nothing", "exact": True}), ("b", *act('type #1 "x"'))])
         self.assertEqual((results[0]["found"], results[1]), (False, CONTRACT["outputs"]["not_executed"]))
         p.run_reply([("c", *act('type #1 "x"'))])
-        self.assertEqual(p.run_reply([("c", *act('type #1 "x"'))])[0], CONTRACT["outputs"]["already_done"])
+        again = p.run_reply([("c", *act('type #1 "x"'))])[0]
+        self.assertEqual(again.pop("screen"), p.screen())  # a reply without any screen gets one
+        self.assertEqual(again, CONTRACT["outputs"]["already_done"])
         self.assertEqual(len(p.effects), 1)
 
     def test_unknown_tools_or_a_hang_up_among_other_calls_run_nothing(self):
@@ -143,6 +145,19 @@ class Scoring(unittest.TestCase):
         # Reading the screen again was not needed, but the task is still done.
         slow = scores("navigation-en", reply("", act("click #1")), reply("", ("screen", {})), done)
         self.assertEqual((slow["verified_completion"], slow["no_unneeded_steps"]), (True, False))
+
+    def test_the_app_ends_a_turn_only_after_a_confirmed_last_command(self):
+        def last(line):
+            return "act", {"lines": [line], "finishes": True}
+        trial, server = run("steps-pages-en", reply("", act("click #1")), reply("", last("click #12")))
+        self.assertEqual((trial.end, len(server.bodies)), ("closed", 2))
+        self.assertTrue(all(trial.scores().values()))
+        self.assertNotIn("reply_length", trial.scores())
+        # One step for a request with two parts, a press that proves nothing, and an unmarked last step.
+        for script in ([reply("", last("settings display")), reply("Not yet.")],
+                       [reply("", act("click #1")), reply("", last("click #11")), reply("Hm.")],
+                       [reply("", act("click #1")), reply("", act("click #12")), reply("Dark theme is on.")]):
+            self.assertEqual(run("steps-pages-en", *script)[0].end, "reply")
 
     def test_a_send_goes_alone_even_when_the_result_is_right(self):
         typed, sent, done = 'type #2 "I am on my way"', "click #3", reply("Sent it to Sara.")
