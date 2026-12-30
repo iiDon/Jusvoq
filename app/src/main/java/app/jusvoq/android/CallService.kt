@@ -77,8 +77,10 @@ class CallService : Service() {
         }
         val chatFixture = test == CHAT_FIXTURE
         val speechFixture = test == SPEECH_FIXTURE
+        val earlyFixture = test == EARLY_FIXTURE
         if ((chatFixture && prefs.restrictedPackage !in setOf("com.android.settings", "app.jusvoq.fixture")) ||
-            (speechFixture && (prefs.guide || prefs.preview || prefs.restrictedPackage != null))) {
+            (speechFixture && (prefs.guide || prefs.preview || prefs.restrictedPackage != null)) ||
+            (earlyFixture && prefs.guide)) {
             stopSelf()
             return START_NOT_STICKY
         }
@@ -92,7 +94,7 @@ class CallService : Service() {
         access = SessionAccess(prefs.preview, prefs.restrictedPackage)
         controlFixture = test == CONTROL_FIXTURE && !prefs.guide && !access.readOnly
         Call.access = access
-        memory = Memory(this, transient = access.readOnly || speechFixture)
+        memory = Memory(this, transient = access.readOnly || speechFixture || earlyFixture)
         val brain = Brain(http, prefs, rest, ::trace)
         agent = Agent(this, prefs, brain, scope, memory, ::tell, ::rest)
         PhoneControl.instance?.judgeRisk = agent::risky
@@ -110,12 +112,12 @@ class CallService : Service() {
                 PhoneControl.instance?.overlay?.render(s)
             }
         }
-        if (chatFixture || speechFixture) {
+        if (chatFixture || speechFixture || earlyFixture) {
             // Typed, loopback-only traffic. No recognizer, microphone or speech output.
             chat = Chat(scope, brain, agent, ChatMemory(memory::add), prefs.chatSettings(), {}, { event ->
                 if (event.startsWith("said:")) android.util.Log.d("JusvoqPrivateFixture", "reply")
             }, pendingEnd) { deferEnd(it, null) }
-            if (speechFixture) replay = SpeechReplay(checkNotNull(chat))
+            if (speechFixture || earlyFixture) replay = SpeechReplay(checkNotNull(chat))
             phase(Phase.Listening)
             return START_NOT_STICKY
         }
@@ -598,15 +600,28 @@ class CallService : Service() {
         private const val CONTROL_FIXTURE = "ws://127.0.0.1:8765"
         private const val CHAT_FIXTURE = "ws://127.0.0.1:8765/chat"
         private const val SPEECH_FIXTURE = "ws://127.0.0.1:8765/speech"
+        /** Partial words reach the early request, in a private session too: there it must send nothing. */
+        private const val EARLY_FIXTURE = "ws://127.0.0.1:8765/early"
         internal fun isFixture(url: String) =
-            url == CONTROL_FIXTURE || url == CHAT_FIXTURE || url == SPEECH_FIXTURE
+            url == CONTROL_FIXTURE || url == CHAT_FIXTURE || url == SPEECH_FIXTURE || url == EARLY_FIXTURE
 
         internal fun traceRootMiss(session: SessionAccess): Boolean =
             BuildConfig.DEBUG && Call.active && Call.access === session &&
                 running?.let { it.controlFixture && it.access === session } == true
 
-        internal fun replaySpeech(event: String) =
-            BuildConfig.DEBUG && Call.active && running?.replay?.accept(event) == true
+        internal fun replaySpeech(event: String, words: String?): Boolean {
+            if (!BuildConfig.DEBUG || !Call.active) return false
+            val service = running ?: return false
+            val replay = service.replay ?: return false
+            if (words != null) return replay.speech(event, words)
+            when (event) {
+                "mute" -> mute(true)
+                "unmute" -> mute(false)
+                "end" -> stop(service)
+                else -> return replay.accept(event)
+            }
+            return true
+        }
         private const val FULL = 60_000 // tokens; the model starts to forget at about 100,000
         private const val PICTURE_FIRST_MS = 350L
         private val ONE_AT_A_TIME = setOf("act", "settings", "find", "draw", "find_contact")

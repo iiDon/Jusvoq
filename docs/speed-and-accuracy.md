@@ -141,8 +141,49 @@ From GPT-6.2 on, OpenAI also drops the model's earlier reasoning when something 
 
 Run it with `./gradlew testDebugUnitTest --tests '*RequestPrefixBenchmark' -i`. `RequestPrefixTest` fails if a step stops reusing everything before its picture.
 
+## Early requests and the delay a person feels
+
+`tools/speech_timing.py` puts synthetic words where a recognizer delivers them, so partial words reach the real early request. A local server answers for the model. **Speech recognition and the provider's own time are not included**, so a real request takes longer.
+
+Run `early` in control mode, `private` with Preview only and again with Jusvoq fixture as the only app, and `visible` in control mode. Start the emulator fresh with `-no-snapshot-load` for `visible`: after two hours of tests the same Settings page took 5 to 9 seconds to open even by hand, against 0.2 seconds after a fresh start.
+
+### Early requests
+
+The server's first answer opens About phone and its second one opens Display, so the page in front shows which answer was used. In half of the trials the early answer had already arrived, in the other half it was still on its way (a correction always came before the answer). English and Arabic, 20 trials each.
+
+| Case | Passed | What had to happen |
+| --- | ---: | --- |
+| Final words unchanged | 40/40 | The prepared answer is used, with no second request |
+| Only the final words differ | 40/40 | The early answer is dropped, one new request |
+| The partial words change | 40/40 | The first early request is dropped, the second one is used |
+| Corrected before the answer | 40/40 | Only the corrected request acts |
+| Mute, stop, call ended | 120/120 | No tool runs and a running request is cancelled |
+| Another window in front | 40/40 | The early answer is dropped, one new request |
+| Preview only, one app only | 80/80 | Nothing is sent before the final words |
+
+No tool ran before the final words in any of the 400 trials.
+
+### From the final words to the page
+
+All times come from one device clock. Pixel 9 Pro emulator, API 37, debug build of 3b42720 with these test hooks, vision on. One warm-up, then 30 trials per row. No failures. The target app was already running. Other programs were using the computer during most rows, so read these as an upper range for this emulator, not as a phone's speed.
+
+| Milliseconds, p50 / p95 | First action | First visible change | Right page verified | Step returned |
+| --- | ---: | ---: | ---: | ---: |
+| Open an app, English | 2 / 4 | 202 / 263 | 206 / 264 | 824 / 873 |
+| Open an app, Arabic | 2 / 4 | 176 / 263 | 179 / 266 | 810 / 895 |
+| Settings page, English | 2 / 2 | 547 / 676 | 552 / 681 | 910 / 1154 |
+| Settings page, Arabic | 2 / 4 | 591 / 914 | 604 / 922 | 1044 / 1255 |
+| One model step, English | 178 / 273 | 1182 / 1725 | 1183 / 1729 | 1351 / 1932 |
+| One model step, Arabic | 225 / 273 | 1312 / 1819 | 1313 / 1827 | 1551 / 1982 |
+
+- **First visible change** is the first readable content of the target app that differs from before, as an accessibility service sees it. For the opened app, its first frame was submitted about 40 ms earlier (p50 162 and 143 ms).
+- **Right page verified** is the first time a label of that page is visible. **Step returned** is the end of the app's own step, including the wait for a quiet screen.
+- The flashlight and the volume are left out, because they may change nothing on the screen.
+- The model step opens the same page as the Settings rows. Its server adds no delay.
+- In 2 of the 60 Settings trials the step returned before the page was visible. The app waits 500 ms for a first sign of change, and a slower page is still loading then.
+
 ## Next measurements
 
-- [#75](https://github.com/iiDon/Jusvoq/issues/75) Record final input, dispatch, first visible change and verified completion on the same monotonic clock. Report device and build, cold and warm runs separately, p50, p95, sample count and failures. A dispatch log alone cannot establish visible latency.
+- [#75](https://github.com/iiDon/Jusvoq/issues/75) Repeat the visible delay on a real phone, and measure cold starts separately.
 - [#6](https://github.com/iiDon/Jusvoq/issues/6) Replay equivalent Arabic and English goals with identical starting screens for each model. Include an explicit request, a correction, a duplicate label, a missing target and an interruption. Score the final state, unnecessary tool calls and unwanted actions separately.
 - [#10](https://github.com/iiDon/Jusvoq/issues/10) Compare adapters using the same scenarios. Record provider, model and transport. Keep untested combinations explicit. Store aggregate timings only, with no screen contents, audio, credentials or contact names.

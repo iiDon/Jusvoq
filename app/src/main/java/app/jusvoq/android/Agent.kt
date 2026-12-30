@@ -146,9 +146,11 @@ internal class Agent(
 
     private suspend fun <T> timed(success: (T) -> Boolean, block: suspend () -> T): T {
         val window = timings ?: return block()
+        StepTrace.mark("tool")
         try {
             return window.measure(success, block)
         } finally {
+            StepTrace.mark("returned")
             android.util.Log.d("ToolTiming", window.summary().toString())
         }
     }
