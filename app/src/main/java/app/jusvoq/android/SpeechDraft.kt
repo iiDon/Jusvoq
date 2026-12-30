@@ -38,6 +38,8 @@ internal class SpeechDraft(private val now: () -> Long) {
 
     class Final(val request: Prepared, val reused: Boolean, private val at: Long, private val now: () -> Long) {
         private var reported = false
+        /** When the user's voice and its sound ended. Only times. */
+        var sound: VoiceGate.Sound? = null
 
         fun firstDispatch(report: (Long, Boolean) -> Unit) {
             synchronized(this) {

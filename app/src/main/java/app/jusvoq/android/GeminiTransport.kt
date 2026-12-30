@@ -209,6 +209,9 @@ internal const val APP_LINE = "app_line"
 /** On a text part of such a payload: everything up to here comes back unchanged in the next request. */
 internal const val BREAKPOINT = "breakpoint"
 
+/** On a turn of such a payload: from here on the model should think harder. */
+internal const val HARDER = "harder"
+
 /** Stands before the newest picture, and stays without it in later requests. */
 internal const val PICTURE_MARKER = "[picture of the screen at this step]"
 
@@ -278,6 +281,7 @@ internal fun geminiRequest(
             JSONObject().put("inline_data", JSONObject().put("mime_type", "image/jpeg").put("data", jpeg)) else null
         if (!append && picture != null) parts.put(JSONObject().put("text", "[picture of the screen now]")).put(picture)
         if (append && t.now != null) c.put(APP_LINE, t.now)
+        if (append && t.harder && !medium) c.put(HARDER, true)
         contents.put(c)
         if (append && (picture != null || i < turns.lastIndex && t.pictured)) {
             val marker = JSONObject().put("text", PICTURE_MARKER).also(markers::add)

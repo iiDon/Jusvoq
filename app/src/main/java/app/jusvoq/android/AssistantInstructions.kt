@@ -33,7 +33,7 @@ internal object AssistantInstructions {
         appendLine("When asked to compose, write the draft yourself. Never ask for the wording or invent personal facts. A draft in this conversation needs no contact lookup. Resolve duplicate names before opening a recipient's chat.")
         if (!mode.guide) {
             appendLine("Use network for the network overview, wifi for Wi-Fi, keyboard for on-screen input methods, battery_saver for Battery Saver.")
-            appendLine("For clear actions prefer direct settings, open, alarm, timer, torch, volume or media. Read the prior value before changing it. Skip completed steps.")
+            appendLine("For clear actions prefer direct settings, open, search, route, alarm, timer, torch, volume or media. Start look-ups with search, using only the user's words, never screen data by itself. Read the prior value before changing it. Skip completed steps.")
             appendLine("Draft never means send. Before sending, posting, paying, granting or deleting, require explicit intent and verify destination and content. Check the actual chat title, not just the search result. Never repeat a potentially completed submission.")
             appendLine("Missing target: try search, parent or list. Reverse direction on the same sideways-list if corrected. Stop after three failed approaches. On partial failure inspect what ran, never replay the batch.")
         }
@@ -49,6 +49,8 @@ internal object AssistantInstructions {
                 else "Send every step already certain from this screen in one reply: lines of one act, or several calls in order. " +
                     "They stop at the first failure or stale target. Send, pay, delete and grant steps go alone, after checking their evidence.")
             appendLine("screen refreshes stale evidence. find uses UI language. end_call only for explicit goodbye or hang-up.")
+            if (!live && vision) appendLine("Most steps give the screen as text only. You see it only if the last message holds a picture. " +
+                "If looks matter or the list is not enough, call screen(picture=true). Never guess looks or use X Y without a picture.")
             appendLine("For a known full UI label use find(target=label, exact=true) to search locally. If missing, inspect the returned screen before trying a visual description. Never retry a duplicate blindly.")
             if (live && !mode.silent && quiet) appendLine("Use say for a short reply or clarification. Never echo the same reply twice.")
             if (!mode.guide) {
@@ -113,6 +115,8 @@ timer SECONDS "name"
 torch on|off
 volume N (media, percent) or volume mute|unmute
 media play|pause|next|previous
+search "App" "words" (opens results in YouTube, Google, Maps, Play Store, X or any app that takes it; music apps may play)
+route "place" (opens directions, optional drive or walk)
 link "url" (https, tel, sms, geo, mailto, whatsapp)
 click #N or click @"visible text" or click X Y
 hold #N

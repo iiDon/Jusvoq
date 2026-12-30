@@ -48,13 +48,13 @@ internal class PlannerProvider(
         return base.newBuilder().encodedPath(if (path.endsWith(suffix)) path else path + suffix).build()
     }
 
-    internal fun request(payload: JSONObject, key: String): Request {
+    internal fun request(payload: JSONObject, key: String, updates: Boolean = true): Request {
         if (key.isBlank() || key.any { it.code !in 33..126 }) throw ActionFailed("Invalid provider key")
         if (model.isBlank()) throw ActionFailed("Set a model name")
         val req = Request.Builder().url(url())
         if (claude) req.header("x-api-key", key).header("anthropic-version", "2023-06-01")
         else req.header("Authorization", "Bearer $key")
-        return req.post(encode(payload).toString().toRequestBody("application/json".toMediaType())).build()
+        return req.post(encode(payload, updates).toString().toRequestBody("application/json".toMediaType())).build()
     }
 
     /** [onText] gets the text as it arrives when the route streams, and otherwise once the whole reply is valid. */
@@ -70,8 +70,19 @@ internal class PlannerProvider(
     internal suspend fun exchange(
         http: OkHttpClient, payload: JSONObject, key: String, onUsage: (TokenUsage) -> Unit = {}, onText: (String) -> Unit = {},
     ): JSONObject {
-        val req = request(payload, key)
-        if (responses) return responsesStream(http, req, ResponsesApi.declared(payload).isNotEmpty(), onText, onUsage = onUsage)
+        val req = request(payload, key, updates = model !in ResponsesApi.fixedEffort)
+        if (responses) {
+            val tools = ResponsesApi.declared(payload).isNotEmpty()
+            try {
+                return responsesStream(http, req, tools, onText, onUsage = onUsage)
+            } catch (e: ResponsesError) {
+                // Refused before any output, so nothing ran. Once more with the effort of the whole request instead.
+                if (!ResponsesApi.harder(payload) || !ResponsesApi.updates(model) || model in ResponsesApi.fixedEffort ||
+                    ResponsesApi.refusedUpdate(e, encode(payload)) == false) throw e
+                return responsesStream(http, request(payload, key, updates = false), tools, onText, onUsage = onUsage)
+                    .also { ResponsesApi.fixedEffort += model }
+            }
+        }
         val result = suspendCancellableCoroutine<String> { continuation ->
             val call = http.newBuilder().followRedirects(false).followSslRedirects(false)
                 .retryOnConnectionFailure(false).callTimeout(40, TimeUnit.SECONDS).build().newCall(req)
@@ -112,8 +123,8 @@ internal class PlannerProvider(
 
     // The app keeps a single tool transcript. Convert it at the boundary so all providers
     // pass through the same command parser, screen refresh and confirmation gates.
-    internal fun encode(payload: JSONObject): JSONObject {
-        if (responses) return ResponsesApi.encode(payload, model, vision)
+    internal fun encode(payload: JSONObject, updates: Boolean = true): JSONObject {
+        if (responses) return ResponsesApi.encode(payload, model, vision, updates = updates && ResponsesApi.updates(model))
         val messages = JSONArray()
         val body = JSONObject().put("model", model).put("messages", messages)
         val system = payload.getJSONObject("systemInstruction").getJSONArray("parts").getJSONObject(0).getString("text")

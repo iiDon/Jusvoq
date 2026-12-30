@@ -179,4 +179,179 @@ class VoiceGateTest {
         hear(3000, 1)
         assertEquals(VoiceGate.WAITING + 1, pipe.got.size)
     }
+
+    // ---- the end of a sentence, judged by its partial words ----
+
+    /** Someone says a sentence whose last partial words arrive [late] pieces after the voice. Then it is quiet. */
+    private fun say(silence: Int?, late: Int = 3): Pipe {
+        gate.open()
+        val pipe = Pipe()
+        gate.attach(pipe)
+        hear(20, 10); hear(3000, 20); hear(20, late)
+        silence?.let(gate::words)
+        return pipe
+    }
+
+    private fun quietUntilTheEnd(pipe: Pipe, already: Int): Int {
+        var pieces = already
+        while (!pipe.finished) { hear(20, 1); pieces++; check(pieces < 500) }
+        return pieces
+    }
+
+    @Test fun theWordsDecideHowLongTheSilenceMustBe() {
+        for ((words, pieces) in listOf(
+            "افتح واتساب" to 12, "open WhatsApp" to 12, "كم الساعة" to 12, "turn on the flashlight" to 12,
+            "وين ألقى شريط السطوع" to 19, "find the brightness slider" to 19,
+            "افتح واتساب و" to 38, "open WhatsApp and" to 38, "اتصل على محمد" to 38, "timer for twenty" to 38,
+        )) {
+            gate.pause()
+            val pipe = say(SentenceEnd.after(words, AppNames(listOf("WhatsApp" to "com.whatsapp"))))
+            assertEquals(words, pieces, quietUntilTheEnd(pipe, 3))
+        }
+    }
+
+    @Test fun withoutWordsTheOldRuleStays() = assertEquals(VoiceGate.SENTENCE_END, quietUntilTheEnd(say(null), 3))
+
+    @Test fun changingWordsAreNotTrusted() {
+        val pipe = say(SentenceEnd.COMPLETE)
+        // Every change starts the wait for stable words again.
+        repeat(4) { hear(20, 7); assertFalse(pipe.finished); gate.words(SentenceEnd.COMPLETE) }
+        assertEquals("the old limit still holds", VoiceGate.SENTENCE_END, quietUntilTheEnd(pipe, 31))
+    }
+
+    @Test fun lateWordsMustBeStableToo() {
+        val pipe = say(SentenceEnd.COMPLETE, late = 10)
+        assertEquals("10 pieces, then 350 ms without a change", 19, quietUntilTheEnd(pipe, 10))
+    }
+
+    @Test fun wordsFromBeforeMoreSpeechDoNotEndTheSentence() {
+        gate.open()
+        val pipe = Pipe()
+        gate.attach(pipe)
+        hear(3000, 20)
+        gate.words(SentenceEnd.COMPLETE) // "open WhatsApp", while the user already says more
+        hear(3000, 20)
+        assertEquals(VoiceGate.SENTENCE_END, quietUntilTheEnd(pipe, 0))
+    }
+
+    @Test fun aRecognizerThatHasNotReadTheVoiceYetGetsMoreTime() {
+        gate.open()
+        val pipe = Pipe(reads = false)
+        gate.attach(pipe)
+        hear(3000, 10)
+        gate.words(SentenceEnd.COMPLETE)
+        assertEquals(VoiceGate.SENTENCE_END, quietUntilTheEnd(pipe, 0))
+    }
+
+    @Test fun aShortPauseInsideASentenceStartsTheSilenceAgain() {
+        val pipe = say(SentenceEnd.SETTLED)
+        hear(20, 14)
+        assertFalse(pipe.finished)
+        hear(3000, 10)
+        gate.words(SentenceEnd.SETTLED)
+        assertEquals(SentenceEnd.SETTLED, quietUntilTheEnd(pipe, 0))
+    }
+
+    @Test fun theWordsOfOneSentenceDoNotShortenTheNext() {
+        quietUntilTheEnd(say(SentenceEnd.COMPLETE), 3)
+        gate.end(words = true)
+        val next = Pipe()
+        gate.attach(next)
+        hear(3000, 20)
+        assertEquals(VoiceGate.SENTENCE_END, quietUntilTheEnd(next, 0))
+    }
+
+    @Test fun someoneWhoGoesOnIsNoticedAndNothingOfItIsLost() {
+        quietUntilTheEnd(say(SentenceEnd.COMPLETE), 3)
+        assertTrue(gate.mayGoOn)
+        assertFalse(gate.goesOn)
+        val pause = hear(20, 5)
+        val rest = hear(3000, 20)
+        assertTrue(gate.goesOn)
+        gate.end(words = true) // the first words are final
+        assertTrue("its words are still to come", gate.goesOn)
+        assertTrue(gate.arm())
+        val next = Pipe()
+        gate.attach(next)
+        val live = hear(20, 1)
+        val expected = pause + rest + live
+        assertEquals(expected.size, next.got.size)
+        expected.zip(next.got).forEach { (a, b) -> assertSame(a, b) }
+        quietUntilTheEnd(next, 1)
+        assertTrue(gate.goesOn)
+        gate.end(words = true)
+        assertFalse(gate.goesOn)
+    }
+
+    /** The recognizer ends "open the" by itself while "settings" has already begun. */
+    @Test fun aVoiceThatCameBackBeforeTheRecognizerEndedGoesToTheNextCycle() {
+        gate.open()
+        gate.attach(Pipe())
+        hear(3000, 12); val stopped = time
+        hear(20, 22)
+        val begun = hear(3000, 6)
+        gate.finish()
+        assertEquals("The pause is no part of the sentence", stopped, gate.sound()?.last)
+        val rest = hear(3000, 10)
+        gate.end(words = true)
+        assertTrue(gate.goesOn)
+        assertTrue("Someone is already talking", gate.arm())
+        val pipe = Pipe()
+        gate.attach(pipe)
+        val live = hear(3000, 1)
+        assertEquals((begun + rest + live).size, pipe.got.size)
+        (begun + rest + live).zip(pipe.got).forEach { (a, b) -> assertSame(a, b) }
+    }
+
+    @Test fun soundTheRecognizerAlreadyUsedIsNotHandedOverTwice() {
+        val cases = listOf(Triple(VoiceGate.PAUSE - 1, 6, 0), Triple(22, 6, VoiceGate.PAUSE), Triple(22, VoiceGate.BACK + 1, 0))
+        for ((pause, more, after) in cases) {
+            gate.pause(); gate.open()
+            gate.attach(Pipe())
+            hear(3000, 12); hear(20, pause); hear(3000, more); hear(20, after)
+            gate.finish()
+            gate.end(words = true)
+            assertFalse("pause $pause", gate.arm())
+            val pipe = Pipe()
+            gate.attach(pipe)
+            assertEquals(1, hear(20, 1).size)
+            assertEquals("pause $pause", 1, pipe.got.size)
+        }
+    }
+
+    @Test fun silenceOrAKnockAfterTheEndIsNotMoreSpeech() {
+        quietUntilTheEnd(say(SentenceEnd.COMPLETE), 3)
+        hear(20, 3); hear(3000, 2)
+        assertFalse(gate.goesOn)
+        hear(20, VoiceGate.SENTENCE_END)
+        assertFalse(gate.mayGoOn)
+        hear(3000, 20)
+        assertFalse("after the old limit it is a new request", gate.goesOn)
+    }
+
+    @Test fun aSentenceThatEndedAfterTheLongWaitLeavesNoGap() {
+        quietUntilTheEnd(say(null), 3)
+        assertFalse(gate.mayGoOn)
+    }
+
+    @Test fun pauseForgetsSomeoneWhoGoesOn() {
+        quietUntilTheEnd(say(SentenceEnd.COMPLETE), 3)
+        hear(3000, 10)
+        assertTrue(gate.goesOn)
+        gate.pause()
+        assertFalse(gate.mayGoOn)
+    }
+
+    @Test fun theLastSoundAndTheEndAreTimed() {
+        val pipe = say(SentenceEnd.COMPLETE)
+        val last = time - 3 * 40
+        assertNull(checkNotNull(gate.sound()).ended)
+        quietUntilTheEnd(pipe, 3)
+        hear(3000, 10) // later sound belongs to the next sentence
+        val sound = checkNotNull(gate.sound())
+        assertEquals(last, sound.last)
+        assertEquals(last + 12 * 40, sound.ended)
+        gate.end(words = true)
+        assertNull(gate.sound())
+    }
 }

@@ -10,6 +10,8 @@ class Element(val id: Int, val node: AccessibilityNodeInfo, val label: String, v
 class Snapshot(
     app: String, elements: List<Element>, texts: String, val note: String,
     private val missingRoot: Boolean = false,
+    /** Something here has no words, so the list alone does not show the whole screen. */
+    private val gaps: Boolean = false,
 ) {
     val app = app.ifBlank { "" }
     val elements = if (this.app.isEmpty()) emptyList() else elements
@@ -27,6 +29,7 @@ class Snapshot(
         append("app: ").append(app).append('\n')
         if (note.isNotEmpty()) append(note).append('\n')
         elements.forEach { append(it.line).append('\n') }
+        if (gaps && !hidden && elements.isNotEmpty()) append(PictureRule.GAPS).append('\n')
         if (hidden) append("(Private or hidden screen. Ask the user to switch apps or unlock. Do not guess coordinates.)")
         else if (elements.isEmpty()) append("(no readable elements: use the picture and X Y; the user is asked to approve presses on hidden windows)\n")
     }
@@ -47,6 +50,8 @@ class ScreenReader(private val service: PhoneControl) {
         override fun removeEldestEntry(eldest: Map.Entry<Pair<AccessibilityNodeInfo, String>, Int>) = size > 1500
     }
     private val recent = ArrayDeque<Snapshot>()
+    /** Whether [walk] met something large that only a picture can show. */
+    private var drawn = false
 
     private fun hidden(note: String, missingRoot: Boolean = false): Snapshot {
         recent.clear()
@@ -78,6 +83,7 @@ class ScreenReader(private val service: PhoneControl) {
         var keyboard = false
         val epoch = service.privateEpoch
         var active: ActiveWindowProof? = null
+        drawn = false
         val windows = service.windows
         for (win in windows) { // front to back
             if (win.type == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY) continue
@@ -137,7 +143,7 @@ class ScreenReader(private val service: PhoneControl) {
             }
             return hidden(note, missingRoot = !keyboard)
         }
-        return remember(Snapshot(app, out, texts.toString(), note), session, keep)
+        return remember(Snapshot(app, out, texts.toString(), note, gaps = gaps(out)), session, keep)
     }
 
     // Window enumeration and ACTIVE_WINDOW_ID can straddle a transition. Never merge rows
@@ -159,6 +165,7 @@ class ScreenReader(private val service: PhoneControl) {
         ) return missing
         val rows = ArrayList<Element>()
         val texts = StringBuilder()
+        drawn = false
         walk(root, false, w, h, rows, texts, 0)
         val current = service.rootInActiveWindow
         if (current == null || !proof.matches(current.windowId, current.packageName?.toString(), service.privateEpoch) ||
@@ -167,8 +174,13 @@ class ScreenReader(private val service: PhoneControl) {
         if (BuildConfig.DEBUG && CallService.traceRootMiss(session)) {
             android.util.Log.d("JusvoqRoot", "active_recovered")
         }
-        return remember(Snapshot(owner, rows, texts.toString(), ""), session, keep)
+        return remember(Snapshot(owner, rows, texts.toString(), "", gaps = gaps(rows)), session, keep)
     }
+
+    private fun gaps(rows: List<Element>) = PictureRule.gaps(rows.map {
+        PictureRule.Part(it.label, it.node.isClickable && !it.node.isEditable && !it.node.isScrollable,
+            it.box.left, it.box.top, it.box.right, it.box.bottom)
+    }, drawn)
 
     private fun remember(snap: Snapshot, session: SessionAccess, keep: Boolean): Snapshot {
         if (session.preview) ids.clear()
@@ -318,6 +330,11 @@ class ScreenReader(private val service: PhoneControl) {
         val actionable = n.isClickable || n.isEditable || n.isCheckable || n.isLongClickable
         val own = ownLabel(n)
         if (own.isNotEmpty() && texts.length < 6000) texts.append(own).append('\n')
+        if (!drawn) {
+            val part = Rect().also(n::getBoundsInScreen)
+            if (part.intersect(0, 0, w, h)) drawn = PictureRule.drawn(n.className?.toString().orEmpty(), own,
+                n.isImportantForAccessibility && n.childCount == 0 && !n.isScrollable, part.width().toFloat() * part.height() / (w.toFloat() * h))
+        }
         // Text inside a clickable row is already part of that row's label.
         // A slider is rarely clickable or named itself, and nothing else would list it.
         if (actionable || n.isScrollable || isSlider(n) || (own.isNotEmpty() && !covered)) {
@@ -329,9 +346,11 @@ class ScreenReader(private val service: PhoneControl) {
                 out += Element(id, n, label, box, line(id, n, label, box, w, h))
             }
         }
+        // Chrome makes a whole page clickable. Only a row's label can hold all the text inside it.
+        val row = n.isClickable && Rect().also(n::getBoundsInScreen).let { it.width().toLong() * it.height() * 2 < w.toLong() * h }
         for (i in 0 until n.childCount) {
             if (out.size >= MAX) break
-            n.getChild(i)?.let { walk(it, covered || n.isClickable, w, h, out, texts, depth + 1) }
+            n.getChild(i)?.let { walk(it, covered || row, w, h, out, texts, depth + 1) }
         }
     }
 

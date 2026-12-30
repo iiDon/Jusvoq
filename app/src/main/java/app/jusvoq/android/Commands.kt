@@ -36,6 +36,8 @@ data class Command(
     val enter: Boolean = false,
     val ms: Long = 0,
     val ink: Ink? = null,
+    /** The app of a search, or how to travel on a route. */
+    val with: String = "",
 ) {
     /** Changes something on the phone. Guide mode refuses these. */
     val acts get() = verb in Lines.ACTING
@@ -53,7 +55,7 @@ class BadLine(message: String) : Exception(message)
 object Lines {
     // "dial" and "chat" come only from [ContactLookup]. [parse] does not know them, so no model can write them.
     val ACTING = setOf("settings", "open", "link", "click", "hold", "type", "press", "scroll", "drag", "alarm", "timer", "set", "do",
-        "torch", "volume", "media", "dial", "chat")
+        "torch", "volume", "media", "search", "route", "dial", "chat")
     val KEYS = setOf(
         "back", "home", "recents", "notifications", "quick_settings", "enter", "lock", "power_menu", "screenshot",
         "volume_up", "volume_down", "close_shade",
@@ -138,6 +140,8 @@ object Lines {
     private fun percent(t: String): Int? = t.trimEnd('%', '٪')
         .map { if (it.isDigit()) '0' + it.digitToInt() else it }.joinToString("").toIntOrNull()?.takeIf { it in 0..100 }
 
+    private fun phrase(text: String) = AppLinks.clean(text).takeIf { it.length in 1..AppLinks.MAX_WORDS }
+
     fun parse(raw: String): Command {
         val line = raw.trim().trim('`').removePrefix("- ").trim()
         val word = line.substringBefore(' ').lowercase()
@@ -152,6 +156,19 @@ object Lines {
                 val t = text() ?: q.joinToString(" ").also { q.clear() }
                 if (t.isBlank() && verb != "done") need("\"text\"")
                 Command(verb, text = t)
+            }
+            "search" -> {
+                // search YouTube "words" is clear enough without the first quotes.
+                val app = text() ?: generateSequence { q.firstOrNull()?.takeIf { !quoted(it) }?.also { q.removeFirst() } }.joinToString(" ")
+                val words = text() ?: need("\"App\" and \"words\"")
+                if (app.isBlank()) need("\"App\" and \"words\"")
+                Command(verb, text = phrase(words) ?: need("words, at most ${AppLinks.MAX_WORDS} characters"), with = app.trim())
+            }
+            "route" -> {
+                val place = text()?.let(::phrase) ?: need("\"place\", at most ${AppLinks.MAX_WORDS} characters")
+                val by = q.removeFirstOrNull()?.lowercase().orEmpty()
+                if (by !in setOf("", "drive", "walk")) need("drive, walk or nothing after the place")
+                Command(verb, text = place, with = by)
             }
             "settings" -> {
                 val page = q.removeFirstOrNull()?.lowercase() ?: "home"

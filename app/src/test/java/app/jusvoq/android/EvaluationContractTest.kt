@@ -106,10 +106,10 @@ class EvaluationContractTest {
         val c = try { Lines.parse(line) } catch (_: BadLine) { return out.put("error", true) }
         out.put("verb", c.verb).put("acts", c.acts)
         c.ink?.let { return out.put("shape", it.shape).put("target", name(it.places.firstOrNull())) }
-        return out.put("target", name(c.target)).put("text", c.text).put("enter", c.enter)
+        return out.put("target", name(c.target)).put("text", c.text).put("enter", c.enter).put("with", c.with)
     }
 
-    private fun contract(pages: Set<String>): JSONObject {
+    private fun contract(pages: Set<String>, requests: Set<String>): JSONObject {
         val search = JSONObject().put("type", WebSearch.CALL).put("id", "ws_1").put("status", "completed")
             .put("action", JSONObject().put("type", "search").put("queries", JSONArray().put("example")))
         val items = listOf(FakeOpenAi.reasoning(), search, act("a", "click #1"), act("b", "click #2")).onEach { it.put("unknown_field", "x") }
@@ -132,7 +132,9 @@ class EvaluationContractTest {
             .put("outputs", JSONObject()
                 .put("failed", failed[0]).put("not_executed", failed[1])
                 .put("rejected", outputs(ask(listOf(act("a", "click #1"), FakeOpenAi.call("b", "end_call", "{}")), listOf(end)).last())[0])
-                .put("already_done", outputs(ask(listOf(act("a", "click #1")), listOf(act("a", "click #1")), listOf(end)).last())[1]))
+                // The app adds the current screen to a reply without one. The evaluator adds its own.
+                .put("already_done", outputs(ask(listOf(act("a", "click #1")), listOf(act("a", "click #1")), listOf(end)).last())[1].apply { remove("screen") }))
+            .put("parts", JSONObject().apply { requests.forEach { put(it, Difficulty.parts(it)) } })
             .put("next_step_stands", JSONObject().apply { names.forEach { put(it, nextStepStands(it, good)) } })
             .put("find_miss_stands", nextStepStands("find", JSONObject().put("ok", true).put("found", false)))
             .put("settings", JSONArray(Lines.SETTINGS.sorted()))
@@ -166,7 +168,7 @@ class EvaluationContractTest {
     @Test fun theEvaluatorUsesExactlyWhatTheAppSends() {
         val file = File("../tools/evaluation/app_request.json")
         val committed = if (file.exists()) JSONObject(file.readText()) else JSONObject()
-        val built = contract(committed.optJSONObject("pages")?.keyNames().orEmpty())
+        val built = contract(committed.optJSONObject("pages")?.keyNames().orEmpty(), committed.optJSONObject("parts")?.keyNames().orEmpty())
         File("build/evaluation").mkdirs()
         File("build/evaluation/app_request.json").writeText(built.toString(1))
         val changed = (built.keyNames() + committed.keyNames()).filter { canonical(built.opt(it)) != canonical(committed.opt(it)) }
@@ -184,7 +186,9 @@ class EvaluationContractTest {
             "press back", "press HOME", "press nowhere", "open \"WhatsApp\"", "open Google Maps", "open", "settings wifi", "settings", "settings nowhere",
             "scroll down", "scroll", "scroll left #4", "scroll to @\"Dark theme\"", "scroll to", "scroll sideways", "alarm 07:30 \"Up\"", "alarm 25:00",
             "timer 60", "timer 0", "torch on", "torch", "volume 40%", "volume mute", "volume 101", "media next", "media loud", "set #3 40", "set 40",
-            "do #3 Archive", "do #3", "drag 1 2 3 4", "drag 1 2", "wait 300", "say \"hi\"", "link \"https://example.com\"", "dial 5", "refuse",
+            "do #3 Archive", "do #3", "drag 1 2 3 4", "drag 1 2", "wait 300", "say \"hi\"", "link \"https://example.com\"",
+            "search \"YouTube\" \"سورة الكهف\"", "search Google Maps \"a \\\"b\\\" \\n c\"", "search \"YouTube\"", "search \"YouTube\" \" \"", "search YouTube cats",
+            "route \"Riyadh Park\"", "route \"المطار\" walk", "route \"المطار\" fly", "route Jeddah", "dial 5", "refuse",
             "box #3 \"Here\"", "circle #3", "highlight #3", "arrow #3", "label #3", "step 1 #3", "clear", "card #3 \"text\"", "box",
         )
         val PICKS = listOf(

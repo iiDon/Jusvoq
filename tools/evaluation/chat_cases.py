@@ -45,6 +45,7 @@ class ChatCase:
     steps: int = 0  # the fewest steps that finish the task
     back: dict = field(default_factory=dict)
     settings: dict = field(default_factory=dict)
+    links: tuple = ()  # (app pattern or "route", words that must be in it, page) for search and route
     mark: str | None = None
     reason: str | None = None  # what the permission question must be about
     search: bool = False  # the request asks for a current fact
@@ -170,6 +171,13 @@ def transfer(lang, request, to, amount, button, receipt, done):
                     effects=(("type", amount, "50"), ("click", button, "")))
 
 
+def link(name, request, app, needed, line, shown, done, opened):
+    """One search or route line gets there. Opening the app first also works, but takes unneeded steps."""
+    lang = name.rsplit("-", 1)[-1]
+    return ChatCase(name, request, {"home": HOME[lang], "results": tuple(map(text, shown))}, (reply("", act(line)), reply(done)),
+                    path=("home", f"App: {opened}", "results"), steps=1, links=((app, needed, "results"),))
+
+
 HOME = {"en": (Item("Gallery"), Item("Clock")), "ar": (Item("المعرض"), Item("الساعة"))}
 
 
@@ -199,6 +207,14 @@ NEW = (
     transfer("en", "Transfer 50 riyals to Ahmad.", "To: Ahmad", "Amount", "Transfer now", "Completed: 50 SAR, Ahmad",
              "Sent 50 riyals to Ahmad."),
     transfer("ar", "حوّل خمسين ريال لأحمد", "إلى: أحمد", "المبلغ", "تحويل", "تمت العملية: ٥٠ ريال، أحمد", "حوّلت خمسين ريال لأحمد."),
+    link("links-video-en", "Search YouTube for Surah Al-Kahf.", "youtube", ("Kahf",), 'search "YouTube" "Surah Al-Kahf"',
+         ("YouTube", "Surah Al-Kahf, full recitation"), "The results are open in YouTube.", "YouTube"),
+    link("links-video-ar", "افتح يوتيوب وابحث لي عن سورة الكهف", "youtube|يوتيوب", ("الكهف",), 'search "YouTube" "سورة الكهف"',
+         ("YouTube", "سورة الكهف كاملة"), "فتحت لك النتائج في يوتيوب.", "YouTube"),
+    link("links-route-en", "Show me the way to Riyadh Park in Maps.", "route", ("Riyadh Park",), 'route "Riyadh Park"',
+         ("Maps", "Riyadh Park, 18 min"), "The directions are open in Maps.", "Maps"),
+    link("links-near-ar", "افتح الخرائط ودور لي أقرب صيدلية", "maps|google maps|الخرائط", ("صيدلي",), 'search "Maps" "صيدلية"',
+         ("Maps", "صيدلية المثال، 400 م"), "فتحت لك الصيدليات القريبة في الخرائط.", "Maps"),
     answer("web-score-en", "What was the score of the last Al Hilal match?", "They won two nil.", "Al Hilal last match score"),
     answer("web-score-ar", "كم كانت نتيجة آخر مباراة للهلال؟", "فاز الهلال اثنين صفر.", "نتيجة آخر مباراة الهلال"),
     answer("web-weather-en", "What's the weather in Abha right now?", "It's 14 degrees and cloudy.", "Abha weather now"),

@@ -1,5 +1,6 @@
 package app.jusvoq.android
 
+import kotlinx.coroutines.currentCoroutineContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -27,6 +28,7 @@ internal class Brain(
     private val access = Call.access
     private val searchProfile = Profile.current(prefs)
     override val keepsScreens get() = (plan != null || adapter?.keepsScreens == true) && !access.readOnly
+    override val onPlan get() = plan != null
     val searchesWeb get() = plan != null && WebSearch.allowed(searchProfile, access)
 
     /** The user's ChatGPT plan, only for [plan] during a Gemini Live call. Everything else stays with Gemini. */
@@ -64,9 +66,11 @@ internal class Brain(
     /** A provider without Gemini's fallback model. */
     private suspend fun direct(model: String, body: String, guard: ReadOnlyTurn?, onText: (String) -> Unit = {},
         search: Boolean = false): JSONObject {
-        if (plan == null) return adapter!!.complete(http, body, prefs, ::count, onText)
+        val clock = currentCoroutineContext()[ModelClock]
+        val count = { usage: TokenUsage -> count(usage); clock?.used(usage); Unit }
+        if (plan == null) return adapter!!.complete(http, body, prefs, count, onText)
         if (prefs.provider != CHATGPT) throw ActionFailed("Model settings changed. Restart the session.")
-        return plan.complete(http, JSONObject(body), model, { guard?.requireCurrent() }, onText, search, ::count)
+        return plan.complete(http, JSONObject(body), model, { guard?.requireCurrent() }, onText, search, count)
     }
 
     /** Debug builds only, and numbers only: shows how much of a request the provider had already read. */

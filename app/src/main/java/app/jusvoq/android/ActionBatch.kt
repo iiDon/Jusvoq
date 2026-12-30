@@ -31,7 +31,7 @@ internal suspend fun actionBatch(
     }
     if (screen != null && (lookAfterSuccess || !out.getBoolean("ok"))) {
         val afterNavigation = done.length() == lines.size && when (last?.verb) {
-            "click", "settings", "open", "do" -> true
+            "click", "settings", "open", "search", "route", "do" -> true
             "press" -> last.text == "back"
             else -> false
         }

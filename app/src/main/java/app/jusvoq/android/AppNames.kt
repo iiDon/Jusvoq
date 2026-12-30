@@ -10,6 +10,8 @@ internal class AppNames(entries: List<Pair<String, String>>) {
     // One package can show two icons, such as Phone and Contacts. Opening the package may start the wrong one.
     private val twoIcons = entries.distinct().groupingBy { it.second }.eachCount().filterValues { it > 1 }.keys
 
+    fun has(app: String) = app in packages
+
     /** The only package meant by [name], which is already normalized. Null when there is none or any doubt. */
     fun find(name: String): String? {
         if (name.isEmpty()) return null

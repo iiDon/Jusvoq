@@ -46,16 +46,39 @@ internal object ResponsesApi {
     /** Every reasoning GPT since 5 documents low and medium, except the pro and chat variants. */
     fun reasons(model: String) = major(model) >= 5 && "-pro" !in model && "chat" !in model
 
+    private const val UPDATE = "configuration_update"
+    private const val TRY_AGAIN = "[the last step failed or changed nothing: check its result, then choose another way]"
+
+    /**
+     * GPT-6 and later can change the reasoning effort inside a conversation. Changing the request's own field instead can
+     * rewrite the start of the prompt, and nothing cached matches then (developers.openai.com/api/docs/guides/prompt-caching).
+     */
+    fun updates(model: String) = major(model) >= 6
+
+    /** Models that refused such an update, until the app closes or the user signs out. */
+    val fixedEffort: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
+    fun harder(payload: JSONObject) = payload.getJSONArray("contents").objects().any { it.optBoolean(HARDER) }
+
+    /** True when the server refused [body] because of its effort update, null when it did not say why. */
+    fun refusedUpdate(e: ResponsesError, body: JSONObject): Boolean? {
+        if (e.status != 400) return false
+        if (e.param.isEmpty()) return null
+        val index = Regex("^input\\[(\\d+)]").find(e.param)?.groupValues?.get(1)?.toIntOrNull() ?: return false
+        return body.getJSONArray("input").optJSONObject(index)?.optString("type") == UPDATE
+    }
+
     /**
      * [payload] is the app's one transcript format. Only fields a ChatGPT plan request accepts are written.
      * [search] adds OpenAI's web search beside the phone tools, never to a request without them.
      * An [APPEND_ONLY] payload carries its rules in a first developer message: from GPT-6.2 on, top-level instructions
      * are read after the input and never cached (developers.openai.com/api/docs/guides/prompt-caching).
      * [breakpoints] marks where its reusable parts end. Without it only the marks are missing, the layout is the same.
+     * A [HARDER] turn raises the effort with an update in its place. Without [updates] the whole request asks for more.
      */
     fun encode(
         payload: JSONObject, model: String, vision: Boolean, reasoning: Boolean = reasons(model), search: Boolean = false,
-        breakpoints: Boolean = breakpoints(model),
+        breakpoints: Boolean = breakpoints(model), updates: Boolean = updates(model),
     ): JSONObject {
         val input = JSONArray()
         val rules = payload.getJSONObject("systemInstruction").getJSONArray("parts").getJSONObject(0).getString("text")
@@ -63,7 +86,7 @@ internal object ResponsesApi {
         if (payload.optBoolean(APPEND_ONLY)) input.put(developer(rules, breakpoints)) else body.put("instructions", rules)
         if (reasoning) {
             val level = payload.optJSONObject("generationConfig")?.optJSONObject("thinkingConfig")?.optString("thinkingLevel")
-            body.put("reasoning", JSONObject().put("effort", if (level == "medium") "medium" else "low"))
+            body.put("reasoning", JSONObject().put("effort", if (level == "medium" || !updates && harder(payload)) "medium" else "low"))
         }
         val declarations = declared(payload)
         if (declarations.isNotEmpty()) {
@@ -82,7 +105,8 @@ internal object ResponsesApi {
         }
         for (turn in payload.getJSONArray("contents").objects()) {
             turn.optString(APP_LINE).takeIf { it.isNotEmpty() }?.let { input.put(developer(it)) }
-            if (turn.getString("role") == "model") model(turn, input) else user(turn, vision, input, breakpoints)
+            if (turn.getString("role") == "model") model(turn, input)
+            else user(turn, vision, input, breakpoints, reasoning && updates && turn.optBoolean(HARDER))
         }
         return body
     }
@@ -114,7 +138,7 @@ internal object ResponsesApi {
         }
     }
 
-    private fun user(turn: JSONObject, vision: Boolean, input: JSONArray, breakpoints: Boolean) {
+    private fun user(turn: JSONObject, vision: Boolean, input: JSONArray, breakpoints: Boolean, harder: Boolean) {
         val content = JSONArray()
         for (part in turn.getJSONArray("parts").objects()) {
             when {
@@ -132,6 +156,11 @@ internal object ResponsesApi {
                 part.optString("text").isNotBlank() ->
                     content.put(text(part.getString("text"), breakpoints && part.optBoolean(BREAKPOINT)))
             }
+        }
+        // The documented place of an update is right before a user message.
+        if (harder) {
+            input.put(JSONObject().put("type", UPDATE).put("reasoning", JSONObject().put("effort", "medium")))
+            if (content.length() == 0) content.put(text(TRY_AGAIN, false))
         }
         if (content.length() > 0) input.put(JSONObject().put("type", "message").put("role", "user").put("content", content))
     }
@@ -334,7 +363,9 @@ internal suspend fun responsesStream(
         .readTimeout(40, TimeUnit.SECONDS).callTimeout(120, TimeUnit.SECONDS).build().newCall(request)
     val watcher = launch(start = CoroutineStart.UNDISPATCHED) { try { awaitCancellation() } finally { call.cancel() } }
     var answered = false
+    val clock = coroutineContext[ModelClock]
     try {
+        clock?.sent()
         call.execute().use { response ->
             answered = true
             if (!response.isSuccessful) throw refused(response)
@@ -342,7 +373,9 @@ internal suspend fun responsesStream(
             val source = response.body.source()
             while (true) {
                 ensureActive()
-                if (reader.accept(source.nextEvent())) break
+                val event = source.nextEvent()
+                clock?.event(event.optString("type"))
+                if (reader.accept(event)) break
             }
             reader.usage?.let(onUsage)
             reader.result()

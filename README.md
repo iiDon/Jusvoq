@@ -54,7 +54,7 @@ Both modes disable phone actions, drawing, screenshot sharing, contact lookup an
 ### Make it yours
 
 - Choose spoken replies, captions or silent operation. Over other apps, the assistant’s reply appears at the top under the call island. Your own words appear only in the conversation inside Jusvoq. Silent mode still listens during the call.
-- Use guidance to follow along or allow the assistant to operate controls. Switch drawing and screenshots off independently. The pointer shows where Jusvoq presses, types and scrolls. For Back, Home or opening an app it only gives a soft ring. The assistant's reply shows at the top of the screen and follows your phone's font size.
+- Use guidance to follow along or allow the assistant to operate controls. Switch drawing and screenshots off independently. With models other than Gemini Live, a screenshot goes along only when it helps: you ask how something looks, the screen has parts without readable text, a step failed, or the model asks for one. The pointer shows where Jusvoq presses, types and scrolls. For Back, Home or opening an app it only gives a soft ring. The assistant's reply shows at the top of the screen and follows your phone's font size.
 - Save a built-in profile as a new one. Update your copy or save another variant. Credentials stay separate from profiles.
 - Choose Gemini, ChatGPT, OpenAI, Claude, Kimi, Qwen or a compatible HTTPS endpoint. Check the model ID, region and tool-calling support. Image input requires a vision-capable model. Chat models rely on Android speech services for voice interaction.
 
@@ -91,6 +91,8 @@ The same works for **Open WhatsApp** (the exact name of one installed app), **Tu
 
 Requests with a clear number work too: **Set a timer for 10 minutes**, **Timer for an hour and a half**, **Set the volume to 30 percent** or **Max volume**. Jusvoq hands the timer to your clock app and cannot confirm that it is running. A named timer, an alarm, a correction or an unclear number goes to the model.
 
+**Search and directions in one step:** try **Search YouTube for pasta recipes**, **Search Google for cheap flights to Dubai**, **Find a pharmacy near me** or **Navigate to Riyadh Park**. Jusvoq opens the results or the route in that app, and you pick a result or start the trip yourself. This works for YouTube, Google, Google Maps, the Play Store and X. **Play Fairuz on Spotify** hands the request to the music app, and Jusvoq cannot confirm that it started. The app you name receives your search words. A request with a second task, a correction or an unclear place goes to the model, which can use the same shortcuts and also try them in other apps.
+
 Your phone can answer short questions about itself: **What time is it?**, **What's the date?**, **What's the Hijri date?** (Umm al-Qura calendar), **How much battery is left?**, **Is my phone charging?** and **What's the volume?**. These answers need no model, change nothing and also work in guide mode. A question about another place or day goes to the model. If the volume is at zero, **Unmute the sound** raises it to about 30 percent.
 
 **During a phone call** Jusvoq stops listening, so what you say there is not taken as a request, and carries on after the call. Replies are shown but not read aloud. It shows **Microphone busy** then, and in a Gemini Live session also when another app has the microphone. You can still type. On Android 11 a session without a live voice does not notice the call, so mute it first.
@@ -100,6 +102,10 @@ Your phone can answer short questions about itself: **What time is it?**, **What
 Scrolling uses the app's own controls where it offers them, and a swipe otherwise. You can also ask to jump to something further down the page, set a slider such as brightness to a percentage, or use an app's own item actions such as **Archive**. Sensitive ones still ask first.
 
 For other requests, a chat model can start preparing its answer while you finish speaking and send several clear steps at once. Jusvoq acts only after your final words, checks each target again and stops at the first step that fails. Sensitive actions still ask for confirmation.
+
+With a chat model on Android 13 and later, if the phone's speech service supports it, Jusvoq waits less after you finish: about half a second for a complete request your phone handles itself, and about three quarters of a second for other sentences. If your words sound unfinished, such as “and…”, a contact or a timer without its length, it waits a second and a half as before. If you go on after a short pause, the rest joins your request.
+
+To see where the time goes, open **Settings → Advanced settings → Speed of the last request**. It shows times and token counts for the last 20 voice requests with a chat model, never your words. They stay in memory until the app closes and are never sent. You can copy them.
 
 While the assistant is working, select **Stop task** to interrupt the current operation and keep the call open. Stopping cannot reverse a completed action.
 

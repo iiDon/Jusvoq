@@ -50,7 +50,7 @@ internal object FollowUp {
 
     /** What a command touches, or null when it depends on a screen, focus or position nobody can check. */
     private fun uses(c: Command): List<Use>? = when (c.verb) {
-        "open", "settings", "alarm", "timer", "wait", "say", "note" -> emptyList()
+        "open", "search", "route", "settings", "alarm", "timer", "wait", "say", "note" -> emptyList()
         "click", "hold" -> named(listOf(c.target), press = true)
         "type" -> if (c.enter) null else named(listOf(c.target), press = false)
         "scroll" -> named(listOf(c.target), press = false)

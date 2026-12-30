@@ -14,6 +14,8 @@ internal class ChatGptPlan(
     private val searchless: MutableSet<String> = noSearch,
     /** Models that refuse cache breakpoints, for as long. The plan's documentation does not mention the field. */
     private val markless: MutableSet<String> = noMarks,
+    /** Models that refuse an effort update inside the conversation, for as long. */
+    private val fixed: MutableSet<String> = ResponsesApi.fixedEffort,
     private val english: () -> Boolean,
 ) {
     /** Models that refused the reasoning setting. */
@@ -24,8 +26,8 @@ internal class ChatGptPlan(
      * window may have closed meanwhile. Text reaches [onText] while the model is still writing.
      * [search] offers OpenAI's web search beside the phone tools.
      *
-     * A refused request is repeated with one thing less each time: another token, no reasoning setting, no cache
-     * breakpoints, no web search. Nothing comes back once removed, so this ends after five requests at most.
+     * A refused request is repeated with one thing less each time: another token, no reasoning setting, no effort update,
+     * no cache breakpoints, no web search. Nothing comes back once removed, so this ends after six requests at most.
      */
     suspend fun complete(
         http: OkHttpClient, payload: JSONObject, model: String, check: () -> Unit = {}, onText: (String) -> Unit = {},
@@ -35,14 +37,16 @@ internal class ChatGptPlan(
         val tools = ResponsesApi.declared(payload).isNotEmpty()
         var searching = search && tools && model !in searchless
         var marking = payload.optBoolean(APPEND_ONLY) && ResponsesApi.breakpoints(model) && model !in markless
+        var updating = ResponsesApi.harder(payload) && ResponsesApi.updates(model) && model !in fixed
         // What this request learned about the model. A guess counts only when leaving it out was the last change.
         val named = mutableListOf<MutableSet<String>>()
         var guess: MutableSet<String>? = null
         while (true) {
             val token = try { tokens.access(stale) } catch (e: PlanFailed) { throw failed(e.problem, e.detail) }
             val reasoning = ResponsesApi.reasons(model) && model !in plain
+            val body = ResponsesApi.encode(payload, model, vision, reasoning, searching, marking, updating)
             val request = Request.Builder().url(OpenAiAuth.RESPONSES).header("Authorization", "Bearer $token")
-                .post(ResponsesApi.encode(payload, model, vision, reasoning, searching, marking).toString().toRequestBody(JSON)).build()
+                .post(body.toString().toRequestBody(JSON)).build()
             check()
             try {
                 return responsesStream(http, request, tools, onText, searching, onUsage).also {
@@ -56,7 +60,10 @@ internal class ChatGptPlan(
                 // Every repeat changes the request, and every one follows a refusal before any output, so no command runs twice.
                 if (e.status == 401 && stale == null) { stale = token; guess = null }
                 else if (e.status == 400 && reasoning && e.param.startsWith("reasoning")) { plain += model; guess = null }
-                else if (marking && e.status == 400 && ("prompt_cache" in e.param || e.param.isEmpty())) {
+                else if (updating && reasoning && ResponsesApi.refusedUpdate(e, body) != false) {
+                    updating = false
+                    if (e.param.isEmpty()) guess = fixed else { named += fixed; guess = null }
+                } else if (marking && e.status == 400 && ("prompt_cache" in e.param || e.param.isEmpty())) {
                     marking = false
                     if (e.param.isEmpty()) guess = markless else { named += markless; guess = null }
                 } else if (searching && WebSearch.refused(e)) {
@@ -81,6 +88,7 @@ internal class ChatGptPlan(
         fun signedOut() {
             noSearch.clear()
             noMarks.clear()
+            ResponsesApi.fixedEffort.clear()
         }
 
         private val JSON = "application/json".toMediaType()
