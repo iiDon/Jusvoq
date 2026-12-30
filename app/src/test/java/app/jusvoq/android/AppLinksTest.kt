@@ -185,4 +185,18 @@ class AppLinksTest {
         }
         assertNull(AppLinks.said("opened YouTube"))
     }
+
+    @Test fun resultsAreOnlyClaimedWhenTheirWordsAreOnThePage() {
+        for ((words, page) in listOf("pizza near me" to "Pizza Hut\nOpen now", "restaurant" to "12 restaurants", "مطاعم الرياض" to "أفضل المطاعم",
+            "المطار" to "طريق مطار الملك", "سورة الكهف" to "سوره الكهف كامله", "a b" to "plan b", "قهوة" to "والقهوة المختصة")) assertTrue(words, AppLinks.shows(words, page))
+        for ((words, page) in listOf("pizza" to "Make it your map\nSkip", "spotify" to "Sign in to find the latest apps", "how to fix the tap" to "Here is how to use the app",
+            "pizza" to "https://www.google.com/search?q=pizza", "pizza" to "google.com/search?q=pizza&c=1", "art" to "Start", "مطعم في جدة" to "سجل الدخول في التطبيق", "pizza" to ""))
+            assertFalse("$words / $page", AppLinks.shows(words, page))
+        for (what in listOf(AppLinks.RESULTS, AppLinks.DIRECTIONS)) {
+            val receipt = AppLinks.unseen("Maps", what)
+            assertTrue(receipt, AppLinks.unseen(receipt))
+            assertTrue(AppLinks.said(receipt)!!.en.contains("can't see the $what yet"))
+        }
+        assertFalse(AppLinks.unseen(AppLinks.results("Maps")) || AppLinks.unseen(AppLinks.directions("Maps")))
+    }
 }

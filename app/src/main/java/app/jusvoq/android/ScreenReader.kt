@@ -1,17 +1,56 @@
 package app.jusvoq.android
 
 import android.graphics.Rect
+import android.os.Build
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction
 import android.view.accessibility.AccessibilityWindowInfo
 
-class Element(val id: Int, val node: AccessibilityNodeInfo, val label: String, val box: Rect, val line: String)
+/**
+ * [label]: its own words, the way everything on the screen is looked up. [name]: without any, what its row or label calls it, and
+ * [about] all that this row says. [control]: a switch or slider, so [name] says what it changes. [shared]: the row can be pressed too.
+ */
+class Element(
+    val id: Int, val node: AccessibilityNodeInfo, val label: String, val box: Rect, val line: String,
+    val name: String = "", private val about: String = "", val control: Boolean = false, val shared: Boolean = false,
+    private val hint: String = "",
+    /** False when its line would only repeat or decorate another one. */
+    val shown: Boolean = true,
+) {
+    /** What to call it in front of the user. */
+    val title get() = label.ifEmpty { name }.ifEmpty { hint }
+
+    val names get() = names(label, name, about, control, hint)
+
+    internal val called get() = ScreenText.Called(label, if (control) name else "", shared, node.isClickable || node.isEditable, control)
+
+    fun at(box: Rect) = Element(id, node, label, box, line, name, about, control, shared, hint, shown)
+
+    /** [node] still is what this element was: the same words, or the same row around it. [strict]: the whole row. */
+    internal fun same(screenHeight: Int, strict: Boolean = false): Boolean {
+        if (ScreenReader.elementLabel(node) != label) return false
+        if (label.isNotEmpty() || name.isEmpty()) return true
+        val now = ScreenText.borrowed(NodeItem(node), screenHeight)
+        return now?.title == name && (!strict || now.about == about)
+    }
+
+    companion object {
+        /** Everything that can make an element sensitive. The first one is empty when nothing says what it does. */
+        internal fun names(label: String, name: String, about: String, control: Boolean, hint: String): List<String> = when {
+            label.isNotEmpty() -> listOf(label)
+            control && name.isNotEmpty() -> listOf(name, about)
+            else -> listOf("") + listOf(name, about, hint).filter { it.isNotEmpty() }
+        }
+    }
+}
 
 class Snapshot(
     app: String, elements: List<Element>, texts: String, val note: String,
     private val missingRoot: Boolean = false,
     /** Something here has no words, so the list alone does not show the whole screen. */
     private val gaps: Boolean = false,
+    /** The title of the page, when no line has it. */
+    private val page: String = "",
 ) {
     val app = app.ifBlank { "" }
     val elements = if (this.app.isEmpty()) emptyList() else elements
@@ -27,8 +66,9 @@ class Snapshot(
 
     fun describe(): String = buildString {
         append("app: ").append(app).append('\n')
+        if (page.isNotEmpty() && !hidden) append("page: ").append(page).append('\n')
         if (note.isNotEmpty()) append(note).append('\n')
-        elements.forEach { append(it.line).append('\n') }
+        elements.forEach { if (it.shown) append(it.line).append('\n') }
         if (gaps && !hidden && elements.isNotEmpty()) append(PictureRule.GAPS).append('\n')
         if (hidden) append("(Private or hidden screen. Ask the user to switch apps or unlock. Do not guess coordinates.)")
         else if (elements.isEmpty()) append("(no readable elements: use the picture and X Y; the user is asked to approve presses on hidden windows)\n")
@@ -50,8 +90,6 @@ class ScreenReader(private val service: PhoneControl) {
         override fun removeEldestEntry(eldest: Map.Entry<Pair<AccessibilityNodeInfo, String>, Int>) = size > 1500
     }
     private val recent = ArrayDeque<Snapshot>()
-    /** Whether [walk] met something large that only a picture can show. */
-    private var drawn = false
 
     private fun hidden(note: String, missingRoot: Boolean = false): Snapshot {
         recent.clear()
@@ -77,13 +115,11 @@ class ScreenReader(private val service: PhoneControl) {
         session.restrictedPackage?.let { return readSelected(it, session) }
         if (service.isLocked()) return hidden("Locked")
         val (w, h) = service.screenSize()
-        val out = ArrayList<Element>()
-        val texts = StringBuilder()
+        val page = ScreenText(w, h)
         var app = ""
         var keyboard = false
         val epoch = service.privateEpoch
         var active: ActiveWindowProof? = null
-        drawn = false
         val windows = service.windows
         for (win in windows) { // front to back
             if (win.type == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY) continue
@@ -115,8 +151,8 @@ class ScreenReader(private val service: PhoneControl) {
                 active = ActiveWindowProof(win.id, owner, epoch)
             }
             if (app.isEmpty() || win.isActive) app = owner
-            walk(root, false, w, h, out, texts, 0)
-            if (out.size >= MAX) break
+            page.add(NodeItem(root), if (win.isFocused) r.area() else null)
+            if (page.full) break
         }
         if (active != null) {
             val current = service.rootInActiveWindow
@@ -143,7 +179,7 @@ class ScreenReader(private val service: PhoneControl) {
             }
             return hidden(note, missingRoot = !keyboard)
         }
-        return remember(Snapshot(app, out, texts.toString(), note, gaps = gaps(out)), session, keep)
+        return remember(snapshot(app, page, note), session, keep)
     }
 
     // Window enumeration and ACTIVE_WINDOW_ID can straddle a transition. Never merge rows
@@ -158,15 +194,13 @@ class ScreenReader(private val service: PhoneControl) {
         if (root.isPassword) return hidden("")
         val proof = ActiveWindowProof(root.windowId, owner, epoch)
         val window = root.window ?: return missing
-        if (android.os.Build.VERSION.SDK_INT >= 37 && !window.refresh()) return missing
+        if (Build.VERSION.SDK_INT >= 37 && !window.refresh()) return missing
         if (!window.isActive || !window.isFocused || window.type != AccessibilityWindowInfo.TYPE_APPLICATION ||
             window.id != root.windowId || root.windowId < 0 || !root.isVisibleToUser ||
-            (android.os.Build.VERSION.SDK_INT >= 33 && window.displayId != android.view.Display.DEFAULT_DISPLAY)
+            (Build.VERSION.SDK_INT >= 33 && window.displayId != android.view.Display.DEFAULT_DISPLAY)
         ) return missing
-        val rows = ArrayList<Element>()
-        val texts = StringBuilder()
-        drawn = false
-        walk(root, false, w, h, rows, texts, 0)
+        val page = ScreenText(w, h)
+        page.add(NodeItem(root))
         val current = service.rootInActiveWindow
         if (current == null || !proof.matches(current.windowId, current.packageName?.toString(), service.privateEpoch) ||
             service.isLocked() || !Call.active || session !== Call.access
@@ -174,13 +208,21 @@ class ScreenReader(private val service: PhoneControl) {
         if (BuildConfig.DEBUG && CallService.traceRootMiss(session)) {
             android.util.Log.d("JusvoqRoot", "active_recovered")
         }
-        return remember(Snapshot(owner, rows, texts.toString(), "", gaps = gaps(rows)), session, keep)
+        return remember(snapshot(owner, page, ""), session, keep)
     }
 
-    private fun gaps(rows: List<Element>) = PictureRule.gaps(rows.map {
-        PictureRule.Part(it.label, it.node.isClickable && !it.node.isEditable && !it.node.isScrollable,
-            it.box.left, it.box.top, it.box.right, it.box.bottom)
-    }, drawn)
+    private fun snapshot(app: String, page: ScreenText, note: String): Snapshot {
+        val title = page.finish()
+        val elements = page.rows.map { row ->
+            val node = (row.node as NodeItem).node
+            val name = row.name?.title.orEmpty()
+            // A recycled row gives its switch another name, and so another number.
+            val id = ids.getOrPut(node to if (node.isEditable) "" else row.label.ifEmpty { name }) { nextId++ }
+            Element(id, node, row.label, row.node.area.rect(), page.line(id, row), name, row.name?.about.orEmpty(), row.control,
+                row.name?.shared == true, ScreenText.hintWords(row.hint), row.shown)
+        }
+        return Snapshot(app, elements, page.texts.toString(), note, gaps = page.gaps(), page = title)
+    }
 
     private fun remember(snap: Snapshot, session: SessionAccess, keep: Boolean): Snapshot {
         if (session.preview) ids.clear()
@@ -216,7 +258,7 @@ class ScreenReader(private val service: PhoneControl) {
                     rows.add(Element(index, node, label, box, "#$index " + label.replace('\n', ' ')))
                 }
                 for (i in 0 until node.childCount) {
-                    if (--budget < 0 || rows.size >= MAX) break
+                    if (--budget < 0 || rows.size >= ScreenText.MAX) break
                     val child = node.getChild(i) ?: continue
                     if (!visit(child, depth + 1)) return false
                 }
@@ -300,7 +342,7 @@ class ScreenReader(private val service: PhoneControl) {
             }
         }
         val scopes = windows.map { window ->
-            if (android.os.Build.VERSION.SDK_INT >= 33 && window.displayId != android.view.Display.DEFAULT_DISPLAY) return null
+            if (Build.VERSION.SDK_INT >= 33 && window.displayId != android.view.Display.DEFAULT_DISPLAY) return null
             val root = window.root ?: return null
             if (root.windowId != window.id) return null
             val box = Rect().also(window::getBoundsInScreen)
@@ -321,69 +363,7 @@ class ScreenReader(private val service: PhoneControl) {
         return service.rootInActiveWindow?.takeIf { it.windowId == id && it.packageName?.toString() == target }
     }
 
-
-    private fun walk(
-        n: AccessibilityNodeInfo, covered: Boolean, w: Int, h: Int,
-        out: MutableList<Element>, texts: StringBuilder, depth: Int,
-    ) {
-        if (out.size >= MAX || depth > 60 || !n.isVisibleToUser) return
-        val actionable = n.isClickable || n.isEditable || n.isCheckable || n.isLongClickable
-        val own = ownLabel(n)
-        if (own.isNotEmpty() && texts.length < 6000) texts.append(own).append('\n')
-        if (!drawn) {
-            val part = Rect().also(n::getBoundsInScreen)
-            if (part.intersect(0, 0, w, h)) drawn = PictureRule.drawn(n.className?.toString().orEmpty(), own,
-                n.isImportantForAccessibility && n.childCount == 0 && !n.isScrollable, part.width().toFloat() * part.height() / (w.toFloat() * h))
-        }
-        // Text inside a clickable row is already part of that row's label.
-        // A slider is rarely clickable or named itself, and nothing else would list it.
-        if (actionable || n.isScrollable || isSlider(n) || (own.isNotEmpty() && !covered)) {
-            val box = Rect().also(n::getBoundsInScreen)
-            val inside = box.centerX() in 0 until w && box.centerY() in 0 until h
-            if (!box.isEmpty && inside) {
-                val label = elementLabel(n, own)
-                val id = ids.getOrPut(n to if (n.isEditable) "" else label) { nextId++ }
-                out += Element(id, n, label, box, line(id, n, label, box, w, h))
-            }
-        }
-        // Chrome makes a whole page clickable. Only a row's label can hold all the text inside it.
-        val row = n.isClickable && Rect().also(n::getBoundsInScreen).let { it.width().toLong() * it.height() * 2 < w.toLong() * h }
-        for (i in 0 until n.childCount) {
-            if (out.size >= MAX) break
-            n.getChild(i)?.let { walk(it, covered || row, w, h, out, texts, depth + 1) }
-        }
-    }
-
-    private fun line(id: Int, n: AccessibilityNodeInfo, label: String, b: Rect, w: Int, h: Int): String {
-        val kind = when {
-            n.isPassword -> "password-field"
-            n.isEditable -> "field"
-            isSlider(n) -> "slider"
-            n.isCheckable -> "switch"
-            n.isClickable -> "button"
-            n.isScrollable -> if (sideways(n)) "sideways-list" else "list"
-            else -> "text"
-        }
-        val state = buildString {
-            @Suppress("DEPRECATION")
-            if (n.isCheckable) append(if (n.isChecked) " on" else " off")
-            if (n.isSelected) append(" selected")
-            if (n.isFocused && n.isEditable) append(" focused")
-            if (!n.isEnabled) append(" disabled")
-            if (isSlider(n)) n.rangeInfo?.let { append(" ${NativeActions.percent(it.current, it.min, it.max)}%") }
-            if (n.isEnabled && !n.isPassword) append(NativeActions.describe(actions(n)))
-        }
-        val text = (if (kind == "slider") sliderName(n) else label).replace('\n', ' ').take(140)
-        // A list rarely has a name of its own: its first items tell which one it is.
-        val inside = if (kind != "sideways-list") "" else (0 until minOf(n.childCount, 6)).asSequence().mapNotNull { n.getChild(it) }
-            .map { fullLabel(it).substringBefore(" · ").take(24) }.filter { it.isNotEmpty() }.take(3)
-            .joinToString(", ").let { if (it.isEmpty()) "" else " with: $it ..." }
-        return "#$id $kind \"$text\"$state$inside (${b.centerX() * 1000 / w} ${b.centerY() * 1000 / h})"
-    }
-
     companion object {
-        private const val MAX = 130
-
         /** A row that moves left and right (stories, chips, carousels, pages). */
         fun sideways(n: AccessibilityNodeInfo): Boolean {
             val can = n.actionList.map { it.id }
@@ -407,46 +387,70 @@ class ScreenReader(private val service: PhoneControl) {
         fun isSlider(n: AccessibilityNodeInfo) =
             n.rangeInfo != null && !n.isPassword && lists(n, android.R.id.accessibilityActionSetProgress)
 
-        /**
-         * A slider without words of its own goes by its label, or by the words around it. Only shown and checked, never
-         * used as its label: then a search for those words would match both the text and the slider.
-         */
-        @Suppress("DEPRECATION") // its replacement needs a newer Android than ours
-        fun sliderName(n: AccessibilityNodeInfo): String = elementLabel(n).ifEmpty { null }
-            ?: n.labeledBy?.let(::ownLabel)?.ifEmpty { null }
-                ?: generateSequence(n.parent) { it.parent }.take(2).map { fullLabel(it) }.firstOrNull { it.isNotEmpty() }?.take(140).orEmpty()
+        fun ownLabel(n: AccessibilityNodeInfo): String = ScreenText.own(
+            n.text?.toString()?.trim().orEmpty(), n.contentDescription?.toString()?.trim().orEmpty(), n.hintText?.toString()?.trim().orEmpty(), n.isPassword)
 
-        fun ownLabel(n: AccessibilityNodeInfo): String {
-            if (n.isPassword) return n.hintText?.toString() ?: "password"
-            val text = n.text?.toString()?.trim().orEmpty()
-            val desc = n.contentDescription?.toString()?.trim().orEmpty()
-            return when {
-                text.isNotEmpty() && desc.isNotEmpty() && !desc.contains(text) -> "$desc: $text"
-                desc.isNotEmpty() -> desc
-                text.isNotEmpty() -> text
-                else -> n.hintText?.toString()?.trim().orEmpty()
-            }
-        }
+        fun elementLabel(node: AccessibilityNodeInfo): String = ScreenText.label(NodeItem(node))
 
-        fun elementLabel(node: AccessibilityNodeInfo, own: String = ownLabel(node)): String =
-            if (node.isClickable || node.isLongClickable) fullLabel(node, own) else own
-
-        fun fullLabel(n: AccessibilityNodeInfo, own: String = ownLabel(n)): String {
-            if (n.childCount == 0) return own
-            val parts = LinkedHashSet<String>()
-            var length = 0
-            fun add(x: AccessibilityNodeInfo, depth: Int, label: String) {
-                if (label.isNotEmpty() && parts.add(label)) length += label.length
-                if (depth == 8) return
-                for (i in 0 until x.childCount) {
-                    // Keep the complete part that crossed the limit, but fetch no more children.
-                    if (length > 140) break
-                    val c = x.getChild(i) ?: continue
-                    if (c.isVisibleToUser && !c.isClickable) add(c, depth + 1, ownLabel(c))
-                }
-            }
-            add(n, 0, own)
-            return parts.joinToString(" · ")
-        }
+        fun fullLabel(n: AccessibilityNodeInfo): String = ScreenText.full(NodeItem(n))
     }
+}
+
+private fun Rect.area() = Area(left, top, right, bottom)
+private fun Area.rect() = Rect(left, top, right, bottom)
+
+/** A node of Android's tree for [ScreenText]. Two of them are equal when Android says that it is the same node. */
+internal class NodeItem(val node: AccessibilityNodeInfo, up: NodeItem? = null) : UiNode {
+    private fun <T> once(read: () -> T) = lazy(LazyThreadSafetyMode.NONE, read)
+    private fun CharSequence?.words() = this?.toString()?.trim().orEmpty()
+
+    override val parent: UiNode? by once { up ?: node.parent?.let { NodeItem(it) } }
+    override val count = node.childCount
+    private val held = arrayOfNulls<NodeItem>(count)
+    override fun child(i: Int): UiNode? = held[i] ?: node.getChild(i)?.let { NodeItem(it, this) }?.also { held[i] = it }
+    override val area by once { Rect().also(node::getBoundsInScreen).area() }
+    override val kind get() = node.className?.toString().orEmpty()
+    override val visible get() = node.isVisibleToUser
+    override val clickable get() = node.isClickable
+    override val longClickable get() = node.isLongClickable
+    override val checkable get() = node.isCheckable
+    @Suppress("DEPRECATION") // its replacement needs a newer Android than ours
+    override val checked get() = node.isChecked
+    override val partly get() = Build.VERSION.SDK_INT >= 36 && node.checked == AccessibilityNodeInfo.CHECKED_STATE_PARTIAL
+    override val editable get() = node.isEditable
+    override val scrollable get() = node.isScrollable
+    override val enabled get() = node.isEnabled
+    override val selected get() = node.isSelected
+    override val focused get() = node.isFocused
+    override val password get() = node.isPassword
+    override val heading get() = node.isHeading
+    override val important get() = node.isImportantForAccessibility
+    override val text by once { node.text.words() }
+    override val desc by once { node.contentDescription.words() }
+    override val hint by once { node.hintText.words() }
+    override val showsHint get() = node.isShowingHintText
+    override val state get() = node.stateDescription.words()
+    override val tooltip get() = node.tooltipText.words()
+    override val error get() = node.error.words()
+    override val pane get() = node.paneTitle.words()
+    override val viewId get() = node.viewIdResourceName.orEmpty()
+    override val expanded get() = if (Build.VERSION.SDK_INT < 36) null else when (node.expandedState) {
+        AccessibilityNodeInfo.EXPANDED_STATE_COLLAPSED -> false
+        AccessibilityNodeInfo.EXPANDED_STATE_FULL, AccessibilityNodeInfo.EXPANDED_STATE_PARTIAL -> true
+        else -> null
+    }
+    override val percent by once { if (ScreenReader.isSlider(node)) node.rangeInfo?.let { NativeActions.percent(it.current, it.min, it.max) } else null }
+    @Suppress("DEPRECATION") // likewise
+    override val labeledBy get() = node.labeledBy?.takeIf(::near)?.let { NodeItem(it) }
+    override val labelFor by once { node.labelFor?.let { NodeItem(it) } }
+    /** Only words of the same window count as a label. */
+    private fun near(other: AccessibilityNodeInfo) = other.windowId == node.windowId && other.packageName == node.packageName
+    override val actions get() = ScreenReader.actions(node)
+    override val sideways by once { ScreenReader.sideways(node) }
+    override val collection get() = node.collectionInfo != null
+    override val total get() = node.collectionInfo?.let { if (sideways) it.columnCount else it.rowCount } ?: 0
+    override val position get() = node.collectionItemInfo?.let { if ((parent as? NodeItem)?.sideways == true) it.columnIndex else it.rowIndex }?.takeIf { it >= 0 }
+
+    override fun equals(other: Any?) = other is NodeItem && other.node == node
+    override fun hashCode() = node.hashCode()
 }

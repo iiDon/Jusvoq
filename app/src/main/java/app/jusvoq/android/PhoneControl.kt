@@ -227,8 +227,9 @@ class PhoneControl : AccessibilityService() {
             reader.element(id)?.let { e ->
                 val shown = reader.read().elements
                 ReplySteps.Seen(
-                    activeWindow = e.node.windowId == rootInActiveWindow?.windowId, label = e.label,
-                    editable = e.node.isEditable, sameLabel = shown.count { it.label == e.label && it.node.isClickable == e.node.isClickable },
+                    activeWindow = e.node.windowId == rootInActiveWindow?.windowId, label = if (e.control) e.title else e.label,
+                    editable = e.node.isEditable,
+                    sameLabel = shown.count { it.label == e.label && it.name == e.name && it.node.isClickable == e.node.isClickable },
                 )
             }
         }?.let { throw ActionFailed(it) }
@@ -422,7 +423,7 @@ class PhoneControl : AccessibilityService() {
                 val screen = reader.read()
                 if (screen.hidden || screen.elements.any {
                         it.box.contains(a.x.toInt(), a.y.toInt()) &&
-                            (Rules.isSend(it.label) || Rules.needsConfirm(it.label, screen.texts))
+                            Rules.ask(it.names, screen.texts) != Rules.Ask.NOTHING
                     }) throw ActionFailed("Cannot drag an unidentified or sensitive control.")
                 val baseline = lastChange
                 gesture(a.x.toInt(), a.y.toInt(), z.x.toInt(), z.y.toInt(), 450)
@@ -729,7 +730,7 @@ class PhoneControl : AccessibilityService() {
             val intent = accepted(ask, app) ?: continue
             val label = labelOf(app) ?: continue
             openIn(app, label, intent)
-            return if (ask.plays) AppLinks.asked(label) else AppLinks.results(label)
+            return if (ask.plays) AppLinks.asked(label) else if (shows(app, words)) AppLinks.results(label) else AppLinks.unseen(label, AppLinks.RESULTS)
         }
         throw ActionFailed("${labelOf(target) ?: name} ${AppLinks.NO_SEARCH}")
     }
@@ -738,7 +739,7 @@ class PhoneControl : AccessibilityService() {
         val label = labelOf(AppLinks.MAPS) ?: throw ActionFailed("Google Maps ${AppLinks.NOT_INSTALLED}")
         val intent = accepted(AppLinks.route(place, by), AppLinks.MAPS) ?: throw ActionFailed("$label ${AppLinks.NO_SEARCH}")
         openIn(AppLinks.MAPS, label, intent)
-        return AppLinks.directions(label)
+        return if (shows(AppLinks.MAPS, place)) AppLinks.directions(label) else AppLinks.unseen(label, AppLinks.DIRECTIONS)
     }
 
     /** Like a launch: a first start can ask for notifications, so the next action waits for that prompt. */
@@ -763,6 +764,18 @@ class PhoneControl : AccessibilityService() {
         if (isController(rootInActiveWindow?.packageName)) throw PromptStop(PROMPT_PENDING)
         if (rootInActiveWindow?.packageName != app) throw ActionFailed("$label ${AppLinks.NOT_IN_FRONT}. Inspect the screen")
         if (inFront && lastChange == baseline) throw ActionFailed("$label ${AppLinks.UNCHANGED}. Inspect the screen")
+    }
+
+    /** Is any of [words] on the app's page? A welcome or sign-in page never has one, and results need a moment to load. */
+    private suspend fun shows(app: String, words: String): Boolean {
+        val end = SystemClock.uptimeMillis() + RESULTS_MS
+        while (true) {
+            val page = reader.read().elements.filter { it.node.packageName == app }.joinToString("\n") { it.label }
+            if (AppLinks.shows(words, page)) return true
+            if (isController(rootInActiveWindow?.packageName)) throw PromptStop(PROMPT_PENDING)
+            if (SystemClock.uptimeMillis() >= end || rootInActiveWindow?.packageName != app) return false
+            delay(150)
+        }
     }
 
     /** Gives a number to one app and waits until that app is in front. No message here may hold the number. */
@@ -796,7 +809,8 @@ class PhoneControl : AccessibilityService() {
             if (!e.node.isEditable && e.label.isNotEmpty() && now != e.label && ScreenReader.ownLabel(e.node) != e.label) {
                 throw ActionFailed("element #${t.id} changed to \"${now.take(60)}\"")
             }
-            Element(e.id, e.node, e.label, Rect().also(e.node::getBoundsInScreen), e.line)
+            if (!e.node.isEditable && e.label.isEmpty() && e.name.isNotEmpty() && !e.same(screenSize().second)) throw ActionFailed("element #${t.id} is not \"${e.name.take(60)}\" any more: look at the new screen")
+            e.at(Rect().also(e.node::getBoundsInScreen))
         }
     }
 
@@ -808,7 +822,7 @@ class PhoneControl : AccessibilityService() {
             // The words often belong to a text beside the slider.
             val screen = reader.read()
             val sliders = screen.elements.filter { ScreenReader.isSlider(it.node) }
-            val i = Rules.pick(t.text, sliders.map { ScreenReader.sliderName(it.node) }) ?: throw ActionFailed("several sliders match \"${t.text}\": use #N")
+            val i = Rules.pick(t.text, sliders.map { it.label.ifEmpty { it.name } }) ?: throw ActionFailed("several sliders match \"${t.text}\": use #N")
             if (i >= 0) return sliders[i] to screen
         }
         return named(t.text)
@@ -820,13 +834,9 @@ class PhoneControl : AccessibilityService() {
             // The previous screen may still be showing, so give a better match time to appear.
             val loose = SystemClock.uptimeMillis() - start > 1500
             val screen = reader.read()
-            val all = screen.elements
-            // Prefer things that can be pressed over plain text with the same words.
-            for (group in listOf(all.filter { it.node.isClickable || it.node.isEditable }, all)) {
-                val i = Rules.pick(target, group.map { it.label }, loose)
-                    ?: throw ActionFailed("several elements match \"$target\": use #N")
-                if (i >= 0) return group[i] to screen
-            }
+            val i = ScreenText.meant(target, screen.elements.map { it.called }, loose)
+                ?: throw ActionFailed("several elements match \"$target\": use #N")
+            if (i >= 0) return screen.elements[i] to screen
             if (SystemClock.uptimeMillis() - start > 3000) throw ActionFailed("\"$target\" is not on screen")
             delay(150)
         }
@@ -843,12 +853,13 @@ class PhoneControl : AccessibilityService() {
         overlay.point(x, y)
         val screen = found?.second ?: reader.read()
         // For X Y presses, the smallest element under the point tells us what it is.
-        val under = e ?: screen.elements.filter { it.box.contains(x, y) && it.label.isNotEmpty() && !it.node.isScrollable }
+        val under = e ?: screen.elements.filter { it.box.contains(x, y) && (it.label.isNotEmpty() || it.control && it.name.isNotEmpty()) && !it.node.isScrollable }
             .minByOrNull { it.box.width().toLong() * it.box.height() }
         val label = under?.label.orEmpty()
         val window = under?.node?.windowId ?: rootInActiveWindow?.windowId
-        val said = local("Press \"${label.take(80)}\"", "الضغط على \"${label.take(80)}\"")
-        val confirmed = approve(said, listOf(label), screen, x, y, confirmRisky)
+        val title = under?.title.orEmpty()
+        val said = local("Press \"${title.take(80)}\"", "الضغط على \"${title.take(80)}\"")
+        val confirmed = approve(said, under?.names ?: listOf(""), screen, x, y, confirmRisky)
         if (under != null && !validPress(under, window, x, y, confirmed)) {
             // A settings subtitle may load between lookup and action. Resolve the unique
             // name once more, in the same window, and repeat every safety check.
@@ -882,7 +893,7 @@ class PhoneControl : AccessibilityService() {
             gesture(x, y, x, y, if (long) 650 else 60)
         }
         settle(baseline = baseline)
-        return if (label.isEmpty()) "pressed" else "pressed \"${label.take(60)}\""
+        return if (title.isEmpty()) "pressed" else "pressed \"${title.take(60)}\""
     }
 
     private fun validPress(item: Element, window: Int?, x: Int, y: Int, confirmed: Boolean): Boolean {
@@ -897,7 +908,7 @@ class PhoneControl : AccessibilityService() {
             !node.isEnabled -> "disabled"
             bounds?.contains(x, y) != true -> "moved"
             confirmed && bounds != item.box -> "resized"
-            item.label != ScreenReader.elementLabel(node) -> "changed"
+            !item.same(screenSize().second, strict = confirmed) -> "changed"
             else -> "valid"
         }
         // Diagnostic metadata only for the inert test application.
@@ -1015,7 +1026,7 @@ class PhoneControl : AccessibilityService() {
     private suspend fun own(c: Command, confirmRisky: Boolean): String {
         val (e, screen) = target(c)
         val node = e.node
-        val full = if (c.verb == "set") ScreenReader.sliderName(node) else e.label
+        val full = e.title
         val name = full.take(60)
         val x = e.box.centerX()
         val y = e.box.centerY()
@@ -1026,13 +1037,13 @@ class PhoneControl : AccessibilityService() {
             slider -> local("Set \"${full.take(80)}\" to ${c.text}%", "ضبط \"${full.take(80)}\" على ${c.text}%")
             else -> local("\"${action.label.take(80)}\" on \"${full.take(80)}\"", "\"${action.label.take(80)}\" على \"${full.take(80)}\"")
         }
-        val names = if (slider) listOf(full) else listOf(e.label, action.label, c.text)
+        val names = if (slider) e.names else e.names + listOf(action.label, c.text)
         val confirmed = approve(said, names, screen, x, y, confirmRisky)
         if (!validPress(e, node.windowId, x, y, confirmed)) {
             throw ActionFailed(if (confirmed) "Confirmed target changed. Cancelled. Do not retry." else "The element changed. Inspect it again.")
         }
         // The check above refreshed the element. What it offers now must still be what was approved.
-        if (actionFor(c, node) != action || slider && ScreenReader.sliderName(node) != full) throw ActionFailed("The element's actions changed. Inspect it again.")
+        if (actionFor(c, node) != action) throw ActionFailed("The element's actions changed. Inspect it again.")
         val range = node.rangeInfo
         val from = range?.current
         val args = if (range == null || !slider) null else Bundle().apply {
@@ -1353,6 +1364,8 @@ class PhoneControl : AccessibilityService() {
         private const val SCROLL_QUIET = 180L
         /** How long a requested Settings page may leave the previous app in front. Used only while it does. */
         private const val ARRIVAL_MS = 3_000L
+        /** How long results or a route may take to show one of the words asked for. */
+        private const val RESULTS_MS = 1_800L
         internal const val LOCKED = "Ask the user to unlock the phone."
         internal const val CLOCK_REFUSED = "the clock app does not accept this: set it by hand in the Clock app"
         internal const val PROMPT_START = "Permission request pending."
