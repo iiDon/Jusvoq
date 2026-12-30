@@ -152,6 +152,29 @@ From GPT-6.2 on, OpenAI also drops the model's earlier reasoning when something 
 
 Run it with `./gradlew testDebugUnitTest --tests '*RequestPrefixBenchmark' -i`. `RequestPrefixTest` fails if a step stops reusing everything before its picture.
 
+## One open connection on the ChatGPT plan
+
+A chat on the plan opens one WebSocket to the Responses API when the call starts and closes it at the end. Later steps name the last response and send only what is new, as OpenAI's [WebSocket guide](https://developers.openai.com/api/docs/guides/websocket-mode) describes. OpenAI reports up to about 40% faster runs with 20 or more tool calls. **The plan's pages do not promise that this route is open to an app**, so HTTP stays the fallback for every request:
+
+- Nobody waits for the connection. A request that finds none ready, or finds it busy, uses HTTP.
+- A problem before any output sends the same request over HTTP at once. If no event arrives, that is after 8 seconds. After output nothing is repeated.
+- A refused route is not tried again until the app closes. Two unanswered requests in a row give it a 10 minute rest.
+- A step leaves something out only when model, tools, effort, rules and every earlier item are the same. Otherwise it is sent in full. A picture sent earlier stays in the server's context, so after two old ones the next step starts over.
+- The API has no event that cancels a response, so stopping one ends the connection and opens a new one. It is also renewed after 55 minutes and with a new token, and closed at sign-out.
+- Private sessions, long tasks and the yes/no judge stay on HTTP.
+- There is no warm-up with `generate: false`, because the documentation does not say whether it counts toward the plan's limits.
+
+`PlanSocketBenchmark`, one task of six steps with `gpt-6.1-terra` against a local fake server:
+
+| Step | Text only, HTTP | Text only, WebSocket | With pictures, HTTP | With pictures, WebSocket |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 16.4 kB, 2.1 ms | 16.4 kB, 1.7 ms | 116.7 kB, 5.2 ms | 116.7 kB, 7.6 ms |
+| 2 | 18.8 kB, 1.7 ms | 6.2 kB, 1.1 ms | 119.3 kB, 5.0 ms | 106.5 kB, 6.6 ms |
+| 4 | 23.8 kB, 1.9 ms | 6.2 kB, 1.3 ms | 124.6 kB, 5.5 ms | 124.6 kB, 7.6 ms (starts over) |
+| 6 | 28.7 kB, 2.2 ms | 6.2 kB, 1.5 ms | 129.9 kB, 5.8 ms | 106.5 kB, 7.2 ms |
+
+Bytes are counted before compression. Local time is the median of 10 runs on a PC without encryption. With a picture the WebSocket costs about 2 ms more. **Provider time was not measured**, so this does not show that a step is faster for the user. **Speed of the last request** names the transport that answered.
+
 ## The end of a sentence
 
 The wait starts at the last spoken word, not at the final transcript. With our own microphone (Android 13 and later, when the speech service reads our sound) the app decides when the sound ends. `SentenceEnd` picks the silence from the partial words:

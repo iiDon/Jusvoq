@@ -33,6 +33,8 @@ internal data class RequestNumbers(
     val input: Int? = null,
     val cached: Int? = null,
     val output: Int? = null,
+    /** Model steps answered over the open connection. Null when the provider has no such connection. */
+    val socketSteps: Int? = null,
 ) {
     /** Until the user could notice a result: the first finished action or the first sound of a reply, else the answer. */
     val total: Long? get() = listOfNotNull(actionDone, replyHeard).minOrNull() ?: answered
@@ -51,8 +53,15 @@ internal class ModelClock(private val now: () -> Long) : AbstractCoroutineContex
     @Volatile var usage: TokenUsage? = null
         private set
 
+    /** The request that was answered went over the open connection. Null when the transport did not say. */
+    @Volatile var socket: Boolean? = null
+        private set
+
     /** Again for a repeated request: only the one that was answered counts. */
-    fun sent() { if (first == null) sent = now() }
+    fun sent(socket: Boolean? = null) {
+        if (first == null) sent = now()
+        if (socket != null) this.socket = socket
+    }
 
     /** [type] of one streamed event. */
     fun event(type: String) {
@@ -91,6 +100,7 @@ internal class RequestTiming(private val now: () -> Long, sound: VoiceGate.Sound
             answered = if (first) since(clock.answered) else it.answered,
             modelSteps = it.modelSteps + 1,
             input = sum(it.input, used?.input), cached = sum(it.cached, used?.cached), output = sum(it.output, used?.output),
+            socketSteps = sum(it.socketSteps, clock.socket?.let { over -> if (over) 1 else 0 }),
         )
     }
 
@@ -152,7 +162,16 @@ internal object RequestTimesText {
             part(model ?: "Model", model ?: "النموذج", asked, n.answered?.let { maxOf(it, n.finalWords) }, english),
             part("Action", "التنفيذ", n.actionStart, n.actionDone, english),
             part("Starting the voice", "بدء الصوت", n.replyStart, n.replyHeard, english),
+            transport(n),
         )
+    }
+
+    /** How the plan's model steps travelled: "HTTP", "WebSocket", or "WebSocket 3/4" when some went over HTTP. */
+    private fun transport(n: RequestNumbers): String? = when (n.socketSteps.takeIf { n.plan }) {
+        null -> null
+        0 -> "HTTP"
+        n.modelSteps -> "WebSocket"
+        else -> "WebSocket ${n.socketSteps}/${n.modelSteps}"
     }
 
     fun route(n: RequestNumbers, english: Boolean) = when (n.route) {

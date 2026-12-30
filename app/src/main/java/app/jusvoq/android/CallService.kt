@@ -50,6 +50,7 @@ class CallService : Service() {
     private lateinit var access: SessionAccess
     private var controlFixture = false
     private lateinit var agent: Agent
+    private var brain: Brain? = null
     private var audio: CallAudio? = null
     private var chat: Chat? = null // set when the agent answers in writing
     private lateinit var memory: Memory
@@ -95,7 +96,7 @@ class CallService : Service() {
         controlFixture = test == CONTROL_FIXTURE && !prefs.guide && !access.readOnly
         Call.access = access
         memory = Memory(this, transient = access.readOnly || speechFixture || earlyFixture)
-        val brain = Brain(http, prefs, rest, ::trace)
+        val brain = Brain(http, prefs, rest, ::trace).also { this.brain = it }
         agent = Agent(this, prefs, brain, scope, memory, ::tell, ::rest)
         PhoneControl.instance?.judgeRisk = agent::risky
         running = this
@@ -133,6 +134,7 @@ class CallService : Service() {
             }
             if (!access.readOnly) {
                 warmConnection(http, if (systemInput) prefs.endpoint else Brain.URL)
+                brain.connect(scope)
                 scope.launch { agent.warm() }
             }
             speech?.start(listen = systemInput, read = !prefs.quiet && !prefs.silent)
@@ -563,6 +565,7 @@ class CallService : Service() {
         if (chat == null && ::memory.isInitialized && !access.readOnly) memory.add(Call.state.value.lines.takeLast(20))
         Call.update { CallState(controlReady = it.controlReady, error = error) }
         scope.cancel()
+        brain?.close()
         socket?.close(1000, null)
         socket = null
         running = null

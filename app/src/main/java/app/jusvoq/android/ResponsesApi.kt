@@ -204,6 +204,9 @@ internal object ResponsesApi {
         return JSONObject().put("role", "model").put("parts", parts).put(REPLAY, JSONArray(items.map(::replay)))
     }
 
+    /** The items the next request repeats for [reply]. */
+    fun replayed(reply: JSONObject): List<JSONObject> = reply.optJSONArray(REPLAY)?.objects().orEmpty()
+
     /** The pages cited by the part of [reply] that the user sees. */
     fun sources(reply: JSONObject): List<Source> {
         val messages = reply.optJSONArray(REPLAY)?.objects().orEmpty().filter { it.optString("type") == "message" }
@@ -365,7 +368,7 @@ internal suspend fun responsesStream(
     var answered = false
     val clock = coroutineContext[ModelClock]
     try {
-        clock?.sent()
+        clock?.sent(socket = false)
         call.execute().use { response ->
             answered = true
             if (!response.isSuccessful) throw refused(response)
