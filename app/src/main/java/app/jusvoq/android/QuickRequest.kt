@@ -50,7 +50,7 @@ internal object QuickRequest {
         return text.take(cue.range.first).trimEnd(' ', '.', '…', ',', '،', '—', '-')
     }
 
-    class Match private constructor(private val key: String, private val apps: AppNames) {
+    class Match private constructor(private val key: String, private val apps: AppNames, private val raw: String) {
         private val stem get() = key.trimEnd('.', '…').trimEnd()
         val stop get() = stem in stops
         val unfinished: Boolean get() {
@@ -64,7 +64,7 @@ internal object QuickRequest {
         }
         private fun acts(text: String) = commandFor(text, apps) != null || ContactRequest.from(text) != null
         val repeat get() = key in repeats
-        val command get() = commandFor(key, apps)
+        val command get() = commandFor(key, apps, raw)
         /** A person to call or a chat to open. The contacts are read later, for the final words only. */
         val contact get() = ContactRequest.from(key)
         val question get() = PhoneQuestion.from(key)
@@ -73,7 +73,7 @@ internal object QuickRequest {
             beforeCue(stem.trimEnd(',', '،', ' '))?.let(PhoneQuestion::from) != null
 
         companion object {
-            fun from(text: String, apps: AppNames = AppNames.NONE) = Match(normalized(text), apps)
+            fun from(text: String, apps: AppNames = AppNames.NONE) = Match(normalized(text), apps, text)
         }
     }
 
@@ -90,7 +90,7 @@ internal object QuickRequest {
     fun command(text: String, guide: Boolean, apps: AppNames = AppNames.NONE): String? =
         if (guide) null else Match.from(text, apps).command
 
-    private fun commandFor(key: String, apps: AppNames): String? {
+    private fun commandFor(key: String, apps: AppNames, raw: String = key): String? {
         return when (key) {
             "scroll up", "page up", "مرر لفوق", "مرر للاعلى", "مرر فوق", "اطلع فوق", "اطلع لفوق" -> "scroll up"
             "scroll down", "page down", "مرر لتحت", "مرر للاسفل", "مرر تحت", "انزل تحت", "انزل لتحت" -> "scroll down"
@@ -99,6 +99,7 @@ internal object QuickRequest {
             "back", "go back", "ارجع", "رجوع", "ارجع ورا", "ارجع لورا", "ارجع للخلف" -> "press back"
             // A Settings page keeps its name even when an app has the same one.
             else -> direct[polite(key)] ?: settings(key) ?: app(key, apps) ?: NumberRequest.command(polite(key))
+                ?: LinkRequest.command(key, apps, raw)
         }
     }
 

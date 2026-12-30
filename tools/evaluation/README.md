@@ -57,7 +57,7 @@ python tools/evaluation/chat.py
 python tools/evaluation/chat.py --fake
 ~~~
 
-There are 98 chat cases: 74 from the Gemini Live set and 24 new ones for several steps, sending, transfers, web search and search privacy, with Saudi Arabic wording. Ten Gemini Live cases are left out. Seven test a reconnect, which a chat request does not have. For the other three the app's own rules ask for something else, and the plan output says what.
+There are 102 chat cases: 74 from the Gemini Live set and 28 new ones for several steps, one-step searches and directions, sending, transfers, web search and search privacy, with Saudi Arabic wording. Ten Gemini Live cases are left out. Seven test a reconnect, which a chat request does not have. For the other three the app's own rules ask for something else, and the plan output says what.
 
 ### Same request as the app
 
@@ -80,16 +80,16 @@ This sends paid requests. It needs `--live`, both limits and `OPENAI_API_KEY` in
 
 ~~~sh
 python tools/evaluation/chat.py --live --case navigation-ar --max-requests 8 --max-cost 0.10
-python tools/evaluation/chat.py --live --max-requests 784 --max-cost 3
+python tools/evaluation/chat.py --live --max-requests 816 --max-cost 3
 ~~~
 
 | Model | Likely cost, USD | At the request limit, USD |
 | --- | ---: | ---: |
-| `gpt-6.1-terra` | 1.41 | 8.20 |
-| `gpt-6.3-astra` | 10.66 | 60.54 |
-| `gpt-6-luna` | 0.22 | 1.47 |
+| `gpt-6.1-terra` | 1.49 | 8.57 |
+| `gpt-6.3-astra` | 11.30 | 63.53 |
+| `gpt-6-luna` | 0.23 | 1.50 |
 
-The estimate uses [OpenAI's prices](https://developers.openai.com/api/docs/pricing) read on 30 December 2026, 600 output tokens per reply, 8,000 tokens per search and no reuse from the prompt cache. Check the prices in `chat.py` before a run. The likely cost is for 164 requests. A case may use up to 8, so the request limit must cover 784. The run stops before the next request once `--max-cost` is spent. One reply can go over it, because the app sends no output limit and neither does this tool. Three failed requests in a row also stop the run. Nothing is retried.
+The estimate uses [OpenAI's prices](https://developers.openai.com/api/docs/pricing) read on 30 December 2026, 600 output tokens per reply, 8,000 tokens per search and no reuse from the prompt cache. Check the prices in `chat.py` before a run. The likely cost is for 172 requests. A case may use up to 8, so the request limit must cover 816. The run stops before the next request once `--max-cost` is spent. One reply can go over it, because the app sends no output limit and neither does this tool. Three failed requests in a row also stop the run. Nothing is retried.
 
 ### How a reply is scored
 

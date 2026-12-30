@@ -401,6 +401,8 @@ class PhoneControl : AccessibilityService() {
             "settings" -> openSettings(c.text)
             "open" -> openApp(c.text)
             "link" -> openUrl(c.text)
+            "search" -> openResults(c.with, c.text)
+            "route" -> openRoute(c.text, c.with)
             // ACTION_DIAL only fills in the number. The user presses the call button.
             "dial" -> handOver(Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", c.text, null)),
                 getSystemService(TelecomManager::class.java)?.defaultDialerPackage, "the dialer")
@@ -703,6 +705,64 @@ class PhoneControl : AccessibilityService() {
         while (SystemClock.uptimeMillis() < end && rootInActiveWindow?.packageName == before) delay(60)
         settle(baseline = baseline)
         return "opened link"
+    }
+
+    private fun labelOf(app: String) = try {
+        packageManager.getApplicationInfo(app, 0).loadLabel(packageManager).toString()
+    } catch (_: android.content.pm.PackageManager.NameNotFoundException) { null }
+
+    /** The app's own page for [ask], or null when it does not take one. Launcher apps are visible without another query. */
+    private fun accepted(ask: AppLinks.Ask, target: String): Intent? = ask.intent(target).takeIf { intent ->
+        packageManager.resolveActivity(intent, android.content.pm.PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo?.exported == true
+    }
+
+    /** Android answers with its own chooser when the user has not picked a browser. */
+    private fun browsers() = listOfNotNull(
+        packageManager.resolveActivity(Intent(Intent.ACTION_VIEW, "https://".toUri()).addCategory(Intent.CATEGORY_BROWSABLE),
+            android.content.pm.PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo?.packageName, "com.android.chrome",
+    ).filter { it != "android" }
+
+    private suspend fun openResults(name: String, words: String): String {
+        val target = AppLinks.app(name)?.takeIf { it == AppLinks.GOOGLE || labelOf(it) != null }
+            ?: resolveLaunch(name, launcherEntries(), { it.activityInfo.packageName }, { it.loadLabel(packageManager).toString() }) { false }.app
+        for (ask in AppLinks.search(target, words)) for (app in ask.app?.let(::listOf) ?: browsers()) {
+            val intent = accepted(ask, app) ?: continue
+            val label = labelOf(app) ?: continue
+            openIn(app, label, intent)
+            return if (ask.plays) AppLinks.asked(label) else AppLinks.results(label)
+        }
+        throw ActionFailed("${labelOf(target) ?: name} ${AppLinks.NO_SEARCH}")
+    }
+
+    private suspend fun openRoute(place: String, by: String): String {
+        val label = labelOf(AppLinks.MAPS) ?: throw ActionFailed("Google Maps ${AppLinks.NOT_INSTALLED}")
+        val intent = accepted(AppLinks.route(place, by), AppLinks.MAPS) ?: throw ActionFailed("$label ${AppLinks.NO_SEARCH}")
+        openIn(AppLinks.MAPS, label, intent)
+        return AppLinks.directions(label)
+    }
+
+    /** Like a launch: a first start can ask for notifications, so the next action waits for that prompt. */
+    private suspend fun openIn(app: String, label: String, intent: Intent) {
+        fun guard() {
+            launchedPrompt = if (app != packageName && notificationPending(app))
+                LaunchedPrompt(app, firstActionUntil(null, SystemClock.uptimeMillis()), false) else null
+        }
+        guard()
+        val inFront = rootInActiveWindow?.packageName == app
+        val baseline = lastChange
+        pulse()
+        try {
+            startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        } catch (_: RuntimeException) {
+            throw ActionFailed("$label ${AppLinks.NO_SEARCH}")
+        }
+        val end = SystemClock.uptimeMillis() + 5000
+        while (SystemClock.uptimeMillis() < end && rootInActiveWindow?.packageName != app && !isController(rootInActiveWindow?.packageName)) delay(60)
+        settle(baseline = baseline)
+        guard()
+        if (isController(rootInActiveWindow?.packageName)) throw PromptStop(PROMPT_PENDING)
+        if (rootInActiveWindow?.packageName != app) throw ActionFailed("$label ${AppLinks.NOT_IN_FRONT}. Inspect the screen")
+        if (inFront && lastChange == baseline) throw ActionFailed("$label ${AppLinks.UNCHANGED}. Inspect the screen")
     }
 
     /** Gives a number to one app and waits until that app is in front. No message here may hold the number. */

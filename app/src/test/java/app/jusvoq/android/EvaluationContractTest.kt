@@ -106,7 +106,7 @@ class EvaluationContractTest {
         val c = try { Lines.parse(line) } catch (_: BadLine) { return out.put("error", true) }
         out.put("verb", c.verb).put("acts", c.acts)
         c.ink?.let { return out.put("shape", it.shape).put("target", name(it.places.firstOrNull())) }
-        return out.put("target", name(c.target)).put("text", c.text).put("enter", c.enter)
+        return out.put("target", name(c.target)).put("text", c.text).put("enter", c.enter).put("with", c.with)
     }
 
     private fun contract(pages: Set<String>): JSONObject {
@@ -184,7 +184,9 @@ class EvaluationContractTest {
             "press back", "press HOME", "press nowhere", "open \"WhatsApp\"", "open Google Maps", "open", "settings wifi", "settings", "settings nowhere",
             "scroll down", "scroll", "scroll left #4", "scroll to @\"Dark theme\"", "scroll to", "scroll sideways", "alarm 07:30 \"Up\"", "alarm 25:00",
             "timer 60", "timer 0", "torch on", "torch", "volume 40%", "volume mute", "volume 101", "media next", "media loud", "set #3 40", "set 40",
-            "do #3 Archive", "do #3", "drag 1 2 3 4", "drag 1 2", "wait 300", "say \"hi\"", "link \"https://example.com\"", "dial 5", "refuse",
+            "do #3 Archive", "do #3", "drag 1 2 3 4", "drag 1 2", "wait 300", "say \"hi\"", "link \"https://example.com\"",
+            "search \"YouTube\" \"سورة الكهف\"", "search Google Maps \"a \\\"b\\\" \\n c\"", "search \"YouTube\"", "search \"YouTube\" \" \"", "search YouTube cats",
+            "route \"Riyadh Park\"", "route \"المطار\" walk", "route \"المطار\" fly", "route Jeddah", "dial 5", "refuse",
             "box #3 \"Here\"", "circle #3", "highlight #3", "arrow #3", "label #3", "step 1 #3", "clear", "card #3 \"text\"", "box",
         )
         val PICKS = listOf(

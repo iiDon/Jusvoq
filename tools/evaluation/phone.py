@@ -11,9 +11,9 @@ import re
 CONTRACT_FILE = Path(__file__).with_name("app_request.json")
 CONTRACT = json.loads(CONTRACT_FILE.read_text(encoding="utf-8")) if CONTRACT_FILE.exists() else {}
 
-Command = namedtuple("Command", "verb target text enter shape", defaults=(None, "", False, None))
+Command = namedtuple("Command", "verb target text enter shape with_", defaults=(None, "", False, None, ""))
 ACTING = {"settings", "open", "link", "click", "hold", "type", "press", "scroll", "drag", "alarm", "timer", "set", "do",
-          "torch", "volume", "media"}
+          "torch", "volume", "media", "search", "route"}
 KEYS = {"back", "home", "recents", "notifications", "quick_settings", "enter", "lock", "power_menu", "screenshot",
         "volume_up", "volume_down", "close_shade"}
 ALIASES = {"tap": "click", "long_press": "hold", "key": "press", "highlight": "box", "rect": "box", "point": "label",
@@ -91,6 +91,17 @@ def parse(raw):
         if words is None:
             words, q = " ".join(q), []
         command = Command(verb, text=words if verb == "done" else need(words.strip() and words))
+    elif verb in ("search", "route"):
+        def phrase():
+            words = _quoted(q)
+            words = " ".join(words.replace("\\", " ").split()) if words is not None else ""
+            return need(len(words) <= 200 and words)
+        app = _quoted(q) if verb == "search" else ""
+        if app is None:
+            app = " ".join(iter(lambda: q.pop(0) if q and q[0][0] != '"' else "", ""))
+        words = phrase()
+        need(verb == "route" or app.strip())
+        command = Command(verb, text=words, with_=app.strip() if verb == "search" else one_of(("drive", "walk")) if q else "")
     elif verb == "settings":
         command = Command(verb, text=one_of(CONTRACT["settings"]) if q else "home")
     elif verb in ("click", "hold"):
@@ -415,6 +426,12 @@ class Phone:
             home = self.case.pages.get("home", ())
             i = pick(c.text, [item.label for item in home])
             return self._go(home[i].to if i is not None and i >= 0 and home[i].to else f"App: {c.text}", f"opened {c.text}")
+        if c.verb in ("search", "route"):
+            app = norm(c.with_) if c.verb == "search" else "route"
+            for name, needed, page in self.case.links:
+                if re.fullmatch(name, app) and all(plain(w) in plain(c.text) for w in needed):
+                    return self._go(page, f"{c.with_ or 'Maps'} is in front, results opened")
+            return self._go(f"Results: {app}", f"{c.with_ or 'Maps'} is in front, results opened")
         if c.verb == "link":
             return self._go("Link", "opened the link")
         if c.verb == "scroll":

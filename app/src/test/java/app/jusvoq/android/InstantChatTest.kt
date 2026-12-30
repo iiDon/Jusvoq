@@ -24,7 +24,8 @@ class InstantChatTest {
         val memory = mutableListOf<Line>()
         val results = mutableMapOf<String, String>()
         var error: String? = null
-        override val appNames = AppNames(listOf("WhatsApp" to "com.whatsapp", "Telegram" to "org.telegram.messenger"))
+        override val appNames = AppNames(listOf("WhatsApp" to "com.whatsapp", "Telegram" to "org.telegram.messenger",
+            "YouTube" to AppLinks.YOUTUBE, "Maps" to AppLinks.MAPS))
         val chat = Chat(CoroutineScope(SupervisorJob() + time), this, this, ChatMemory { memory += it }, object : ChatSettings {
             override val guide = guide
             override val english = true
@@ -104,6 +105,29 @@ class InstantChatTest {
         assertTrue("torch off: blocked or unverified (${DeviceActions.TORCH_BUSY})" in rig.requests.single())
     }
 
+    @Test fun aSearchOrRouteRunsInOneStepAndSaysOnlyWhatIsOpen() {
+        val search = "search \"${AppLinks.YOUTUBE}\" \"سورة الكهف\""
+        for ((words, line, receipt, reply) in listOf(
+            listOf("ابحث في يوتيوب عن سورة الكهف", search, AppLinks.results("YouTube"), "Results are open in YouTube."),
+            listOf("شغل سورة الكهف في يوتيوب", search, AppLinks.results("YouTube"), "Results are open in YouTube."),
+            listOf("navigate to Riyadh Park", "route \"Riyadh Park\"", AppLinks.directions("Maps"), "Directions are open in Maps. Start when you're ready."),
+        )) {
+            val rig = Rig()
+            rig.results[line] = receipt
+            rig.chat.prepare(Any(), words)
+            rig.final(words)
+            assertEquals(words, listOf(line), rig.ran)
+            assertEquals(words, listOf(reply), rig.said)
+            assertEquals(words, 0, rig.requests.size)
+        }
+        val rig = Rig()
+        rig.error = "Maps ${AppLinks.NOT_IN_FRONT}. Inspect the screen"
+        rig.ask("navigate to Riyadh Park")
+        assertEquals(listOf("I couldn't confirm that it opened."), rig.said)
+        rig.ask("ابحث في يوتيوب عن سورة الكهف وارسلها لمحمد")
+        assertEquals("a second task needs the model", 1, rig.requests.size)
+    }
+
     @Test fun correctionsAndLongerRequestsNeverRunTheFirstApp() {
         for (words in listOf("افتح واتساب لا قصدي تيليجرام", "افتح واتساب وارسل لمحمد")) {
             val rig = Rig()
@@ -121,7 +145,8 @@ class InstantChatTest {
     }
 
     @Test fun guideReadOnlyAndRestrictedSessionsNeverTakeTheLocalRoute() {
-        for (words in listOf("افتح واتساب", "شغل الكشاف", "ارفع الصوت", "pause the music", "open notifications")) {
+        for (words in listOf("افتح واتساب", "شغل الكشاف", "ارفع الصوت", "pause the music", "open notifications",
+            "ابحث في يوتيوب عن سورة الكهف", "navigate to Riyadh Park", "وين أقرب صيدلية")) {
             for (rig in listOf(Rig(guide = true), Rig(readOnly = true))) {
                 rig.ask(words)
                 assertEquals(words, emptyList<String>(), rig.ran)

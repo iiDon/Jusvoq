@@ -200,11 +200,13 @@ internal object LocalReply {
 
     /** These change something the screen may not show, so the user needs words. */
     fun needed(line: String) = line.startsWith("torch ") || line.startsWith("volume ") || line.startsWith("media ") ||
-        line.startsWith("timer ") || line == "press volume_up" || line == "press volume_down"
+        line.startsWith("timer ") || link(line) || line == "press volume_up" || line == "press volume_down"
+
+    private fun link(line: String) = line.startsWith("search ") || line.startsWith("route ")
 
     fun done(line: String, receipt: String, english: Boolean): String? {
         if (!needed(line)) return null
-        val said = replies[receipt] ?: timer(receipt) ?: percent.find(receipt)?.groupValues?.get(1)?.let { Said("Volume $it%.", "الصوت $it%.") }
+        val said = replies[receipt] ?: timer(receipt) ?: AppLinks.said(receipt) ?: percent.find(receipt)?.groupValues?.get(1)?.let { Said("Volume $it%.", "الصوت $it%.") }
             ?: if (receipt.endsWith(DeviceActions.TRACK_SILENT)) Said("I sent it, but nothing is playing.", "أرسلت الأمر، بس ما فيه شي شغال.")
             else Said("Sent. I can't confirm the change.", "أرسلت الأمر، وما أقدر أتأكد من التغيير.")
         return if (english) said.en else said.ar
@@ -234,6 +236,7 @@ internal object LocalReply {
             why == PhoneControl.LOCKED -> Said("Unlock the phone first.", "افتح قفل الجوال أول.")
             why.startsWith(PhoneControl.PROMPT_START) ->
                 Said("There is a permission request. Please answer it on the screen.", "فيه طلب إذن. رد عليه من الشاشة.")
+            link(line) -> AppLinks.failed(why)
             open -> Said("I couldn't confirm that the app opened.", "ما قدرت أتأكد إن التطبيق انفتح.")
             why.startsWith(DeviceActions.VOLUME_KEPT) -> percent.find(why)?.groupValues?.get(1)
                 ?.let { Said("The phone kept the volume at $it%.", "الجوال أبقى الصوت على $it%.") }
