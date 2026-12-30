@@ -8,6 +8,7 @@ import android.media.AudioDeviceInfo
 import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioRecord
+import android.media.AudioRecordingConfiguration
 import android.media.AudioTrack
 import android.media.MediaRecorder
 import android.media.audiofx.AcousticEchoCanceler
@@ -18,6 +19,10 @@ import java.util.concurrent.LinkedBlockingDeque
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 import kotlin.math.sqrt
+
+/** Whether [mode] is a call that someone else holds. A spoken session puts the phone in communication mode itself. */
+internal fun onPhone(mode: Int, ownCommunication: Boolean) = mode == AudioManager.MODE_IN_CALL ||
+    mode == AudioManager.MODE_IN_COMMUNICATION && !ownCommunication
 
 internal inline fun drainMutedAudio(running: () -> Boolean, readAvailable: () -> Int) {
     while (running()) {
@@ -63,8 +68,17 @@ class CallAudio(context: Context, private val silent: Boolean, private val onMic
                 maxOf(AudioRecord.getMinBufferSize(16000, mono, pcm), 6400),
             )
             input.add { rec.release() }
+            // Android tells when a call or another app takes the microphone, and when it is ours again.
+            val taken = object : AudioManager.AudioRecordingCallback() {
+                override fun onRecordingConfigChanged(configs: List<AudioRecordingConfiguration>) {
+                    val silenced = configs.any { it.clientAudioSessionId == rec.audioSessionId && it.isClientSilenced }
+                    if (running) Call.update { if (it.silenced == silenced) it else it.copy(silenced = silenced) }
+                }
+            }
             check(rec.state == AudioRecord.STATE_INITIALIZED) { "microphone unavailable" }
             running = true
+            rec.registerAudioRecordingCallback({ it.run() }, taken)
+            input.add { rec.unregisterAudioRecordingCallback(taken) }
             if (!silent) {
                 am.mode = AudioManager.MODE_IN_COMMUNICATION
                 routing.add { am.mode = AudioManager.MODE_NORMAL }

@@ -176,7 +176,7 @@ class Island(context: Context, private val wm: WindowManager, private val onOuts
     fun render(s: CallState) {
         // Out of the way as soon as it starts to work, unless the user has just opened it.
         if (s.phase == Phase.Acting && state.phase != Phase.Acting && !byHand) set(false)
-        if (s.phase != state.phase || s.muted != state.muted || s.speaker != state.speaker || s.written != state.written) {
+        if (s.phase != state.phase || s.muted != state.muted || s.micBusy != state.micBusy || s.speaker != state.speaker || s.written != state.written) {
             stateDescription = buildString {
                 append(status(s))
                 if (s.muted && s.phase != Phase.Listening) append(if (english) ", muted" else "، الميكروفون مكتوم")
@@ -294,7 +294,7 @@ class Island(context: Context, private val wm: WindowManager, private val onOuts
         val round = minOf(h / 2, lerp(SMALL_H / 2 * d, 38 * d, o.coerceIn(0f, 1f)))
 
         val phase = state.phase
-        val quiet = state.muted && phase == Phase.Listening
+        val quiet = (state.muted || state.micBusy) && phase == Phase.Listening
         val color = when {
             phase == Phase.Connecting -> GREY
             quiet -> RED
@@ -329,7 +329,7 @@ class Island(context: Context, private val wm: WindowManager, private val onOuts
             val small = ((1 - o * 3).coerceIn(0f, 1f) * show)
             if (small > 0) {
                 val indicatorX = if (english) body.left + 27 * d else body.right - 27 * d
-                if (state.muted) mutedIcon(this, indicatorX, camera, 17 * d, RED, Color.BLACK, (small * 255).toInt())
+                if (state.muted || state.micBusy) mutedIcon(this, indicatorX, camera, 17 * d, RED, Color.BLACK, (small * 255).toInt())
                 else paintBars(this, indicatorX, camera, 18 * d, small)
                 words.textSize = 14 * d * textScale
                 words.textAlign = Paint.Align.CENTER
@@ -408,6 +408,7 @@ class Island(context: Context, private val wm: WindowManager, private val onOuts
         s.phase == Phase.Speaking -> if (english) "Speaking" else "يتحدّث"
         s.phase == Phase.Acting -> if (english) "Working" else "ينفّذ طلبك"
         s.muted -> if (english) "Muted" else "مكتوم"
+        s.micBusy -> if (english) "Microphone busy" else "الميكروفون مشغول"
         else -> if (english) "Listening" else "يستمع إليك"
     }
 
