@@ -19,12 +19,13 @@ import org.json.JSONObject
 /**
  * One entry of the conversation, as the API wants it, and which model wrote it. [sources] are only for the screen.
  * [pictured] says that a picture was sent with it, never which one. [now] is the app's own line with the time.
+ * [harder] asks for more reasoning from this turn on.
  */
 class Turn(
     val content: JSONObject, val model: String?, val observation: String? = null, val sources: List<Source> = emptyList(),
-    val pictured: Boolean = false, val now: String? = null,
+    val pictured: Boolean = false, val now: String? = null, val harder: Boolean = false,
 ) {
-    fun pictured(sent: Boolean) = Turn(content, model, observation, sources, sent, now)
+    fun pictured(sent: Boolean) = Turn(content, model, observation, sources, sent, now, harder)
 }
 
 /**
@@ -110,7 +111,7 @@ internal class Chat(
                 agent.window()?.let { window ->
                     val at = clock()
                     val screen = agent.seen()
-                    val jpeg = agent.picture()
+                    val jpeg = if (needsLook(words, screen)) agent.picture() else null
                     Look(window, screen, jpeg, at).takeIf { agent.window() == window }
                 }
             } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
@@ -119,7 +120,7 @@ internal class Chat(
         early = Early(key, words, now, lines, look, asked, scope.async {
             look.await()?.let { seen ->
                 try {
-                    val user = userTurn(JSONArray().put(words(words)), seen.screen, now)
+                    val user = userTurn(JSONArray().put(words(words)), seen.screen, now, Difficulty.hard(words))
                     asked.sent()
                     Result.success(withContext(asked) {
                         brain.chat(agent.systemPrompt(text = true), before + user, agent.tools(text = true), seen.jpeg, null)
@@ -181,8 +182,11 @@ internal class Chat(
         return ready
     }
 
-    private fun userTurn(parts: JSONArray, screen: String, now: String?) = Turn(JSONObject().put("role", "user").put("parts", parts), null,
-        (if (brain.keepsScreens) "[screen at this step, it replaces every earlier one]\n" else "[the screen now]\n") + screen, now = now)
+    /** Recorded words are not known here, so they always get a picture. */
+    private fun needsLook(words: String?, screen: String) = words == null || PictureRule.asks(words) || PictureRule.poor(screen)
+
+    private fun userTurn(parts: JSONArray, screen: String, now: String?, harder: Boolean) = Turn(JSONObject().put("role", "user").put("parts", parts), null,
+        (if (brain.keepsScreens) "[screen at this step, it replaces every earlier one]\n" else "[the screen now]\n") + screen, now = now, harder = harder)
 
     @Synchronized
     fun hear(pcm: ByteArray) {
@@ -414,6 +418,9 @@ internal class Chat(
             if (corrected()) return if (failure == null) SILENT else ""
             return LocalReply.contact(request, failure, prefs.english) ?: SILENT
         }
+        /** Everything asked so far in this request, or null when a part of it is a recording. */
+        fun asked(): String? = heard.map { s -> (0 until s.parts.length()).map { s.parts.getJSONObject(it).optString("text") } }.flatten()
+            .takeIf { all -> all.none(String::isEmpty) }?.joinToString("\n")
         val screen = agent.seen()
         StepTrace.mark("read")
         // Early work counts only when the same window still shows exactly the same elements.
@@ -426,8 +433,13 @@ internal class Chat(
                 ready.lines == synchronized(log) { log.size } && !(it.isCompleted && (it.isCancelled || it.await()?.isSuccess != true))
         }
         // An early answer continues from exactly what the model was sent: the same words and time.
-        now += if (ready != null && reply != null) userTurn(JSONArray().put(words(ready.words)), screen, ready.now).pictured(look?.jpeg != null)
-            else userTurn(first, screen, agent.now())
+        now += if (ready != null && reply != null) userTurn(JSONArray().put(words(ready.words)), screen, ready.now, Difficulty.hard(ready.words)).pictured(look?.jpeg != null)
+            else userTurn(first, screen, agent.now(), Difficulty.hard(asked().orEmpty()))
+        var harder = now.last().harder
+        var shown = screen
+        var wanted = !readOnly && needsLook(asked(), screen)
+        var picture: String? = null
+        var lastStep = ""
         val system = agent.systemPrompt(text = true)
         val tools = agent.tools(text = true)
         val toolScope = ToolScope(tools)
@@ -442,7 +454,8 @@ internal class Chat(
             val early = if (step == 1) reply else null
             val request = if (early != null) ready!!.asked else ModelClock(clock)
             val out = try { early?.await()?.getOrThrow() ?: run {
-                val jpeg = if (readOnly) null else shot.takeIf { step == 1 } ?: agent.picture()
+                val jpeg = if (readOnly || !wanted) null else picture ?: shot.takeIf { step == 1 } ?: agent.picture()
+                picture = null
                 StepTrace.mark("picture")
                 now[now.lastIndex] = now.last().pictured(jpeg != null)
                 request.sent()
@@ -455,8 +468,12 @@ internal class Chat(
                 cited = emptyList()
                 val updated = JSONArray()
                 listen(updated)
+                shown = agent.seen()
+                wanted = !readOnly && needsLook(asked(), shown)
+                val more = !harder && Difficulty.hard(asked().orEmpty())
+                harder = harder || more
                 now += Turn(JSONObject().put("role", "user").put("parts", updated), null,
-                    "[updated request, use the current screen]\n" + agent.seen())
+                    "[updated request, use the current screen]\n" + shown, harder = more)
                 continue
             }
             now += out
@@ -479,6 +496,8 @@ internal class Chat(
             var stands = true
             var unseen = false
             var last: JSONObject? = null
+            var missed = false
+            var seen: String? = null
             for ((index, c) in calls.withIndex()) {
                 val call = ToolCall(c.optString("id"), c.optString("name"), c.optJSONObject("args") ?: JSONObject())
                 val result = if (!accepted) {
@@ -501,17 +520,38 @@ internal class Chat(
                 if (result.has("screen")) unseen = false
                 else if (!steps.last && call.name in setOf("act", "settings") && result.optBoolean("ok")) unseen = true
                 last = result
+                missed = missed || StepResult.missed(result)
+                if (result.has("screen")) seen = result.optString("screen")
                 trace("${call.name} ${call.args} -> ${result.toString().take(500)}")
                 done += "${call.name} ${call.args.toString().take(120)}: ${result.optString("error").ifEmpty { result.optJSONArray("done")?.join(", ") ?: result.optString("element", "ok") }.take(160)}"
                 val r = JSONObject().put("name", call.name).put("response", result)
                 if (call.id.isNotEmpty()) r.put("id", call.id)
                 back.put(JSONObject().put("functionResponse", r))
             }
-            // The reply ended early after a step that skipped its look. The model must still see where it got to.
-            if (unseen) last?.put("screen", agent.seen())
-            val asked = heard.size
+            closing(calls, last, shown, step, asked())?.takeIf { accepted && !corrected() }?.let { return it }
+            // The reply ended early after a step that skipped its look, or no step reads the screen, like a search that found its
+            // target. The model must still see where it got to: old screens never pass for the current one.
+            if (unseen || seen == null && !readOnly && last != null) seen = agent.seen().also { last?.put("screen", it) }
+            // The model asked to see it, so take the picture now and say so when there is none.
+            val asksPicture = !readOnly && calls.any { it.optString("name") == "screen" && it.optJSONObject("args")?.optBoolean("picture") == true }
+            if (asksPicture && !corrected()) {
+                picture = agent.picture()
+                if (picture == null) last?.put("picture", "none, it could not be taken. Say so instead of guessing how anything looks.")
+            }
+            val count = heard.size
             listen(back)
-            if (heard.size > asked) cited = emptyList()
+            val corrected = heard.size > count
+            if (corrected) cited = emptyList()
+            // The same step again with the same screen after it leads nowhere.
+            val thisStep = calls.joinToString { it.optString("name") + it.optJSONObject("args") }
+            val stuck = calls.isNotEmpty() && thisStep == lastStep && seen == shown
+            lastStep = thisStep
+            shown = seen ?: shown
+            // A picture that was just refused is not tried again: the model was told that there is none.
+            wanted = !readOnly && if (asksPicture && !corrected) picture != null
+                else !corrected && (missed || stuck) || needsLook(asked(), shown)
+            val more = !readOnly && !harder && (!corrected && (missed || stuck) || corrected && Difficulty.hard(asked().orEmpty()))
+            harder = harder || more
             if (back.length() == 0) {
                 if (text.isNotEmpty() || step >= 3) {
                     sources += cited
@@ -519,9 +559,27 @@ internal class Chat(
                 }
                 back.put(words("[no answer arrived: continue, or write your reply]"))
             }
-            now += Turn(JSONObject().put("role", "user").put("parts", back), null)
+            now += Turn(JSONObject().put("role", "user").put("parts", back), null, harder = more)
         }
         return if (prefs.english) "Stopped after 40 steps" else "وقفت بعد 40 خطوة وما اكتملت المهمة"
+    }
+
+    /**
+     * The words that end the turn without another model request, or null. Only when the model said that this one command
+     * finishes the request, its words agree, and the app itself verified the result.
+     */
+    private fun closing(calls: List<JSONObject>, result: JSONObject?, before: String, step: Int, words: String?): String? {
+        val call = calls.singleOrNull() ?: return null
+        val args = call.optJSONObject("args") ?: return null
+        if (readOnly || result == null || words == null || args.opt("finishes") != true) return null
+        // More parts than steps, or a question: something is left to do or to say.
+        if (Difficulty.parts(words) > step || '?' in words || '؟' in words) return null
+        val line = when (call.optString("name")) {
+            "act" -> args.optJSONArray("lines")?.takeIf { it.length() == 1 }?.optString(0)
+            "settings" -> "settings " + args.optString("target").lowercase()
+            else -> null
+        } ?: return null
+        return StepResult.closing(line.trim(), result, before, prefs.english, SILENT)
     }
 
     /** The user stopped [spoken] before its end, so the model must not take all of it as heard. A private session keeps no log. */

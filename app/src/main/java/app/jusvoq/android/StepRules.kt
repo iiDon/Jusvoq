@@ -1,0 +1,113 @@
+package app.jusvoq.android
+
+import org.json.JSONObject
+
+/** When a chat step needs a picture of the screen. Without a reason the elements as text are enough, and much faster. */
+internal object PictureRule {
+    /** Stands under a list of elements that does not name everything on the screen. App text can never start a line like this. */
+    const val GAPS = "(some things on this screen are not in this list)"
+
+    /** One listed element without Android types. [pressable]: something a person would press, not a list or a field. */
+    class Part(val label: String, val pressable: Boolean, val left: Int, val top: Int, val right: Int, val bottom: Int) {
+        fun holds(o: Part) = o !== this && (o.left + o.right) / 2 in left..right && (o.top + o.bottom) / 2 in top..bottom
+    }
+
+    private val drawing = Regex("(?:WebView|SurfaceView|TextureView|VideoView|MapView|PreviewView)$")
+
+    /**
+     * Content the list cannot describe: a page, map, game, camera or video, or a large image or drawing without words.
+     * [share] is its part of the screen. [leaf]: it matters for accessibility and holds nothing else.
+     */
+    fun drawn(className: String, label: String, leaf: Boolean, share: Float): Boolean =
+        share >= 0.2f && (drawing.containsMatchIn(className) || label.isEmpty() && leaf)
+
+    /** Something drawn, or several controls whose purpose no word tells. A plain frame around named things does not count. */
+    fun gaps(parts: List<Part>, drawn: Boolean): Boolean {
+        if (drawn) return true
+        val named = parts.filter { it.label.isNotBlank() }
+        val pressable = parts.filter { it.pressable }
+        val nameless = pressable.count { p -> p.label.isBlank() && named.none(p::holds) }
+        return nameless >= 3 || nameless > 0 && nameless * 4 >= pressable.size
+    }
+
+    private val row = Regex("""^#\d+ [a-z-]+ "[^"\s]""")
+
+    /** True when [screen], as the model reads it, does not say enough. That includes a hidden or still empty page. */
+    fun poor(screen: String): Boolean {
+        val lines = screen.lines()
+        return GAPS in lines || lines.count(row::containsMatchIn) < 3
+    }
+
+    private val looks = Regex(
+        "(?<![\\p{L}\\p{N}])(?:" +
+            "colou?r(?:s|ed)?|icons?|logos?|symbols?|pictures?|photos?|images?|pics?|draw(?:ing)?|circle|charts?|graphs?|diagrams?|maps?|" +
+            "look(?:s|ing)? like|looking at|describe|you see|(?:what(?:'s|’s| is)) (?:this|that|(?:on|in) (?:my |the |this )?(?:screen|picture))|" +
+            "[وفبلك]?(?:ال|لل)?(?:لون\\p{L}{0,3}|الوان\\p{L}{0,3}|ايقون\\p{L}{0,3}|صور\\p{L}{0,3}|شكل\\p{L}{0,3}|شعار\\p{L}{0,3}|رمز|رسم\\p{L}{0,3}|خريطه|خرايط)|" +
+            "ارسم\\p{L}{0,3}|تشوف\\p{L}{0,3}|شايف\\p{L}{0,3}|قدام(?:ي|ك)|اوصف\\p{L}{0,3}|(?:وش|ايش|شنو) (?:هذا|هذي|هذه|(?:في|ب)\\s?ال(?:شاشه|صوره)|(?:على|علي) الشاشه)" +
+            ")(?![\\p{L}\\p{N}])")
+
+    /** The user asks how something looks, what is shown, or for a drawing. */
+    fun asks(words: String): Boolean = looks.containsMatchIn(Rules.norm(words))
+}
+
+/** How hard a chat step is. A request starts with little reasoning unless its words already show several parts. */
+internal object Difficulty {
+    private val quoted = Regex("\"[^\"]*\"|“[^”]*”|«[^»]*»")
+    // "Then", a new sentence or clause, "and", and the Arabic "and" on a common request verb. Not every word that starts with و.
+    private val joins = Regex(
+        "(?:[,،;؛.!\\n]\\s*)?(?<![\\p{L}\\p{N}])(?:and then|after that|then|and|ثم|بعدين|بعدها|بعد كذا|و(?=(?:افتح|ارسل|رسل|شغل|ابحث|دور|روح|ادخل|اكتب|طف|حط|اضغط|اختر|اختار|قل|سو|اعمل|خل|غير|انسخ|احفظ|ارجع|شف|اقرا|قارن)\\p{L}{0,3}(?![\\p{L}\\p{N}])))" +
+            "|[,،;؛]\\s*(?=\\S)|[.!\\n]\\s+(?=\\S)")
+    private val compares = Regex(
+        "(?<![\\p{L}\\p{N}])(?:compar(?:e|ing|ison)|versus|vs|cheap(?:er|est)|better|best|difference between|which one|" +
+            "(?:ال)?(?:ارخص|اغلي|افضل|احسن|اقرب|مقارنه|فرق)|قارن\\p{L}{0,3}|اقل سعر)(?![\\p{L}\\p{N}])")
+
+    private fun plain(words: String) = Rules.norm(words.replace(quoted, "x"))
+
+    /** How many things the user asks for, at least one. Words to be written or sent do not count. */
+    fun parts(words: String): Int = 1 + joins.findAll(plain(words).trim(' ', '.', '!', ',', '،', '؟', '?')).count()
+
+    fun hard(words: String): Boolean = parts(words) >= 3 || compares.containsMatchIn(plain(words))
+}
+
+/** What the results of one model reply say about the next step. */
+internal object StepResult {
+    private val decided = Regex("the user (?:refused|cancelled)|declined|unlock the (?:device|phone)", RegexOption.IGNORE_CASE)
+
+    /** The step failed, was stale or found nothing. The user's own no is an answer and needs no second thought. */
+    fun missed(result: JSONObject): Boolean =
+        !result.optBoolean("found", true) || !result.optBoolean("ok") && !decided.containsMatchIn(result.optString("error"))
+
+    /**
+     * What to say when one command was the whole request and the app itself confirmed it, or null when the model must look.
+     * [line] is that command, [before] and [result] the screens around it. An opened app or page is its own answer.
+     */
+    fun closing(line: String, result: JSONObject, before: String, english: Boolean, silent: String): String? {
+        if (!result.optBoolean("ok")) return null
+        val receipt = result.optJSONArray("done")?.takeIf { it.length() == 1 }?.optString(0) ?: return null
+        val after = result.optString("screen")
+        val command = try { Lines.parse(line) } catch (_: BadLine) { return null }
+        val readable = !PictureRule.poor(after)
+        val app = after.lineSequence().firstOrNull { it.startsWith("app: ") }?.removePrefix("app: ").orEmpty()
+        return when (command.verb) {
+            // The launch already checked that the app is in front. A permission question there still needs the user.
+            "open" -> silent.takeIf { readable && receipt.startsWith("opened ") && !isController(app) }
+            // The launch only requests the page, so a Settings page must have replaced what was there.
+            "settings" -> silent.takeIf { readable && after != before && "settings" in app }
+            // Read back from Android. A search or a route says that its page is open, and promises no more.
+            "torch", "volume", "search", "route" -> LocalReply.done(line, receipt, english).takeIf { LocalReply.needed(line) }
+            "click" -> (command.target as? Target.Ref)?.let { switched(it.id, before, after, english) }
+            else -> null
+        }
+    }
+
+    /** The same switch with the same name, now in the other state. */
+    private fun switched(id: Int, before: String, after: String, english: Boolean): String? {
+        val pattern = Regex("""^#$id switch "([^"]+)" (on|off)\b""", RegexOption.MULTILINE)
+        val (name, was) = pattern.find(before)?.destructured ?: return null
+        val (now, state) = pattern.find(after)?.destructured ?: return null
+        if (name != now || was == state) return null
+        val label = name.substringBefore(" · ")
+        val on = state == "on"
+        return if (english) "$label is ${if (on) "on" else "off"}." else "$label: ${if (on) "شغال" else "مطفي"}."
+    }
+}

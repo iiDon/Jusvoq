@@ -49,6 +49,8 @@ internal object AssistantInstructions {
                 else "Send every step already certain from this screen in one reply: lines of one act, or several calls in order. " +
                     "They stop at the first failure or stale target. Send, pay, delete and grant steps go alone, after checking their evidence.")
             appendLine("screen refreshes stale evidence. find uses UI language. end_call only for explicit goodbye or hang-up.")
+            if (!live && vision) appendLine("Most steps give the screen as text only. You see it only if the last message holds a picture. " +
+                "If looks matter or the list is not enough, call screen(picture=true). Never guess looks or use X Y without a picture.")
             appendLine("For a known full UI label use find(target=label, exact=true) to search locally. If missing, inspect the returned screen before trying a visual description. Never retry a duplicate blindly.")
             if (live && !mode.silent && quiet) appendLine("Use say for a short reply or clarification. Never echo the same reply twice.")
             if (!mode.guide) {
