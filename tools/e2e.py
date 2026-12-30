@@ -371,7 +371,8 @@ async def check_tasks(start, content, notes, wait_for_screen):
         said = time.monotonic()
         await stop()
         now = None
-        while time.monotonic() - said < 2 and (now := await state()) == "running":
+        # A touch also cancels a status request that is on its way. It has no state then, so ask again.
+        while time.monotonic() - said < 2 and (now := await state()) in ("running", None):
             await asyncio.sleep(.05)
         took = time.monotonic() - said
         report(running and now == "stopped", f"{label} stops the task", f"({took * 1000:.0f} ms) state={now}")
@@ -1233,7 +1234,19 @@ async def wait_for_launcher(tries=25):
 
 def android():
     """The emulator's API level. The scripts are written for 37 and also run on 30 and 33, the older versions tested."""
-    return int(adb("shell", "getprop", "ro.build.version.sdk"))
+    global SDK
+    for _ in range(3):
+        if SDK is None:
+            # adb can return nothing for a moment. Read it once: it cannot change during a run.
+            value = adb("shell", "getprop", "ro.build.version.sdk").strip()
+            SDK = int(value) if value.isdigit() else None
+        if SDK is not None:
+            return SDK
+        time.sleep(.5)
+    raise RuntimeError("Could not read the Android version")
+
+
+SDK = None
 
 
 def fixture_notifications_denied(name="app.jusvoq.fixture"):

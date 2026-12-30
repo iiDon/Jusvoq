@@ -1381,6 +1381,15 @@ class SpeechTimingTest(unittest.TestCase):
 
 
 class OlderAndroidTest(unittest.TestCase):
+    def test_the_version_is_read_once_and_an_empty_answer_is_asked_again(self):
+        with patch.object(e2e, "SDK", None), patch.object(e2e.time, "sleep"), \
+                patch.object(e2e, "adb", side_effect=[b"", b"33\r\n"]) as adb:
+            self.assertEqual((33, 33), (e2e.android(), e2e.android()))
+            self.assertEqual(2, adb.call_count)
+        with patch.object(e2e, "SDK", None), patch.object(e2e.time, "sleep"), patch.object(e2e, "adb", return_value=b""):
+            with self.assertRaisesRegex(RuntimeError, "Android version"):
+                e2e.android()
+
     def test_a_label_changes_only_on_the_version_that_names_it_differently(self):
         self.assertEqual("All apps", e2e.named("All apps"))
         with patch.object(e2e, "LEVEL", 30):
