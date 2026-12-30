@@ -1,6 +1,6 @@
 # Android release review
 
-**30 December 2026 · Keep Alpha 32 in testing.** [Alpha 32](https://github.com/iiDon/Jusvoq/releases/tag/v0.2.0-alpha32) fixes [three defects found on Android 11 and 13](https://github.com/iiDon/Jusvoq/pull/312): a permission allowed just after the user touched the screen, a private reply after the phone went to sleep, and a chosen reply voice that was lost. A screen reader now gets [every setup row in full](https://github.com/iiDon/Jusvoq/pull/311). [Alpha 31](https://github.com/iiDon/Jusvoq/releases/tag/v0.2.0-alpha31) added instant answers, calls by contact name and the pause during phone calls. See [the release checklist](https://github.com/iiDon/Jusvoq/issues/13).
+**30 December 2026 · Keep Alpha 33 in testing.** [Alpha 33](https://github.com/iiDon/Jusvoq/releases/tag/v0.2.0-alpha33) is about [speed](https://github.com/iiDon/Jusvoq/pull/317): it ends a sentence sooner, opens searches and directions in one step, sends a picture of the screen only when it helps, thinks harder only when a request needs it, and shows where the time of a request went. It also fixes spoken requests that were lost with the newest Google speech service. See [the release checklist](https://github.com/iiDon/Jusvoq/issues/13).
 
 | Area | Evidence | Remaining work |
 | --- | --- | --- |
@@ -14,13 +14,13 @@
 
 ## مراجعة إصدار أندرويد
 
-**قرار 30 ديسمبر 2026 هو إبقاء Alpha 32 تجريبيًا.** يصلح الإصدار ثلاث مشكلات ظهرت على أندرويد 11 و13: السماح بإذن بعد لمس المستخدم للشاشة بلحظة، ورد في الوضع الخاص بعد انطفاء الشاشة، وضياع صوت الرد المختار. ويقرأ قارئ الشاشة الآن كل صف في الإعداد كاملًا. لم يُجرَّب الإصدار على جوال حقيقي بعد.
+**قرار 30 ديسمبر 2026 هو إبقاء Alpha 33 تجريبيًا.** يركّز الإصدار على السرعة: ينهي الاستماع أسرع، ويفتح البحث والاتجاهات بخطوة واحدة، ويرسل صورة الشاشة عند الحاجة فقط، ويزيد التفكير عندما يحتاجه الطلب، ويعرض أين ذهب وقت كل طلب. ويصلح ضياع الطلبات الصوتية مع أحدث خدمة تعرّف على الكلام من Google. لم يُجرَّب الإصدار على جوال حقيقي بعد.
 
 ### التحقق من التحديث واستعادة التطبيق
 
-1. نزّل ملف التثبيت وملف `SHA256SUMS.txt` من [صفحة Alpha 32](https://github.com/iiDon/Jusvoq/releases/tag/v0.2.0-alpha32).
+1. نزّل ملف التثبيت وملف `SHA256SUMS.txt` من [صفحة Alpha 33](https://github.com/iiDon/Jusvoq/releases/tag/v0.2.0-alpha33).
 2. اتبع [خطوات التحقق](release-verification.md#check-integrity-and-identity) لمقارنة بصمة الملف وبصمة شهادة التوقيع. توقّف إذا اختلفت البصمة أو ظهر أكثر من موقّع.
-3. للتحديث من Alpha 31، ثبّت الملف فوق النسخة السابقة ثم تحقّق من الملف الشخصي واللغة وطريقة الرد والأذونات بعد إعادة التشغيل.
+3. للتحديث من Alpha 32، ثبّت الملف فوق النسخة السابقة ثم تحقّق من الملف الشخصي واللغة وطريقة الرد والأذونات بعد إعادة التشغيل.
 4. إذا واجهت مشكلة، أوقف المكالمة واحتفظ بالتطبيق وبياناته إلى أن يتوفّر تحديث مصحّح بنفس التوقيع ورقم إصدار أعلى. قد يؤدي حذف التطبيق إلى فقدان الإعدادات والسجل ومفاتيح التشفير.
 
 على محاكي أندرويد 13، لا يضيف خيار إذن الإشعارات تأخيرًا يُذكر في وسط القياسات، لكن مقارنتين من أربع تجاوزتا هدف 150 مللي ثانية. يحتاج ذلك إلى قياس على جوال حقيقي. تشمل الفحوص المتبقية قفل الشاشة الآمن، وقارئ الشاشة، والنماذج المباشرة، والأذونات والصوت على الهواتف الفعلية.
