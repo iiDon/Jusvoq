@@ -64,6 +64,7 @@ class CallService : Service() {
     private val taskVoice = TaskVoice(SystemClock::elapsedRealtime)
     private val unsent = ArrayDeque<String>()
     private var replay: SpeechReplay? = null
+    private val phoneWatch = AudioCleanup()
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -76,8 +77,10 @@ class CallService : Service() {
         }
         val chatFixture = test == CHAT_FIXTURE
         val speechFixture = test == SPEECH_FIXTURE
+        val earlyFixture = test == EARLY_FIXTURE
         if ((chatFixture && prefs.restrictedPackage !in setOf("com.android.settings", "app.jusvoq.fixture")) ||
-            (speechFixture && (prefs.guide || prefs.preview || prefs.restrictedPackage != null))) {
+            (speechFixture && (prefs.guide || prefs.preview || prefs.restrictedPackage != null)) ||
+            (earlyFixture && prefs.guide)) {
             stopSelf()
             return START_NOT_STICKY
         }
@@ -91,7 +94,7 @@ class CallService : Service() {
         access = SessionAccess(prefs.preview, prefs.restrictedPackage)
         controlFixture = test == CONTROL_FIXTURE && !prefs.guide && !access.readOnly
         Call.access = access
-        memory = Memory(this, transient = access.readOnly || speechFixture)
+        memory = Memory(this, transient = access.readOnly || speechFixture || earlyFixture)
         val brain = Brain(http, prefs, rest, ::trace)
         agent = Agent(this, prefs, brain, scope, memory, ::tell, ::rest)
         PhoneControl.instance?.judgeRisk = agent::risky
@@ -109,15 +112,16 @@ class CallService : Service() {
                 PhoneControl.instance?.overlay?.render(s)
             }
         }
-        if (chatFixture || speechFixture) {
+        if (chatFixture || speechFixture || earlyFixture) {
             // Typed, loopback-only traffic. No recognizer, microphone or speech output.
             chat = Chat(scope, brain, agent, ChatMemory(memory::add), prefs.chatSettings(), {}, { event ->
                 if (event.startsWith("said:")) android.util.Log.d("JusvoqPrivateFixture", "reply")
             }, pendingEnd) { deferEnd(it, null) }
-            if (speechFixture) replay = SpeechReplay(checkNotNull(chat))
+            if (speechFixture || earlyFixture) replay = SpeechReplay(checkNotNull(chat))
             phase(Phase.Listening)
             return START_NOT_STICKY
         }
+        watchPhone(ownCommunication = !own && !written)
         if (own) {
             val systemInput = prefs.provider != "gemini"
             speech = SystemSpeech(this, prefs.english, prefs.replyVoice, onEarly = { cycle, words -> chat?.prepare(cycle, words) },
@@ -137,6 +141,21 @@ class CallService : Service() {
         scope.launch { connection(url) }
         if (!access.readOnly && prefs.vision) scope.launch { pictures() }
         return START_NOT_STICKY
+    }
+
+    /** Before Android 12 there is no such notice, and the session goes on as before. */
+    private fun watchPhone(ownCommunication: Boolean) {
+        if (android.os.Build.VERSION.SDK_INT < 31) return
+        val manager = getSystemService(android.media.AudioManager::class.java)
+        val listener = android.media.AudioManager.OnModeChangedListener { mode ->
+            val busy = onPhone(mode, ownCommunication)
+            Call.update { it.withPhone(busy) }
+            speech?.hold(busy)
+        }
+        manager.addOnModeChangedListener(mainExecutor, listener)
+        phoneWatch.add { manager.removeOnModeChangedListener(listener) }
+        // A session can also start during a call.
+        main.post { if (!stopped) listener.onModeChanged(manager.mode) }
     }
 
     /** A note for the live model. One that comes while the call reconnects waits for the new connection. */
@@ -536,6 +555,7 @@ class CallService : Service() {
         if (stopped) return
         synchronized(this) { stopped = true }
         pendingEnd.invalidate()
+        phoneWatch.close()
         speech?.close()
         speech = null
         if (chat == null && ::memory.isInitialized && !access.readOnly) memory.add(Call.state.value.lines.takeLast(20))
@@ -580,15 +600,28 @@ class CallService : Service() {
         private const val CONTROL_FIXTURE = "ws://127.0.0.1:8765"
         private const val CHAT_FIXTURE = "ws://127.0.0.1:8765/chat"
         private const val SPEECH_FIXTURE = "ws://127.0.0.1:8765/speech"
+        /** Partial words reach the early request, in a private session too: there it must send nothing. */
+        private const val EARLY_FIXTURE = "ws://127.0.0.1:8765/early"
         internal fun isFixture(url: String) =
-            url == CONTROL_FIXTURE || url == CHAT_FIXTURE || url == SPEECH_FIXTURE
+            url == CONTROL_FIXTURE || url == CHAT_FIXTURE || url == SPEECH_FIXTURE || url == EARLY_FIXTURE
 
         internal fun traceRootMiss(session: SessionAccess): Boolean =
             BuildConfig.DEBUG && Call.active && Call.access === session &&
                 running?.let { it.controlFixture && it.access === session } == true
 
-        internal fun replaySpeech(event: String) =
-            BuildConfig.DEBUG && Call.active && running?.replay?.accept(event) == true
+        internal fun replaySpeech(event: String, words: String?): Boolean {
+            if (!BuildConfig.DEBUG || !Call.active) return false
+            val service = running ?: return false
+            val replay = service.replay ?: return false
+            if (words != null) return replay.speech(event, words)
+            when (event) {
+                "mute" -> mute(true)
+                "unmute" -> mute(false)
+                "end" -> stop(service)
+                else -> return replay.accept(event)
+            }
+            return true
+        }
         private const val FULL = 60_000 // tokens; the model starts to forget at about 100,000
         private const val PICTURE_FIRST_MS = 350L
         private val ONE_AT_A_TIME = setOf("act", "settings", "find", "draw", "find_contact")

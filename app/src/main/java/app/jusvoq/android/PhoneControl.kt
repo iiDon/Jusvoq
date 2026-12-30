@@ -100,7 +100,12 @@ class PhoneControl : AccessibilityService() {
                 }))
                 Call.endLine()
             }
-            i.getStringExtra("replay")?.let { if (CallService.replaySpeech(it)) resultCode = 1 }
+            i.getStringExtra("replay")?.let { if (CallService.replaySpeech(it, i.getStringExtra("words"))) resultCode = 1 }
+            // tools/speech_timing.py: a numbered boundary between trials, and the page a trial must reach.
+            i.getStringExtra("mark")?.takeIf { it.length <= 12 && it.all(Char::isLetterOrDigit) }?.let(StepTrace::mark)
+            i.getStringExtra("watch")?.let { app ->
+                if (StepTrace.watch(this@PhoneControl, app, i.getStringExtra("label").orEmpty())) resultCode = 1
+            }
             if (i.getBooleanExtra("tree", false)) {
                 // Off the main thread: the nodes come from this process's own UI thread.
                 val pending = goAsync()
@@ -153,7 +158,21 @@ class PhoneControl : AccessibilityService() {
 
     @Volatile private var quietWindows = false
 
+    /** What is visible now, or null while that is unreadable or [app] is not the app in front. */
+    internal fun traceLook(app: String? = null): Int? = if (BuildConfig.DEBUG)
+        reader.fingerprint()?.takeIf { app == null || rootInActiveWindow?.packageName == app } else null
+
+    /** Walks the tree itself: Compose pages do not answer Android's search by text. */
+    internal fun traceShows(app: String, label: String): Boolean {
+        if (!BuildConfig.DEBUG) return false
+        var budget = 500
+        fun shows(n: android.view.accessibility.AccessibilityNodeInfo): Boolean = --budget >= 0 && n.isVisibleToUser &&
+            (n.text?.toString() == label || (0 until n.childCount).any { i -> n.getChild(i)?.let(::shows) == true })
+        return rootInActiveWindow?.takeIf { it.packageName == app }?.let(::shows) == true
+    }
+
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
+        if (BuildConfig.DEBUG) StepTrace.screenEvent()
         if (quietWindows) return
         epochs.onWindowEvent(event.eventType, event.packageName?.toString(), Call.access.restrictedPackage)
         if (event.packageName != packageName) lastChange = SystemClock.uptimeMillis()

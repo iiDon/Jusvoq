@@ -6,7 +6,46 @@ internal class SpeechReplay(private val chat: Chat) {
 
     private var retired: SpeechDraft? = null
 
-    fun interrupt() = cycles.interrupt()
+    // Wired like SystemSpeech, so partial words reach the real early request.
+    private val main = android.os.Handler(android.os.Looper.getMainLooper())
+    private val cue = EarlyCue({ ms, run ->
+        val task = Runnable(run)
+        main.postDelayed(task, ms)
+        val cancel: () -> Unit = { main.removeCallbacks(task) }
+        cancel
+    }, { cycle, words ->
+        StepTrace.mark("offered")
+        chat.prepare(cycle, words)
+    }, chat::dropEarly)
+
+    fun interrupt() {
+        cue.discard()
+        cycles.interrupt()
+    }
+
+    /** One recognizer callback with synthetic [words]. Unlike [accept] it may arrive while a request is running. */
+    fun speech(event: String, words: String): Boolean {
+        when (event) {
+            "heard" -> {
+                if (Call.state.value.muted) return false
+                cycles.start { _, _ -> }
+                val cycle = cycles.draft ?: return false
+                cycle.partial(words)
+                cue.partial(cycle, words)
+            }
+            "final" -> {
+                val cycle = cycles.draft ?: return false
+                if (!cycles.complete(cycle)) return false
+                StepTrace.mark("final")
+                val final = cycle.finish(words)
+                final?.let(chat::ask)
+                cue.discard()
+                return final != null
+            }
+            else -> return false
+        }
+        return true
+    }
 
     fun accept(event: String): Boolean {
         if (chat.busy || Call.state.value.muted) return false
