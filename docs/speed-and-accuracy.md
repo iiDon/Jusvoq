@@ -180,7 +180,40 @@ All times come from one device clock. Pixel 9 Pro emulator, API 37, debug build 
 - **Right page verified** is the first time a label of that page is visible. **Step returned** is the end of the app's own step, including the wait for a quiet screen.
 - The flashlight and the volume are left out, because they may change nothing on the screen.
 - The model step opens the same page as the Settings rows. Its server adds no delay.
-- In 2 of the 60 Settings trials the step returned before the page was visible. The app waits 500 ms for a first sign of change, and a slower page is still loading then.
+- In 2 of the 60 Settings trials the step returned before the page was visible. The app waits 500 ms for a first sign of change, and a slower page is still loading then. The next section has the fix.
+- The model step seems slower even after its first action here. It is not: these rows were measured last, on an emulator that had slowed down.
+
+### The same page by both routes
+
+`python tools/speech_timing.py routes` opens the Settings page by the local shortcut and by one model step in turn, so neither gets the fresher emulator. Two runs of 30 pairs, same emulator, other programs running. From the first action to the first visible change, p50 was 429 ms by the shortcut and 387 ms by the model step in one run, and 494 and 501 ms in the other. The model step costs nothing extra there.
+
+With a server that answers at once, the time before the first action of a model step was (p50 of the two runs):
+
+| Part | Time |
+| --- | ---: |
+| Read the screen | 4 ms |
+| Android's screenshot, with one copy | 53 and 67 ms |
+| Scale it and make the JPEG | 33 and 24 ms |
+| Build the request | 2 ms |
+| Send it, get the answer and read it | 7 ms |
+
+### A page that is slow to appear
+
+After 500 ms without a sign of change the step used to end, and the model could be given the screen of the app it had just left. Now, when a Settings page was requested from another app, the step also waits while that app is still in front, for at most 3 seconds after the launch. It asks once when the page is already there.
+
+| Screen the model got after its step | Before | After |
+| --- | ---: | ---: |
+| Slowed or worn-out emulator | 51 of 124 from the right page | 124 of 124 |
+| Fresh emulator | 62 of 62 | 62 of 62 |
+
+Every other screen was still the previous app's or unreadable. On a fresh emulator the usual step is not slower. Two runs of 30 pairs per version, in the order after, before, before, after:
+
+| Step returned, p50 / p95 in ms | Before | After |
+| --- | ---: | ---: |
+| Local shortcut | 758 / 1147 and 635 / 1429 | 758 / 1027 and 796 / 984 |
+| Model step | 895 / 1202 and 1007 / 1670 | 760 / 1259 and 1050 / 1324 |
+
+When a page really is slow, the step now takes as long as the page. With the emulator slowed on purpose, the local shortcut returned after 1047 ms instead of 528 ms (p50), and the model step after 2140 ms instead of 1998 ms.
 
 ## Next measurements
 

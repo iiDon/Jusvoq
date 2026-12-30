@@ -494,6 +494,7 @@ internal class Agent(
 
     companion object {
         fun jpeg(shot: Bitmap): String {
+            StepTrace.mark("shot")
             val w = minOf(720, shot.width)
             val out = ByteArrayOutputStream()
             val scaled = shot.scale(w, shot.height * w / shot.width)

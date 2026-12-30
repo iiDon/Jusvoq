@@ -537,14 +537,23 @@ class PhoneControl : AccessibilityService() {
             val target = if (destination == "home") android.provider.Settings.ACTION_SETTINGS else action
             // NEW_TASK alone can resume the last subpage instead of the requested destination.
             val intent = Intent(target).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            // Only a page of another app must replace the window in front. Within Settings nothing may need to change.
+            val page = intent.resolveActivity(packageManager)?.packageName
+            val left = rootInActiveWindow?.takeIf { page != null && it.packageName != null && it.packageName != page }?.windowId
+            val end = SystemClock.uptimeMillis() + ARRIVAL_MS
             try {
+                StepTrace.mark("launch")
                 pulse()
                 startActivity(intent)
+                StepTrace.mark("started")
             } catch (e: RuntimeException) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 return@request false
             }
             settle(baseline = baseline)
+            if (left != null && ScreenSettle.arrived(SystemClock::uptimeMillis, end) { rootInActiveWindow?.windowId == left })
+                settle(contentReady = true)
+            StepTrace.mark("settled")
             true
         }
     }
@@ -1279,6 +1288,8 @@ class PhoneControl : AccessibilityService() {
         private const val SLIDE_MS = 260L
         // Lists report a movement about every 100 ms, so a shorter silence already means that they stopped.
         private const val SCROLL_QUIET = 180L
+        /** How long a requested Settings page may leave the previous app in front. Used only while it does. */
+        private const val ARRIVAL_MS = 3_000L
         internal const val LOCKED = "Ask the user to unlock the phone."
         internal const val CLOCK_REFUSED = "the clock app does not accept this: set it by hand in the Clock app"
         internal const val PROMPT_START = "Permission request pending."

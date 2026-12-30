@@ -1338,6 +1338,12 @@ class SpeechTimingTest(unittest.TestCase):
             self.assertIsNone(times)
             self.assertIn(reason, problem)
 
+    def test_the_screen_given_to_the_model_is_reduced_to_its_app(self):
+        import speech_timing as timing
+        self.assertEqual("com.android.settings", timing.given_app("app: com.android.settings\n#1 PRIVATE\n"))
+        for other in ("PRIVATE", "app: \n(Private or hidden screen.)", ""):
+            self.assertEqual("unreadable", timing.given_app(other))
+
     def test_percentiles_are_nearest_rank(self):
         import speech_timing as timing
         self.assertEqual((15, 29), (timing.percentile(range(1, 31), .5), timing.percentile(range(1, 31), .95)))

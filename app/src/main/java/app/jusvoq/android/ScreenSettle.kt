@@ -27,6 +27,23 @@ internal object ScreenSettle {
         return minOf(remaining.coerceAtLeast(0L), budget)
     }
 
+    private const val ARRIVAL_POLL = 50L
+
+    /**
+     * After a page of another app was requested, a settled screen can still be the one being left: a slow page gives no
+     * sign for a while. Waits only as long as [leaving] holds, and not past [end]. True when it had to wait and the
+     * new page came, so that it still needs its own quiet moment.
+     */
+    suspend fun arrived(now: () -> Long, end: Long, leaving: () -> Boolean): Boolean {
+        if (!leaving()) return false
+        while (now() < end) {
+            currentCoroutineContext().ensureActive()
+            delay(ARRIVAL_POLL)
+            if (!leaving()) return true
+        }
+        return false
+    }
+
     private const val TREE_FROM = 400L
     private const val POLL = 75L
     private const val STILL = 150L

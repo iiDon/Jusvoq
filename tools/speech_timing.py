@@ -4,6 +4,7 @@ Set JUSVOQ_QA_AVD to use another disposable AVD name.
     python tools/speech_timing.py early [--case NAME ...] [--lang en|ar] [--trials 20]
     python tools/speech_timing.py private [--lang en|ar] [--trials 20]
     python tools/speech_timing.py visible [--case NAME ...] [--lang en|ar] [--trials 30]
+    python tools/speech_timing.py routes [--trials 30]
 
 Install matching debug and SideTest builds, enable accessibility, leave credentials empty.
 early and visible need control mode. private needs Preview only, or Jusvoq fixture as the only app.
@@ -12,6 +13,8 @@ a result. A local server answers for the model. Only counts and times are printe
 
 early: partial words reach the real early request. The server's first answer opens About phone and its
 second one opens Display, so the page in front shows which answer was used.
+routes: the same Settings page by the local shortcut and by one model step in turn, split into parts, and
+which app's screen the model got back.
 visible: the times come from one device clock (elapsedRealtimeNanos). "changed" is the first readable content of
 the target app that differs from before, "verified" the first time a label of the right page is visible,
 "returned" the end of the app's own step and "frame" the fixture's first submitted frame.
@@ -31,7 +34,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from e2e import ADB, adb, start_call
 from read_only_e2e import memory_state
-from speech_replay import APP, SIDE, focus, idle, require_emulator, settled_focus
+from speech_replay import APP, SIDE, focus, require_emulator, settled_focus
 
 FIRST, SECOND, STAY = "first answer", "second answer", "no page"
 PAGES = {FIRST: ("settings about", b"MyDeviceInfoActivity"), SECOND: ("settings display", b"DisplaySettingsActivity")}
@@ -118,6 +121,12 @@ def judge_visible(events):
     return times, None
 
 
+def given_app(screen):
+    """The app whose screen the model got back from its step. Nothing else of the screen is kept."""
+    match = re.match(r"app: (\S+)", screen)
+    return match[1] if match else "unreadable"
+
+
 def percentile(values, q):
     return sorted(values)[math.ceil(len(values) * q) - 1]
 
@@ -134,6 +143,10 @@ class Model(BaseHTTPRequestHandler):
         body = json.loads(self.rfile.read(int(self.headers["content-length"])))
         parts = body["contents"][-1]["parts"]
         s, reply, row = self.server, [{"text": "Done."}], None
+        for part in parts:
+            screen = part.get("functionResponse", {}).get("response", {}).get("screen")
+            if screen is not None:
+                s.given.append(given_app(screen))
         if not any("functionResponse" in p for p in parts):
             text = " ".join(p.get("text", "") for p in parts)
             with s.lock:
@@ -177,9 +190,17 @@ def cast(**extras):
     return b"result=1" in adb("shell", line)
 
 
+def idle():
+    """Asked again when adb itself hangs, which was seen although the device had answered at once."""
+    try:
+        return b"result=1" in adb("shell", f"am broadcast -a app.jusvoq.android.ASK -p {APP} --es replay idle", timeout=5)
+    except subprocess.TimeoutExpired:
+        return False
+
+
 def say(event, words):
     if not cast(replay=event, words=words):
-        raise RuntimeError(f"The fixture refused '{event}'")
+        raise RuntimeError(f"The fixture refused '{event}', session running: {running()}")
 
 
 class Trace:
@@ -320,7 +341,7 @@ def run_early(server, trace, cases, langs, trials):
     return failed
 
 
-def trial_visible(server, trace, case, index):
+def trial_visible(server, trace, case, index, kept=None):
     words, app, label, asks = VISIBLE[case]
     if case == "open app":
         adb("shell", "input", "keyevent", "KEYCODE_HOME")
@@ -344,10 +365,50 @@ def trial_visible(server, trace, case, index):
     end = time.monotonic() + 9
     while time.monotonic() < end and not any(name == "verified" for name, _ in list(trace.rows)):
         time.sleep(.05)
-    result = judge_visible(trace.boundary())
+    events = trace.boundary()
+    if kept is not None:
+        kept += events
+    result = judge_visible(events)
     if result[0] and len(server.rows) != asks:
         return None, f"{len(server.rows)} model requests, expected {asks}"
     return result
+
+
+PARTS = ("read", "shot", "picture", "built", "answered", "dispatch", "launch", "started", "changed", "settled", "returned")
+
+
+def run_routes(server, trace, trials):
+    """The same Settings page by the local shortcut and by one model step, in turn, so neither gets the fresher emulator."""
+    routes = ("settings page", "model step")
+    samples = {route: [] for route in routes}
+    server.given.clear()
+    for n in range(trials + 1):
+        for route in routes if n % 2 else routes[::-1]:
+            kept = []
+            times, problem = trial_visible(server, trace, route, 0, kept)
+            if problem:
+                print(route, "failed:", problem, flush=True)
+            elif n:
+                first = {}
+                for name, ns in kept:
+                    first.setdefault(name, ns)
+                samples[route].append({k: (first[k] - first["final"]) / 1e6 for k in PARTS if k in first})
+    print(f"screens the model got after its step: {sum(app == SETTINGS for app in server.given)}/{len(server.given)} from the page it opened, "
+          f"others: {sorted(app for app in server.given if app != SETTINGS) or 'none'}")
+    for route, rows in samples.items():
+        print(f"{route}: {len(rows)}/{trials}")
+        before = "final"
+        for name in PARTS:
+            values = [r[name] for r in rows if name in r]
+            if values:
+                steps = [r[name] - r.get(before, 0) for r in rows if name in r]
+                print(f"  {name:9} n={len(values)} from final p50={percentile(values, .5):.0f} p95={percentile(values, .95):.0f}"
+                      f" | after {before} p50={percentile(steps, .5):.0f} p95={percentile(steps, .95):.0f}")
+                before = name
+        after = [r["changed"] - r["dispatch"] for r in rows]
+        print(f"  dispatch to first change p50={percentile(after, .5):.0f} p95={percentile(after, .95):.0f}"
+              f", returned before it {sum(r['returned'] < r['changed'] for r in rows)}", flush=True)
+    return any(len(rows) != trials for rows in samples.values())
 
 
 def run_visible(server, trace, cases, langs, trials):
@@ -381,18 +442,18 @@ def main(args):
     before, trace = memory_state(), Trace()
     langs = [args.lang] if args.lang else ["en", "ar"]
     with ThreadingHTTPServer(("127.0.0.1", 28766), Model) as server:
-        server.lock, server.rows, server.plan, server.delay, server.early = threading.Lock(), [], [], 0, True
+        server.lock, server.rows, server.plan, server.delay, server.early, server.given = threading.Lock(), [], [], 0, True, []
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
             adb("reverse", "tcp:8766", "tcp:28766")
             start("early")
-            if args.mode == "visible":
+            if args.mode in ("visible", "routes"):
                 # The first model request reads the app names, which the open command needs.
                 side()
                 say("heard", WORDS["en"][0])
                 say("final", WORDS["en"][0])
                 until(idle, "the first request", 20)
-                failed = run_visible(server, trace, args.case or VISIBLE, langs, args.trials or 30)
+                failed = run_routes(server, trace, args.trials or 30) if args.mode == "routes" else run_visible(server, trace, args.case or VISIBLE, langs, args.trials or 30)
             else:
                 cases = ["private"] if args.mode == "private" else args.case or [c for c in CASES if c != "private"]
                 failed = run_early(server, trace, cases, langs, args.trials or 20)
@@ -408,7 +469,7 @@ def main(args):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("mode", choices=("early", "private", "visible"))
+    parser.add_argument("mode", choices=("early", "private", "visible", "routes"))
     parser.add_argument("--case", action="append", choices=[*(c for c in CASES if c != "private"), *VISIBLE])
     parser.add_argument("--lang", choices=("en", "ar"))
     parser.add_argument("--trials", type=int)
