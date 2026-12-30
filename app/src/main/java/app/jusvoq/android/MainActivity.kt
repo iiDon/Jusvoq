@@ -47,6 +47,7 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -550,15 +551,20 @@ private fun Step(
 ) {
     // The next step stands out. The main button below does the same thing.
     val current = next && !done
-    Surface(onClick = click, enabled = !done, modifier = Modifier.fillMaxWidth(), color = Color.Transparent,
+    val state = if (done) tr("Ready", "جاهز") else action ?: tr("Set up", "إعداد")
+    // Set here instead of merged from the texts inside, which Compose drops while they are scrolled out of view.
+    val spoken = pickerDescription(name, "$why $state")
+    val whole = if (done) Modifier.clearAndSetSemantics { contentDescription = spoken; disabled() }
+        else Modifier.pickerButton(spoken, state, click)
+    Surface(onClick = click, enabled = !done, modifier = whole.fillMaxWidth(), color = Color.Transparent,
         contentColor = colors.onSurface) {
         BoxWithConstraints {
             val stacked = crowded(maxWidth.value, 92f, 155f, LocalDensity.current.fontScale)
             val status = @Composable {
                 if (done) Box(Modifier.size(26.dp).background(colors.primary, CircleShape), contentAlignment = Alignment.Center) {
-                    SessionGlyph(Glyph.Check, 15.dp, colors.onPrimary, tr("Ready", "جاهز"))
+                    SessionGlyph(Glyph.Check, 15.dp, colors.onPrimary, state)
                 }
-                else Text(action ?: tr("Set up", "إعداد"), color = colors.primary, style = MaterialTheme.typography.labelLarge)
+                else Text(state, color = colors.primary, style = MaterialTheme.typography.labelLarge)
             }
             Row(Modifier.padding(horizontal = 15.dp, vertical = 14.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
