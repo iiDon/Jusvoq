@@ -152,6 +152,34 @@ From GPT-6.2 on, OpenAI also drops the model's earlier reasoning when something 
 
 Run it with `./gradlew testDebugUnitTest --tests '*RequestPrefixBenchmark' -i`. `RequestPrefixTest` fails if a step stops reusing everything before its picture.
 
+## The end of a sentence
+
+The wait starts at the last spoken word, not at the final transcript. With our own microphone (Android 13 and later, when the speech service reads our sound) the app decides when the sound ends. `SentenceEnd` picks the silence from the partial words:
+
+| Partial words | Silence | Before |
+| --- | ---: | ---: |
+| A complete request the phone handles itself: an app, the flashlight, a timer with its length, a question about the phone | 0.48 s | 1.52 s |
+| Other words that can stand alone, or a number that can still grow (“volume twenty”) | 0.76 s | 1.52 s |
+| Words that trail off: a joining word, a preposition, a correction cue, a contact, a message, a timer without its length, a single word | 1.52 s | 1.52 s |
+| No partial words, or words that still change | 1.52 s | 1.52 s |
+
+- A shorter silence counts only when the words did not change for 350 ms, no voice came more than 600 ms after their last change, and the recognizer has read the sound up to the last voice.
+- 0.48 s is longer than the usual gaps between words of one breath, and leaves time for the last partial result plus those 350 ms. Partial results that come late make the wait longer, up to the old limit. The values are a starting point: only real speech can confirm them.
+- These are upper limits. A recognizer that notices the end by itself was faster before too, so the real saving is at most 1.04 s and 0.76 s.
+- **Nothing runs before the final words.** When someone goes on within 1.52 s of their last word, the gate keeps all of that sound for the next recognizer. A phone action or a model step that has not started waits for those words, at most 8 seconds, and the model gets both parts. An action that had already run stays, and the next words reach the model with it in the conversation.
+- Reading a reply closes the microphone in most cases, so it does not start before those 1.52 s have passed. **A spoken answer to “what time is it” is therefore shown sooner but not heard sooner.**
+- Recognizers that open the microphone themselves are unchanged. Android's silence extras are not set, because their documentation says they may have no effect, and services treat them differently.
+
+`SentenceEndTest`, `VoiceGateTest` and `ContinuationTest` check this in Arabic and English with a synthetic clock and synthetic sound. They prove the rules, not how a real recognizer behaves.
+
+## Where the time goes on a real phone
+
+**Settings → Advanced settings → Speed of the last request** shows the last 20 voice requests of this app run, in release builds too, and copies them as text. It holds numbers only: the last loud sound, the end of the sound, the final words, the request sent, the first text or tool call, the full answer, the first action, the first sound of the reply, the number of model steps, the token counts, and which route answered. Never words, labels, app names or screens. It is kept in memory, never sent and never saved.
+
+- **Hearing you** runs from the last loud sound to the final words. The model's part starts at the final words, so an early request shows only what was still awaited. Times are those of the first model step and tokens are the sum of all steps.
+- Token counts and the first sign of an answer exist only for the Responses API (a ChatGPT plan and GPT-6 with a key).
+- With a recognizer that uses its own microphone the last loud sound is not known, so times start where that recognizer reported the end. Gemini Live sessions are not included.
+
 ## Early requests and the delay a person feels
 
 `tools/speech_timing.py` puts synthetic words where a recognizer delivers them, so partial words reach the real early request. A local server answers for the model. **Speech recognition and the provider's own time are not included**, so a real request takes longer.
@@ -228,6 +256,6 @@ When a page really is slow, the step now takes as long as the page. With the emu
 
 ## Next measurements
 
-- [#75](https://github.com/iiDon/Jusvoq/issues/75) Repeat the visible delay on a real phone, and measure cold starts separately.
+- [#75](https://github.com/iiDon/Jusvoq/issues/75) Repeat the visible delay on a real phone with **Speed of the last request**, check that real pauses in Arabic are not cut off, and measure cold starts separately.
 - [#6](https://github.com/iiDon/Jusvoq/issues/6) Replay equivalent Arabic and English goals with identical starting screens for each model. Include an explicit request, a correction, a duplicate label, a missing target and an interruption. Score the final state, unnecessary tool calls and unwanted actions separately.
 - [#10](https://github.com/iiDon/Jusvoq/issues/10) Compare adapters using the same scenarios. Record provider, model and transport. Keep untested combinations explicit. Store aggregate timings only, with no screen contents, audio, credentials or contact names.

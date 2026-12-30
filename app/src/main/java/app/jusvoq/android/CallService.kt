@@ -116,7 +116,7 @@ class CallService : Service() {
             // Typed, loopback-only traffic. No recognizer, microphone or speech output.
             chat = Chat(scope, brain, agent, ChatMemory(memory::add), prefs.chatSettings(), {}, { event ->
                 if (event.startsWith("said:")) android.util.Log.d("JusvoqPrivateFixture", "reply")
-            }, pendingEnd) { deferEnd(it, null) }
+            }, pendingEnd, SystemClock::elapsedRealtime) { deferEnd(it, null) }
             if (speechFixture || earlyFixture) replay = SpeechReplay(checkNotNull(chat))
             phase(Phase.Listening)
             return START_NOT_STICKY
@@ -125,8 +125,10 @@ class CallService : Service() {
         if (own) {
             val systemInput = prefs.provider != "gemini"
             speech = SystemSpeech(this, prefs.english, prefs.replyVoice, onEarly = { cycle, words -> chat?.prepare(cycle, words) },
-                onEarlyDrop = { chat?.dropEarly() }, onCut = { chat?.cutShort(it) }) { chat?.ask(it) }
-            chat = Chat(scope, brain, agent, ChatMemory(memory::add), prefs.chatSettings(), { speech?.speak(it) }, ::trace, pendingEnd) {
+                onEarlyDrop = { chat?.dropEarly() }, onCut = { chat?.cutShort(it) },
+                silenceAfter = { chat?.silenceAfter(it) ?: SentenceEnd.OPEN }, onHeard = { chat?.replyHeard() }) { chat?.ask(it) }
+            chat = Chat(scope, brain, agent, ChatMemory(memory::add), prefs.chatSettings(), { speech?.speak(it) }, ::trace, pendingEnd,
+                SystemClock::elapsedRealtime, checkNotNull(speech).listening) {
                 deferEnd(it, null)
             }
             if (!access.readOnly) {

@@ -7,6 +7,8 @@ import org.json.JSONObject
 internal interface ChatModel {
     /** Past screens of the same request stay in place, so the provider can reuse what it already read. Never in a private session. */
     val keepsScreens: Boolean get() = false
+    /** Requests run on the user's ChatGPT plan. */
+    val onPlan: Boolean get() = false
     suspend fun chat(system: String, turns: List<Turn>, tools: JSONArray, jpeg: String?, guard: ReadOnlyTurn?): Turn
     suspend fun transcribe(wav: String): String
 }
