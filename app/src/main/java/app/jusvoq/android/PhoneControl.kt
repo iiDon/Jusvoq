@@ -91,6 +91,15 @@ class PhoneControl : AccessibilityService() {
             if (i.hasExtra("quiet")) quietWindows = i.getBooleanExtra("quiet", false)
             i.getStringExtra("text")?.let(CallService::ask)
             if (i.hasExtra("play")) CallService.play(c)
+            // tools/capture_screens.py: a synthetic reply with web sources, which otherwise need a signed-in plan.
+            i.getStringExtra("reply")?.takeIf { Call.active }?.let { reply ->
+                val pages = i.getStringExtra("sources").orEmpty().split(' ').filter(String::isNotEmpty)
+                Call.endLine()
+                Call.transcript(false, reply, WebSearch.sources(pages.map {
+                    org.json.JSONObject().put("type", "url_citation").put("url", it)
+                }))
+                Call.endLine()
+            }
             i.getStringExtra("replay")?.let { if (CallService.replaySpeech(it, i.getStringExtra("words"))) resultCode = 1 }
             // tools/speech_timing.py: a numbered boundary between trials, and the page a trial must reach.
             i.getStringExtra("mark")?.takeIf { it.length <= 12 && it.all(Char::isLetterOrDigit) }?.let(StepTrace::mark)
