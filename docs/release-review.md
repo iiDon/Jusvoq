@@ -1,6 +1,6 @@
 # Android release review
 
-**30 December 2026 · Keep Alpha 31 in testing.** [Alpha 31](https://github.com/iiDon/Jusvoq/releases/tag/v0.2.0-alpha31) lets [OpenAI models reuse what they already read](https://github.com/iiDon/Jusvoq/pull/298), [answers questions about the phone itself](https://github.com/iiDon/Jusvoq/pull/301) and [prepares calls and WhatsApp chats by contact name](https://github.com/iiDon/Jusvoq/pull/302) without a model, [stops listening during phone calls](https://github.com/iiDon/Jusvoq/pull/307), and [never gives the model the previous app's screen for a slow Settings page](https://github.com/iiDon/Jusvoq/pull/309). See [the release checklist](https://github.com/iiDon/Jusvoq/issues/13).
+**30 December 2026 · Keep Alpha 32 in testing.** [Alpha 32](https://github.com/iiDon/Jusvoq/releases/tag/v0.2.0-alpha32) fixes [three defects found on Android 11 and 13](https://github.com/iiDon/Jusvoq/pull/312): a permission allowed just after the user touched the screen, a private reply after the phone went to sleep, and a chosen reply voice that was lost. A screen reader now gets [every setup row in full](https://github.com/iiDon/Jusvoq/pull/311). [Alpha 31](https://github.com/iiDon/Jusvoq/releases/tag/v0.2.0-alpha31) added instant answers, calls by contact name and the pause during phone calls. See [the release checklist](https://github.com/iiDon/Jusvoq/issues/13).
 
 | Area | Evidence | Remaining work |
 | --- | --- | --- |
@@ -14,13 +14,13 @@
 
 ## مراجعة إصدار أندرويد
 
-**قرار 30 ديسمبر 2026 هو إبقاء Alpha 31 تجريبيًا.** يتيح الإصدار لنماذج OpenAI الاستفادة مما قرأته سابقًا، ويجيب الجوال نفسه عن الوقت والتاريخ والبطارية، ويجهّز الاتصال ومحادثة واتساب بالاسم دون نموذج، ويوقف الاستماع أثناء المكالمات الهاتفية، ولا يخلط بين التطبيق السابق وصفحة إعدادات تأخرت في الفتح. لم يُجرَّب الإصدار على جوال حقيقي بعد.
+**قرار 30 ديسمبر 2026 هو إبقاء Alpha 32 تجريبيًا.** يصلح الإصدار ثلاث مشكلات ظهرت على أندرويد 11 و13: السماح بإذن بعد لمس المستخدم للشاشة بلحظة، ورد في الوضع الخاص بعد انطفاء الشاشة، وضياع صوت الرد المختار. ويقرأ قارئ الشاشة الآن كل صف في الإعداد كاملًا. لم يُجرَّب الإصدار على جوال حقيقي بعد.
 
 ### التحقق من التحديث واستعادة التطبيق
 
-1. نزّل ملف التثبيت وملف `SHA256SUMS.txt` من [صفحة Alpha 31](https://github.com/iiDon/Jusvoq/releases/tag/v0.2.0-alpha31).
+1. نزّل ملف التثبيت وملف `SHA256SUMS.txt` من [صفحة Alpha 32](https://github.com/iiDon/Jusvoq/releases/tag/v0.2.0-alpha32).
 2. اتبع [خطوات التحقق](release-verification.md#check-integrity-and-identity) لمقارنة بصمة الملف وبصمة شهادة التوقيع. توقّف إذا اختلفت البصمة أو ظهر أكثر من موقّع.
-3. للتحديث من Alpha 30، ثبّت الملف فوق النسخة السابقة ثم تحقّق من الملف الشخصي واللغة وطريقة الرد والأذونات بعد إعادة التشغيل.
+3. للتحديث من Alpha 31، ثبّت الملف فوق النسخة السابقة ثم تحقّق من الملف الشخصي واللغة وطريقة الرد والأذونات بعد إعادة التشغيل.
 4. إذا واجهت مشكلة، أوقف المكالمة واحتفظ بالتطبيق وبياناته إلى أن يتوفّر تحديث مصحّح بنفس التوقيع ورقم إصدار أعلى. قد يؤدي حذف التطبيق إلى فقدان الإعدادات والسجل ومفاتيح التشفير.
 
 على محاكي أندرويد 13، لا يضيف خيار إذن الإشعارات تأخيرًا يُذكر في وسط القياسات، لكن مقارنتين من أربع تجاوزتا هدف 150 مللي ثانية. يحتاج ذلك إلى قياس على جوال حقيقي. تشمل الفحوص المتبقية قفل الشاشة الآمن، وقارئ الشاشة، والنماذج المباشرة، والأذونات والصوت على الهواتف الفعلية.
