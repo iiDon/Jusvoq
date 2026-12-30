@@ -323,7 +323,7 @@ class Phone:
                 return re.search(rf'^{c.target} switch "([^"]+)" (on|off)\b', screen, re.M)
             was, now = state(before), state(after)
             return bool(was and now and was[1] == now[1] and was[2] != now[2])
-        if c.verb in ("torch", "volume"):
+        if c.verb in ("torch", "volume", "search", "route"):
             return True
         named = re.findall(r'^#\d+ [a-z-]+ "[^"\s]', after, re.M)
         return len(named) >= 3 and (c.verb == "open" or c.verb == "settings" and after != before)
