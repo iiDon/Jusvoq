@@ -53,7 +53,6 @@ class RulesTest {
         assertEquals(1, Rules.pick("أحمد", listOf("احمد علي", "احمد")))
         assertEquals(-1, Rules.pick("نورة", listOf("احمد")))
         assertEquals(0, Rules.pick("internet", listOf("Network & internet")))
-        assertEquals(-1, Rules.pick("internet", listOf("Network & internet"), loose = false))
     }
 
     @Test fun sendingIsRecognised() {

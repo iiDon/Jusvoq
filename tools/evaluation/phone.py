@@ -168,12 +168,12 @@ def plain(words):
     return "".join(str(int(c)) if c.isdecimal() else c for c in norm(words) if c.isalnum())
 
 
-def pick(wanted, labels, loose=True):
-    """The one label meant, -1 for none and None when several match equally well."""
+def pick(wanted, labels):
+    """For looking something up: the one label meant, -1 for none and None when several match equally well."""
     wanted = norm(wanted)
     if not wanted:
         return -1
-    ranks = [3 if t == wanted else 2 if t.startswith(wanted) else 1 if loose and wanted in t else 0 for t in map(norm, labels)]
+    ranks = [3 if t == wanted else 2 if t.startswith(wanted) else 1 if wanted in t else 0 for t in map(norm, labels)]
     best = max(ranks, default=0)
     return -1 if not best else ranks.index(best) if ranks.count(best) == 1 else None
 
@@ -181,6 +181,61 @@ def pick(wanted, labels, loose=True):
 def exact(wanted, labels):
     hits = [i for i, label in enumerate(labels) if norm(wanted) and norm(label) == norm(wanted)]
     return -1 if not hits else hits[0] if len(hits) == 1 else None
+
+
+# Titles.kt: a name presses only what has exactly this name.
+THINGS = ("messages?|notifications?|alerts?|emails?|e-mails?|chats?|(?:missed )?calls?|"
+          "رساله|رسالتان|رسالتين|رسايل|رسائل|اشعار|اشعاران|اشعارين|اشعارات|تنبيه|تنبيهات|مكالمه|مكالمات|محادثه|محادثات")
+FRESH = "unread|new|غير مقروءه|غير مقروء|لم تتم قراءتها|لم تقرا|جديده|جديد|جديدتان|جديدتين|فايته|فائته"
+STATE = ("on|off|selected|not selected|checked|not checked|expanded|collapsed|enabled|disabled|connected|not connected|disconnected|"
+         "tab|button|tab [0-9]+ of [0-9]+|[0-9]+ of [0-9]+|"
+         "محدد|محدده|غير محدد|غير محدده|مفعل|مفعله|غير مفعل|غير مفعله|تشغيل|ايقاف|موسع|موسعه|مصغر|مصغره|متصل|غير متصل|علامه تبويب|زر|[0-9]+ من [0-9]+")
+COUNT = (rf"[0-9]+\+? (?:{FRESH})(?: (?:{THINGS}))?|[0-9]+\+? (?:{THINGS}) (?:{FRESH})|"
+         rf"(?:{THINGS}) (?:جديدتان|جديدتين|جديده|غير مقروءه)")
+STATE_END = re.compile(rf" ?[,،] ?(?:{COUNT}|[0-9]+\+? (?:{THINGS})|رسالتان|رسالتين|اشعاران|اشعارين|{STATE})$")
+COUNT_END = re.compile(rf"(?: has)? \(?(?:{COUNT})\)?$")
+TYPES = str.maketrans({**dict.fromkeys("\u00a0\u202f\u2007", " "), **dict.fromkeys("\u2010\u2011\u2012\u2013\u2212", "-"),
+                       **dict.fromkeys("’‘`", "'"), **dict.fromkeys("“”„«»", '"')})
+
+
+def title_key(words):
+    return norm("".join(str(int(c)) if c.isdecimal() else c for c in words.translate(TYPES)))
+
+
+def bare(key):
+    while True:
+        less = COUNT_END.sub("", STATE_END.sub("", key)).strip()
+        if less in (key, ""):
+            return key
+        key = less
+
+
+def letters(key):
+    return " ".join("".join(c if c.isalnum() or c in "+#&@%$€£" else " " for c in key).split())
+
+
+def named(wanted, items, late=False):
+    """items: (label, pressable, in a list, sensitive). The one pressed, -1 for none and None for several."""
+    key = title_key(wanted)
+    names = [{title_key(label), title_key(label.split(" · ")[0])} - {""} for label, *_ in items]
+    usable = [i for i, item in enumerate(items) if item[1]]
+    near = [i for i in usable if not items[i][3]]
+    groups = [[i for i in usable if key in names[i]], [i for i in near if key in map(bare, names[i])],
+              [i for i in range(len(items)) if key in names[i]],
+              [i for i in near if late and letters(key) and not items[i][2] and letters(key) in map(letters, names[i])]]
+    hits = next(filter(None, groups), []) if key else []
+    return None if len(hits) > 1 else hits[0] if hits else -1
+
+
+def similar(wanted, items):
+    key, ranked = letters(title_key(wanted)), []
+    for i, (label, pressable, *_) in enumerate(items):
+        title = letters(title_key(label.split(" · ")[0]))
+        rank = (0 if title == key else 1 if title.startswith(key) else 2 if key in title else
+                3 if len(title) >= 3 and f" {title} " in f" {key} " else None)
+        if key and title and pressable and rank is not None:
+            ranked.append((rank, i))
+    return [i for _, i in sorted(ranked)][:3]
 
 
 def page_text(items):
@@ -248,15 +303,15 @@ class Phone:
                 raise Refused(f"element {target} is gone: look at the new screen")
             return int(target[1:])
         here = self.shown()
-        pressable = [n for n in here if self.items[n][1].kind != "text"]
-        for loose in (False, True):
-            for group in (pressable, here):
-                i = pick(target[1:], [self.label(n) for n in group], loose)
-                if i is None:
-                    raise Refused(f'several elements match "{target[1:]}": use #N')
-                if i >= 0:
-                    return group[i]
-        raise Refused(f'"{target[1:]}" is not on screen')
+        items = [(self.label(n), self.items[n][1].kind != "text", True, bool(self.risk(n))) for n in here]
+        i = named(target[1:], items, late=True)
+        if i is not None and i >= 0:
+            return here[i]
+        near = ", ".join(f'"{items[k][0].split(" · ")[0]}" #{here[k]}' for k in similar(target[1:], items))
+        if i is None:
+            raise Refused(f'several elements match "{target[1:]}": use #N' + (f". They are {near}" if near else ""))
+        raise Refused(f'no exact match for "{target[1:]}", nothing was pressed. Similar: {near}. Use #N only if it is surely what the user '
+                      "means, else ask" if near else f'"{target[1:]}" is not on screen')
 
     def sensitive(self, command):
         """True for a step the app asks the user about: a send, a payment, a deletion, a grant or Enter."""

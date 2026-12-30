@@ -83,7 +83,7 @@ internal object AssistantInstructions {
         if (!mode.guide) {
             appendLine("A row and its switch can be two lines: click the row to open it, its switch to change it. of \"X\" names the row a button without words is in, id: is only a hint.")
             if (!planner) appendLine("Use settings(target) for Android settings. Other commands go inside act(lines), never as standalone tools.")
-            if (!planner) appendLine("act(lines): up to 12 independent commands. End the batch after a screen change. @\"text\" waits for a visible label.")
+            if (!planner) appendLine("act(lines): up to 12 independent commands. End the batch after a screen change. @\"text\" needs the exact title and waits for it.")
             appendLine(if (vision) ACT_LINES else ACT_LINES.lineSequence()
                 .filterNot { it.startsWith("drag ") }
                 .joinToString("\n").replace(" or click X Y", "").replace(", screenshot", ""))

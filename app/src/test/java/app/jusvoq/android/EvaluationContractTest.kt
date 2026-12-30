@@ -142,8 +142,13 @@ class EvaluationContractTest {
             .put("picks", JSONArray(PICKS.map { (wanted, labels) ->
                 JSONObject().put("wanted", wanted).put("labels", JSONArray(labels))
                     .put("loose", Rules.pick(wanted, labels) ?: JSONObject.NULL)
-                    .put("strict", Rules.pick(wanted, labels, loose = false) ?: JSONObject.NULL)
                     .put("exact", Rules.exactLabel(wanted, labels) ?: JSONObject.NULL)
+            }))
+            // Which element a visible name presses, at once and after the wait for late content.
+            .put("names", JSONArray(NAMES.map { (wanted, items) ->
+                val all = items.map { ScreenText.Called(it.drop(1), "", false, usable = it[0] != 't', listed = it[0] == 'r') }
+                JSONObject().put("wanted", wanted).put("items", JSONArray(items)).put("similar", JSONArray(ScreenText.similar(wanted, all)))
+                    .put("early", ScreenText.meant(wanted, all) ?: JSONObject.NULL).put("late", ScreenText.meant(wanted, all, late = true) ?: JSONObject.NULL)
             }))
             // The page texts come from the evaluator's cases. The app decides which of their labels are sensitive.
             .put("pages", JSONObject().apply {
@@ -196,6 +201,14 @@ class EvaluationContractTest {
             "إعدادات اللغة" to listOf("اعدادات اللغه", "اللغة"), "language" to listOf("Language preferences", "Language"),
             "Language" to listOf("Language", "Language"), "missing" to listOf("Language"), "" to listOf("Language"),
             "لغة" to listOf("اللغة", "الشاشة"),
+        )
+        /** Each item starts with r for a row in a list, b for a button elsewhere or t for plain text. */
+        val NAMES = listOf(
+            "العائلة" to listOf("rالعائلة الكبيرة · هلا", "rسعد · العائلة وصلت"), "العائلة" to listOf("rالعائلة الكبيرة · هلا", "rالعائله · تمام"),
+            "Sara" to listOf("rSara · Hi", "rSara"), "Inbox" to listOf("rInbox, 3 unread"), "WhatsApp" to listOf("bWhatsApp 2 new messages", "tWhatsApp"),
+            "واتساب" to listOf("rواتساب، ٣ رسائل جديدة"), "Team" to listOf("rTeam 2", "rTeam 2 updates"), "Save" to listOf("bSave…"), "سارة" to listOf("rسارة ❤"),
+            "Send" to listOf("bSend…"), "Wi-Fi" to listOf("bWi\u2011Fi · Connected"), "Network" to listOf("tNetwork"), "Chats" to listOf("bChats, tab, 1 of 4"),
+            "" to listOf("bSave"), "missing" to listOf("bSave"),
         )
     }
 }

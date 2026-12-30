@@ -822,21 +822,28 @@ class PhoneControl : AccessibilityService() {
             // The words often belong to a text beside the slider.
             val screen = reader.read()
             val sliders = screen.elements.filter { ScreenReader.isSlider(it.node) }
-            val i = Rules.pick(t.text, sliders.map { it.label.ifEmpty { it.name } }) ?: throw ActionFailed("several sliders match \"${t.text}\": use #N")
+            // Among sliders alone, the name of the row is the name of the slider.
+            val i = ScreenText.meant(t.text, sliders.map { ScreenText.Called(it.label, it.name, shared = false, usable = true) })
+                ?: throw ActionFailed("several sliders match \"${t.text}\": use #N")
             if (i >= 0) return sliders[i] to screen
         }
         return named(t.text)
     }
 
+    /** Late content gets a moment, but only for the exact name. A name that is only similar is reported, never used. */
     private suspend fun named(target: String): Pair<Element, Snapshot> {
         val start = SystemClock.uptimeMillis()
         while (true) {
-            // The previous screen may still be showing, so give a better match time to appear.
-            val loose = SystemClock.uptimeMillis() - start > 1500
+            val late = SystemClock.uptimeMillis() - start > EXACT_MS
             val screen = reader.read()
-            val i = ScreenText.meant(target, screen.elements.map { it.called }, loose)
-                ?: throw ActionFailed("several elements match \"$target\": use #N")
-            if (i >= 0) return screen.elements[i] to screen
+            val called = screen.elements.map { it.called }
+            val i = ScreenText.meant(target, called, late)
+            if (i != null && i >= 0) return screen.elements[i] to screen
+            if (i == null || late) {
+                val similar = ScreenText.similar(target, called).map { k -> screen.elements[k].let { Titles.of(it.field.ifEmpty { it.title }) to "#${it.id}" } }
+                if (i == null) throw ActionFailed(Titles.several(target, similar))
+                if (similar.isNotEmpty()) throw ActionFailed(Titles.none(target, similar))
+            }
             if (SystemClock.uptimeMillis() - start > 3000) throw ActionFailed("\"$target\" is not on screen")
             delay(150)
         }
@@ -1360,6 +1367,8 @@ class PhoneControl : AccessibilityService() {
         /** Shapes that mark an element, as opposed to free drawing. */
         private val POINTING = setOf("box", "ellipse", "circle", "arrow", "step", "label")
         private const val SLIDE_MS = 260L
+        /** How long an exact name may take to appear before a similar one is reported. */
+        private const val EXACT_MS = 1_500L
         // Lists report a movement about every 100 ms, so a shorter silence already means that they stopped.
         private const val SCROLL_QUIET = 180L
         /** How long a requested Settings page may leave the previous app in front. Used only while it does. */

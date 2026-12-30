@@ -9,7 +9,7 @@ internal object FollowUp {
     data class Spot(val id: Int, val label: String, val window: Int, val pressable: Boolean, val editable: Boolean,
         /** The name a switch has from its row, and everything that can make it sensitive. See [Element]. */
         val name: String = "", val shared: Boolean = false, val names: List<String> = listOf(label),
-        val control: Boolean = false)
+        val control: Boolean = false, val field: String = "")
     class Screen(val spots: List<Spot>, val texts: String)
 
     private class Use(val target: Target, val press: Boolean)
@@ -69,7 +69,7 @@ internal object FollowUp {
         is Target.Ref -> screen.spots.find { it.id == target.id }
         // The same order of preference as the press itself.
         is Target.Named -> ScreenText.meant(target.text,
-            screen.spots.map { ScreenText.Called(it.label, it.name, it.shared, it.pressable || it.editable, it.control) }, loose = false)?.let(screen.spots::getOrNull)
+            screen.spots.map { ScreenText.Called(it.label, it.name, it.shared, it.pressable || it.editable, it.control, it.field) })?.let(screen.spots::getOrNull)
         is Target.At -> null
     }
 
@@ -78,6 +78,6 @@ internal object FollowUp {
         spot.names.first().isNotBlank() && Rules.ask(spot.names, texts) == Rules.Ask.NOTHING
 
     fun screen(s: Snapshot) = Screen(s.elements.map {
-        Spot(it.id, it.label, it.node.windowId, it.node.isClickable, it.node.isEditable, if (it.control) it.name else "", it.shared, it.names, it.control)
+        Spot(it.id, it.label, it.node.windowId, it.node.isClickable, it.node.isEditable, if (it.control) it.name else "", it.shared, it.names, it.control, it.field)
     }, s.texts)
 }
