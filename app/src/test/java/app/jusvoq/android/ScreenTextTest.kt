@@ -94,6 +94,16 @@ class ScreenTextTest {
         }
     }
 
+    /** Android 17's list of app notifications: the switch repeats the name of the app. */
+    @Test fun aSwitchThatSaysTheNameOfItsRowNeedsItsNumber() {
+        for (summary in listOf("", " · 41 hours ago", " · قبل ساعة")) {
+            val all = listOf(ScreenText.Called("Play Store$summary", "", false, true), ScreenText.Called("Play Store", "", false, true, control = true),
+                ScreenText.Called("Quick Share", "", false, true, control = true))
+            assertEquals(0, ScreenText.meant("Play Store", all, loose = false))
+            assertEquals("Without such a row the switch answers", 2, ScreenText.meant("Quick Share", all, loose = false))
+        }
+    }
+
     @Test fun aSwitchThatOnlyShowsTheStateOfItsRowIsOneLineWithIt() {
         assertEquals(listOf("switch \"Dark theme · Never on\" on"), plain(oneTarget(100, "Dark theme", "Never on", true)))
         // A frame without words around the switch: the frame is the switch.

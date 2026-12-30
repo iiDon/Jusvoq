@@ -22,7 +22,7 @@ class Element(
 
     val names get() = names(label, name, about, control, hint)
 
-    internal val called get() = ScreenText.Called(label, if (control) name else "", shared, node.isClickable || node.isEditable)
+    internal val called get() = ScreenText.Called(label, if (control) name else "", shared, node.isClickable || node.isEditable, control)
 
     fun at(box: Rect) = Element(id, node, label, box, line, name, about, control, shared, hint, shown)
 

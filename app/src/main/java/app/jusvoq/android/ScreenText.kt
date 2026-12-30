@@ -218,8 +218,8 @@ internal class ScreenText(private val w: Int, private val h: Int) {
         if (more.isNotEmpty()) append(" more $more")
     }
 
-    /** One element as a name on the screen can mean it. [usable]: it can be pressed or typed into. */
-    class Called(val label: String, val name: String, val shared: Boolean, val usable: Boolean)
+    /** One element as a name on the screen can mean it. [usable]: it can be pressed or typed into. [control]: a switch or slider. */
+    class Called(val label: String, val name: String, val shared: Boolean, val usable: Boolean, val control: Boolean = false)
 
     companion object {
         const val MAX = 130
@@ -396,11 +396,16 @@ internal class ScreenText(private val w: Int, private val h: Int) {
 
         /**
          * The one element a name on the screen means: -1 for none, null for several. Things that can be pressed come
-         * before plain text. A switch in a row that can be pressed itself does not answer to the row's name.
+         * before plain text. A switch in a row that can be pressed itself does not answer to the row's name, also when the
+         * switch says that name too.
          */
         fun meant(wanted: String, all: List<Called>, loose: Boolean): Int? {
             val usable = all.indices.filter { all[it].usable }
-            val i = Rules.pick(wanted, usable.map { k -> all[k].label.ifEmpty { if (all[k].shared) "" else all[k].name } }, loose) ?: return null
+            val titles = usable.filter { !all[it].control }.mapTo(HashSet()) { Rules.norm(all[it].label.substringBefore(" · ")) }
+            val i = Rules.pick(wanted, usable.map { k ->
+                val e = all[k]
+                if (e.control && Rules.norm(e.label) in titles) "" else e.label.ifEmpty { if (e.shared) "" else e.name }
+            }, loose) ?: return null
             return if (i >= 0) usable[i] else Rules.pick(wanted, all.map { it.label }, loose)
         }
     }
