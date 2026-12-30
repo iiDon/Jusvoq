@@ -330,6 +330,25 @@ class ChatGptSessionTest {
         assertNull("A dropped request is not a problem", session.state.value.problem)
     }
 
+    @Test fun signingOutEndsTheOpenConnectionBeforeTheNetworkAnswers() = runBlocking {
+        val session = signedIn()
+        val socket = PlanSocket(openAi.client, session, CoroutineScope(SupervisorJob() + Dispatchers.IO), SocketRoute(), clock::get)
+        socket.open()
+        withTimeout(5_000) { while (!socket.isOpen) kotlinx.coroutines.delay(2) }
+        assertEquals("Bearer SECRET_ACCESS_1", openAi.upgrades.single().authorization)
+        val asked = CountDownLatch(1)
+        val answer = CountDownLatch(1)
+        openAi.revoke = { asked.countDown(); answer.await(10, java.util.concurrent.TimeUnit.SECONDS); FakeOpenAi.Answer(200, "") }
+        session.signOut()
+        assertTrue(asked.await(5, java.util.concurrent.TimeUnit.SECONDS))
+        assertFalse(socket.isOpen)
+        withTimeout(5_000) { while (!openAi.peers.single().closed) kotlinx.coroutines.delay(2) }
+        answer.countDown()
+        withTimeout(5_000) { session.state.first { !it.working } }
+        assertEquals("Nothing opens again", 1, openAi.upgrades.size)
+        socket.close()
+    }
+
     @Test fun theConnectionIsWarmedAtOpenAiWithoutAToken() {
         assertEquals("https://api.openai.com/", warmUrl(Prefs.defaultEndpoint(CHATGPT)).toString())
         assertEquals("api.openai.com", OpenAiAuth.RESPONSES.toHttpUrl().host)

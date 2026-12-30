@@ -37,6 +37,16 @@ internal class Brain(
     } else null
     val plansOnChatGpt get() = longTasks != null
 
+    /** Only for [chat]: the judge's questions would push the conversation out of the server's memory. */
+    @Volatile private var socket: PlanSocket? = null
+
+    /** Opens the plan's connection for this call. A private session stays on HTTP, with its check before every send. */
+    fun connect(scope: kotlinx.coroutines.CoroutineScope) {
+        if (plan != null && !access.readOnly && socket == null) socket = PlanSocket(http, prefs.chatGpt, scope).also(PlanSocket::open)
+    }
+
+    fun close() { socket?.close() }
+
     private fun geminiKey(): String {
         if (base != URL) return "test"
         if (!gemini || prefs.provider != "gemini") throw ActionFailed("Restart after changing providers")
@@ -65,12 +75,12 @@ internal class Brain(
 
     /** A provider without Gemini's fallback model. */
     private suspend fun direct(model: String, body: String, guard: ReadOnlyTurn?, onText: (String) -> Unit = {},
-        search: Boolean = false): JSONObject {
+        search: Boolean = false, socket: PlanSocket? = null): JSONObject {
         val clock = currentCoroutineContext()[ModelClock]
         val count = { usage: TokenUsage -> count(usage); clock?.used(usage); Unit }
         if (plan == null) return adapter!!.complete(http, body, prefs, count, onText)
         if (prefs.provider != CHATGPT) throw ActionFailed("Model settings changed. Restart the session.")
-        return plan.complete(http, JSONObject(body), model, { guard?.requireCurrent() }, onText, search, count)
+        return plan.complete(http, JSONObject(body), model, { guard?.requireCurrent() }, onText, search, count, socket)
     }
 
     /** Debug builds only, and numbers only: shows how much of a request the provider had already read. */
@@ -93,7 +103,9 @@ internal class Brain(
             val frame = jpeg.takeIf { prefs.vision }
             val model = adapter?.model ?: prefs.plannerModel
             val search = plan != null && WebSearch.allowed(searchProfile, access, guard)
-            val reply = sendIfCurrent(guard, { request(system, turns, tools, frame, model, keepsScreens && guard == null) }) { direct(model, it, guard, search = search) }
+            val reply = sendIfCurrent(guard, { request(system, turns, tools, frame, model, keepsScreens && guard == null) }) {
+                direct(model, it, guard, search = search, socket = socket.takeIf { guard == null })
+            }
             return Turn(reply, model, sources = if (search) ResponsesApi.sources(reply) else emptyList())
         }
         var last: GeminiBusy? = null

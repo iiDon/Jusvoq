@@ -118,6 +118,9 @@ internal class PrefixPhone(private val server: FakeOpenAi, private val model: St
     /** Every page has something only a picture shows, so each step sends one. */
     @Volatile var drawn = true
     @Volatile var window: Any? = null
+    /** The open connection of issue #75, when a test uses one. */
+    @Volatile var socket: PlanSocket? = null
+    val ran = java.util.concurrent.CopyOnWriteArrayList<String>()
     override fun window() = window
     private val random = Random(7)
     private var page = 0
@@ -155,6 +158,7 @@ internal class PrefixPhone(private val server: FakeOpenAi, private val model: St
     override suspend fun picture(): String? = if (!vision) null else java.util.Base64.getEncoder().encodeToString(ByteArray(PICTURE).also(random::nextBytes))
     override suspend fun run(call: ToolCall): JSONObject {
         page++
+        ran += call.id
         return JSONObject().put("ok", true).put("done", JSONArray().put("pressed")).put("screen", seen()).also { readyAt += System.nanoTime() }
     }
     override suspend fun shortcut(attempt: ScrollContext.Attempt, beforeDispatch: () -> Unit): JSONObject = error("not used")
@@ -163,7 +167,7 @@ internal class PrefixPhone(private val server: FakeOpenAi, private val model: St
     override suspend fun transcribe(wav: String) = ""
     override suspend fun chat(system: String, turns: List<Turn>, tools: JSONArray, jpeg: String?, guard: ReadOnlyTurn?) =
         Turn(plan.complete(server.client, JSONObject(geminiRequest(system, turns, tools, jpeg, model, true, false, append = keepsScreens && guard == null)),
-            model, search = true), model)
+            model, search = true, socket = socket), model)
 
     private companion object { const val PICTURE = 75_000 }
 }

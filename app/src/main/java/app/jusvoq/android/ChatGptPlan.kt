@@ -28,10 +28,13 @@ internal class ChatGptPlan(
      *
      * A refused request is repeated with one thing less each time: another token, no reasoning setting, no effort update,
      * no cache breakpoints, no web search. Nothing comes back once removed, so this ends after six requests at most.
+     *
+     * [socket] is the open connection of a chat. It gets the first request only. When it has no answer to give, the same
+     * request goes over HTTP at once.
      */
     suspend fun complete(
         http: OkHttpClient, payload: JSONObject, model: String, check: () -> Unit = {}, onText: (String) -> Unit = {},
-        search: Boolean = false, onUsage: (TokenUsage) -> Unit = {},
+        search: Boolean = false, onUsage: (TokenUsage) -> Unit = {}, socket: PlanSocket? = null,
     ): JSONObject {
         var stale: String? = null
         val tools = ResponsesApi.declared(payload).isNotEmpty()
@@ -41,15 +44,25 @@ internal class ChatGptPlan(
         // What this request learned about the model. A guess counts only when leaving it out was the last change.
         val named = mutableListOf<MutableSet<String>>()
         var guess: MutableSet<String>? = null
+        var line = socket
         while (true) {
-            val token = try { tokens.access(stale) } catch (e: PlanFailed) { throw failed(e.problem, e.detail) }
+            val token = try { tokens.access(stale) } catch (e: PlanFailed) {
+                socket?.drop()
+                throw failed(e.problem, e.detail)
+            }
             val reasoning = ResponsesApi.reasons(model) && model !in plain
             val body = ResponsesApi.encode(payload, model, vision, reasoning, searching, marking, updating)
             val request = Request.Builder().url(OpenAiAuth.RESPONSES).header("Authorization", "Bearer $token")
                 .post(body.toString().toRequestBody(JSON)).build()
             check()
             try {
-                return responsesStream(http, request, tools, onText, searching, onUsage).also {
+                val tried = line
+                line = null
+                val reply = tried?.ask(token, body, tools, searching, onText, onUsage) ?: run {
+                    if (tried != null) check()
+                    responsesStream(http, request, tools, onText, searching, onUsage).also { tried?.workedOverHttp() }
+                }
+                return reply.also {
                     // Only a success right after leaving something out proves that it was the problem.
                     (named + listOfNotNull(guess)).forEach { it += model }
                     tokens.report(null)

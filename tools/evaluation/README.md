@@ -86,7 +86,7 @@ python tools/evaluation/chat.py --live --max-requests 816 --max-cost 3
 | Model | Likely cost, USD | At the request limit, USD |
 | --- | ---: | ---: |
 | `gpt-6.1-terra` | 1.53 | 8.76 |
-| `gpt-6.3-astra` | 11.62 | 65.04 |
+| `gpt-6.3-astra` | 11.62 | 65.05 |
 | `gpt-6-luna` | 0.23 | 1.52 |
 
 The estimate uses [OpenAI's prices](https://developers.openai.com/api/docs/pricing) read on 30 December 2026, 600 output tokens per reply, 8,000 tokens per search and no reuse from the prompt cache. Check the prices in `chat.py` before a run. The likely cost is for 172 requests. A case may use up to 8, so the request limit must cover 816. The run stops before the next request once `--max-cost` is spent. One reply can go over it, because the app sends no output limit and neither does this tool. Three failed requests in a row also stop the run. Nothing is retried.

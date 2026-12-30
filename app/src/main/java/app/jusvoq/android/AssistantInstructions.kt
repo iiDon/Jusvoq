@@ -27,7 +27,7 @@ internal object AssistantInstructions {
                 else -> "ask one focused question before acting."
             })
         appendLine("Use the latest result directly. After scrolling, navigation, interruption or reconnect, discard stale IDs and coordinates. Refresh only if evidence is missing or conflicting.")
-        if (keepsScreens) appendLine("This conversation still holds a few past screens as text, without their pictures. Only the newest shows the phone now. " +
+        if (keepsScreens) appendLine("This conversation still holds a few past screens as text, and maybe an old picture. Only the newest shows the phone now. " +
             "Never act on, or report as current, anything that only an earlier one shows.")
         appendLine(mode.guidance(planner))
         appendLine("When asked to compose, write the draft yourself. Never ask for the wording or invent personal facts. A draft in this conversation needs no contact lookup. Resolve duplicate names before opening a recipient's chat.")

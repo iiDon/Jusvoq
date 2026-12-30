@@ -105,7 +105,7 @@ For other requests, a chat model can start preparing its answer while you finish
 
 With a chat model on Android 13 and later, if the phone's speech service supports it, Jusvoq waits less after you finish: about half a second for a complete request your phone handles itself, and about three quarters of a second for other sentences. If your words sound unfinished, such as “and…”, a contact or a timer without its length, it waits a second and a half as before. If you go on after a short pause, the rest joins your request.
 
-To see where the time goes, open **Settings → Advanced settings → Speed of the last request**. It shows times and token counts for the last 20 voice requests with a chat model, never your words. They stay in memory until the app closes and are never sent. You can copy them.
+To see where the time goes, open **Settings → Advanced settings → Speed of the last request**. It shows times and token counts for the last 20 voice requests with a chat model, never your words. On a ChatGPT plan it also says whether the answer came over one open connection (**WebSocket**) or separate requests (**HTTP**). They stay in memory until the app closes and are never sent. You can copy them.
 
 While the assistant is working, select **Stop task** to interrupt the current operation and keep the call open. Stopping cannot reverse a completed action.
 

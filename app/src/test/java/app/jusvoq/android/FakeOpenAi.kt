@@ -27,6 +27,57 @@ internal class FakeOpenAi : AutoCloseable {
 
     class Answer(val status: Int, val body: String)
 
+    /** The server's side of one WebSocket. [next] is null once the app closed it. */
+    class Peer(val authorization: String?, val url: String, private val input: java.io.InputStream, private val out: OutputStream) {
+        /** Size of the last message. */
+        var bytes = 0
+            private set
+        @Volatile var closed = false
+            private set
+
+        fun next(): JSONObject? {
+            val text = java.io.ByteArrayOutputStream()
+            while (true) {
+                val first = input.read()
+                if (first < 0) { closed = true; return null }
+                val second = input.read()
+                check(second and 0x80 != 0) { "A client masks its frames" }
+                val length = when (val n = second and 0x7f) { 126 -> number(2); 127 -> number(8); else -> n }
+                val mask = input.readNBytes(4)
+                val data = input.readNBytes(length)
+                for (i in data.indices) data[i] = (data[i].toInt() xor mask[i % 4].toInt()).toByte()
+                when (first and 0x0f) {
+                    8 -> { closed = true; runCatching { frame(8, data) }; return null }
+                    9 -> frame(10, data)
+                    0, 1 -> {
+                        text.write(data)
+                        if (first and 0x80 != 0) { bytes = text.size(); return JSONObject(text.toString("UTF-8")) }
+                    }
+                }
+            }
+        }
+
+        private fun number(bytes: Int) = input.readNBytes(bytes).fold(0) { sum, b -> (sum shl 8) or (b.toInt() and 0xff) }
+
+        fun send(vararg events: JSONObject) = events.forEach { frame(1, it.toString().toByteArray()) }
+
+        @Synchronized private fun frame(kind: Int, data: ByteArray) {
+            out.write(0x80 or kind)
+            if (data.size < 126) out.write(data.size)
+            else { out.write(127); for (i in 7 downTo 0) out.write(((data.size.toLong() shr (8 * i)) and 0xff).toInt()) }
+            out.write(data)
+            out.flush()
+        }
+    }
+
+    /** What the server answers instead of opening a WebSocket. */
+    @Volatile var refusal: Answer? = null
+    val peers = CopyOnWriteArrayList<Peer>()
+    /** Every attempt to open one. */
+    val upgrades = CopyOnWriteArrayList<Seen>()
+    /** Talks to one open WebSocket. When it returns the connection ends. */
+    @Volatile var socket: (Peer) -> Unit = { while (it.next() != null) Unit }
+
     private val server = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))
     val seen = CopyOnWriteArrayList<Seen>()
     fun to(url: String) = seen.filter { it.url == url }
@@ -61,6 +112,17 @@ internal class FakeOpenAi : AutoCloseable {
         val headers = head.lines().drop(1).filter { ':' in it }.associate { it.substringBefore(':').lowercase() to it.substringAfter(':').trim() }
         val body = String(input.readNBytes(headers["content-length"]?.toInt() ?: 0))
         val request = Seen(headers.getValue("x-meant-for"), headers["authorization"], body)
+        if (headers["upgrade"] == "websocket") {
+            upgrades += request
+            refusal?.let { return reply(socket.getOutputStream(), it) }
+            val accept = Base64.getEncoder().encodeToString(java.security.MessageDigest.getInstance("SHA-1")
+                .digest((headers.getValue("sec-websocket-key") + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").toByteArray()))
+            socket.getOutputStream().run {
+                write("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: $accept\r\n\r\n".toByteArray())
+                flush()
+            }
+            return this.socket(Peer(request.authorization, request.url, input, socket.getOutputStream()).also(peers::add))
+        }
         seen += request
         val out = socket.getOutputStream()
         when (request.url) {
@@ -134,6 +196,15 @@ internal class FakeOpenAi : AutoCloseable {
         fun call(id: String, name: String, args: String) = JSONObject().put("id", "fc_$id").put("type", "function_call").put("status", "completed")
             .put("call_id", id).put("namespace", "phone").put("name", name).put("arguments", args)
         fun reasoning() = JSONObject().put("id", "rs_1").put("type", "reasoning").put("summary", JSONArray()).put("encrypted_content", "OPAQUE")
+        /** A whole valid stream that can be continued from [id]. */
+        fun stream(id: String, vararg items: JSONObject): List<JSONObject> =
+            listOf(JSONObject().put("type", "response.created").put("response", JSONObject().put("id", id))) +
+                stream(*items).onEach { if (it.getString("type") == "response.completed") it.getJSONObject("response").put("id", id) }
+
+        /** A refusal in the form of the WebSocket guide. */
+        fun refused(status: Int, code: String, param: String? = null) = JSONObject().put("type", "error").put("status", status)
+            .put("error", JSONObject().put("type", "invalid_request_error").put("code", code).put("message", "words").put("param", param ?: JSONObject.NULL))
+
         fun completed(vararg output: JSONObject) = JSONObject().put("type", "response.completed").put("response", JSONObject()
             .put("status", "completed").put("error", JSONObject.NULL).put("incomplete_details", JSONObject.NULL).put("output", JSONArray(output.toList())))
 

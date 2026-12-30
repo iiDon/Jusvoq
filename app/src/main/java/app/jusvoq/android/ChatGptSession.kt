@@ -423,6 +423,8 @@ internal class ChatGptSession(
         job = scope.launch {
             // Waits for a refresh in progress, so the token revoked here is the latest one.
             val problem = lock.withLock {
+                // Before the network is asked, which can take a while.
+                PlanSocket.signedOut()
                 val a = account
                 val confirmed = a == null || !a.signedIn || revoke(a.clientId, a.refresh)
                 val saved = runCatching { store(a?.signedOut()) }.isSuccess
