@@ -148,6 +148,7 @@ class LearnTabsTest {
             assertNull(replay(way!!, app))
             assertEquals(1, app.pressed.size)
         }
+        for ((label, name) in listOf("Updates (12)" to "Updates", "Chats, 99+" to "Chats", "الدردشات (٣)" to "الدردشات", "Top 10" to "Top 10", "(3)" to "(3)")) assertEquals(label, Titles.key(name), Titles.tab(label))
         assertEquals("tab names that only differ in the note are not told apart", Titles.tab("Work: Inbox"), Titles.tab("Work: Sent"))
         why(Why.NOT_ALONE, run(App(mutableMapOf("Home" to Page(listOf("a"), listOf("Home", "Work: Inbox", "Work: Sent")), "Work: Inbox" to Page(listOf("b")))), "Work: Inbox"))
     }
