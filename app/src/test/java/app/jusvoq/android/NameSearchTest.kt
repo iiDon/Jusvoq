@@ -278,6 +278,61 @@ class NameSearchTest {
         assertTrue(runBlocking { NameSearch.run(stuck.items[90], NameSearch.ALL, false, false, never) } is NameSearch.Exact)
     }
 
+    /** Rows show [text] until [late] ms after they came onto the screen. With [never] these stay like that. */
+    private class Slow(val phone: Phone, val late: Long, val text: String = "…", val never: Set<Int> = emptySet()) : NamePages by phone {
+        private val since = HashMap<Int, Long>()
+        private fun shown() = phone.screen.mapIndexed { i, name ->
+            val at = phone.at + i
+            if (at in never || phone.clock - since.getOrPut(at) { phone.clock } < late) text else name
+        }
+        override suspend fun names(): List<String> { val title = phone.names().first(); return listOf(title) + shown() }
+        override fun list(): NameList { val now = phone.list(); return NameList(shown().mapIndexed { i, name -> NameRow(name, now.rows[i].position) }, now.total, now.jumps, now.loading, now.up) }
+        override suspend fun again() { phone.clock += 40 }
+    }
+
+    @Test fun rowsThatStillLoadTheirNamesAreNotRead() {
+        for (text in listOf("…", "...", "Loading", "جار التحميل")) for (sorted in listOf(true, false)) {
+            val list = latin(60).let { if (sorted) it.sorted() else it }
+            for (i in listOf(0, 20, 45, 59)) {
+                val slow = Slow(Phone(list.toMutableList(), jumps = true), late = 300, text)
+                assertTrue("$text $sorted $i", runBlocking { NameSearch.run(list[i], NameSearch.ALL, true, false, slow) } is NameSearch.Exact)
+            }
+            val slow = Slow(Phone(list.toMutableList(), jumps = true), late = 300, text)
+            assertEquals(NameSearch.None, runBlocking { NameSearch.run("Mmmfamily", NameSearch.ALL, true, false, slow) { trip = it } })
+            assertEquals(0, trip!!.unread)
+            assertTrue(sorted || trip!!.whole)
+        }
+    }
+
+    @Test fun aListWithUnreadRowsIsNeverTheWholeList() {
+        for (jumps in listOf(true, false)) for (sorted in listOf(true, false)) {
+            val list = latin(60).let { if (sorted) it.sorted() else it }
+            val all = Slow(Phone(list.toMutableList(), jumps), late = Long.MAX_VALUE)
+            assertEquals(NameSearch.None, runBlocking { NameSearch.run(list[30], NameSearch.ALL, true, false, all) { trip = it } })
+            assertFalse(trip!!.whole)
+            assertTrue(trip!!.told(), "whole" !in trip!!.told() && trip!!.unread > 0)
+            assertTrue("it does not wait on every screen: ${all.phone.clock}", all.phone.clock < 5_000)
+            // Only the wanted one is missing, and the rest of the list is sorted around it.
+            val one = Slow(Phone(list.toMutableList(), jumps), late = 0, never = setOf(30))
+            assertEquals(NameSearch.None, runBlocking { NameSearch.run(list[30], NameSearch.ALL, true, false, one) { trip = it } })
+            assertFalse("$jumps $sorted: ${trip!!.told()}", trip!!.whole || trip!!.ended == NameSearch.Ended.SORTED && jumps)
+        }
+    }
+
+    @Test fun namesThatComeLaterAreReadInTheSecondLook() {
+        val list = latin(60)
+        val slow = Slow(Phone(list.toMutableList(), jumps = true), late = 1_500)
+        assertTrue(runBlocking { NameSearch.run(list[30], NameSearch.ALL, true, false, slow) } is NameSearch.Exact)
+    }
+
+    @Test fun aNameThatIsThereManyTimesIsNoPlaceholderWhenItIsWanted() {
+        val rows = List(8) { NameRow("Mum", it) } + NameRow("Ali", 8)
+        assertEquals(setOf("Mum"), Placeholder.of(rows, "Ali"))
+        assertEquals(emptySet<String>(), Placeholder.of(rows, "mum"))
+        assertEquals(emptySet<String>(), Placeholder.of(listOf(NameRow("Ali", 0), NameRow("Ali", 1)), "Omar"))
+        assertEquals(setOf("…", ""), Placeholder.of(listOf(NameRow("…", 0), NameRow("Ali", 1), NameRow("", 2)), "Omar"))
+    }
+
     @Test fun afterASortedMissTheListIsBackWhereItWas() {
         val phone = Phone(latin(300).sorted().toMutableList(), jumps = true, at = 40)
         assertEquals(NameSearch.None, search(phone, "Mmmfamily"))

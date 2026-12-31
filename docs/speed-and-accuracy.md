@@ -410,6 +410,8 @@ A search by name used to stop after six screens, about 70 names. Now it goes on 
 
 **When an order is believed.** At least 12 rows must stand in rising order without one that contradicts, and any contradiction above only counts as another section, such as favourites. Names are compared only by letters that every sorting agrees on. Accents, digits, signs, spaces against letters, ة, ى, ؤ and ئ, and a leading "ال" or "The" give no answer, and then the search goes on. A page by page search also looks at six screens first, so it never sees less than before, and needs 24 rows in order.
 
+**Rows without their names yet.** Some apps show "…", or one and the same text in most rows, while a list loads. Such a screen gets up to 0.6 s, a list that can jump gets a second look at those rows at the end, and they never prove an order. When some stay like that the result says how many, and never "the whole list". After two waits for nothing the search goes on without waiting, because a call log can also show one name in most rows.
+
 **What a miss tells the model.** How much was searched and why it stopped, and the page's own search field or button when it has one. Nothing is typed by itself. After the time is over, the same search goes on from there.
 
 **The way back** to a similar name, or to the start when there is none, is one step where the list takes a position. Without that it goes back over at most six screens, and otherwise says how far up the name is.

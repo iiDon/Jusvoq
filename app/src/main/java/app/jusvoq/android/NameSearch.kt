@@ -11,6 +11,17 @@ internal class NameRow(val title: String, val position: Int?)
  */
 internal class NameList(val rows: List<NameRow>, val total: Int = 0, val jumps: Boolean = false, val loading: Boolean = false, val up: Boolean = false)
 
+/** Rows that are there before their names are: "…", or one and the same text in most of them. */
+internal object Placeholder {
+    private val dots = Regex("[\\s.…·•_–—-]*")
+
+    /** The titles in [rows] that stand for a name still to come. [wanted] is never one. */
+    fun of(rows: List<NameRow>, wanted: String): Set<String> {
+        val same = rows.groupingBy { it.title }.eachCount().filterValues { it >= 3 && it * 2 > rows.size }.keys
+        return rows.map { it.title }.filterTo(HashSet()) { (it in same || dots.matches(it)) && Titles.key(it) != Titles.key(wanted) }
+    }
+}
+
 /** The phone's side of [NameSearch]. Every function may throw [ActionFailed], also because the user stopped or corrected it. */
 internal interface NamePages {
     /** A sideways list can show the same names twice in a row and still go on. */
@@ -74,13 +85,13 @@ internal object NameSearch {
     }
 
     /** What the search did, for the one who asked. [names]: how many different ones it saw. [whole]: it saw the list from its start to its end.
-     * [above]: screens up to the similar name that was not scrolled back to. */
-    class Trip(val ended: Ended, val names: Int, val whole: Boolean, val above: Int = 0) {
+     * [above]: screens up to the similar name that was not scrolled back to. [unread]: rows that never showed a name of their own. */
+    class Trip(val ended: Ended, val names: Int, val whole: Boolean, val above: Int = 0, val unread: Int = 0) {
         /** In a few words, for the model. */
         fun told(): String = searched() + if (above > 0) ". The similar one is about $above screens up" else ""
 
         private fun searched() = when (ended) {
-            Ended.END -> if (whole) "the whole list, about $names names" else "from here to the end of the list, about $names names. What is above was not searched"
+            Ended.END -> if (unread > 0) "about $names names, but about $unread rows showed no name of their own, perhaps because they were still loading" else if (whole) "the whole list, about $names names" else "from here to the end of the list, about $names names. What is above was not searched"
             Ended.SORTED -> "the list is sorted and has no such name where it would be"
             Ended.TIME -> "about $names names in ${BUDGET_MS / 1000} seconds, and the list goes on. The same search again continues from here"
             Ended.PAGES -> "about $names names"
@@ -116,26 +127,46 @@ internal object NameSearch {
         private var above = 0
         private val titles = HashMap<Int, String>()
 
-        fun trip() = Trip(ended, counted.size, whole, above)
+        private var blank = emptySet<String>() // of this screen, see [Placeholder]
+        private val unread = HashSet<Int>()
+        private var hazy = 0 // the same in a list that does not number its rows
+        private var vain = 0 // waits in a row that brought no names
+
+        fun trip() = Trip(ended, counted.size, whole, above, unread.size + hazy)
         private fun spent() = pages.now() - begin
         private val lasting get() = !pages.sideways && spent() >= BUDGET_MS
 
         /** Reads the page. Not null when the search is over. */
         private suspend fun look(above: Boolean = false): Found? {
-            names = pages.names()
-            list = pages.list()
-            stale = if (names.count { it.isNotEmpty() && seen.add(it) } > 0) 0 else stale + 1
-            names.filterTo(counted) { it.isNotEmpty() }
+            read()
+            if (blank.isNotEmpty() && vain < 2) {
+                val until = pages.now() + LOADING_MS
+                var tries = 0
+                while (blank.isNotEmpty() && exactly(target, names, exact) == -1 && pages.now() < until && tries++ < 2 * AGAIN) { pages.again(); read() }
+                vain = if (blank.isEmpty()) 0 else vain + 1
+            }
+            val real = names.filter { it.isNotEmpty() && Titles.of(it) !in blank }
+            stale = if (real.count(seen::add) > 0 || blank.isNotEmpty()) 0 else stale + 1
+            counted += real
             list?.let { now ->
                 if (now.total > total && total > 0) grew = true
                 total = now.total
-                order.add(now.rows, above)
-                for (row in now.rows) row.position?.let { covered += it; titles[it] = row.title }
+                val rows = now.rows.filter { it.title !in blank }
+                order.add(rows, above)
+                for (row in now.rows) row.position?.let { covered += it; if (row.title in blank) unread += it }
+                for (row in rows) row.position?.let { unread -= it; titles[it] = row.title }
+                hazy += now.rows.count { it.position == null && it.title in blank }
             }
             val i = exactly(target, names, exact) ?: return Several
             if (i >= 0) return Exact(i)
-            if (!exact) for (name in names) rank(target, name)?.let { near.putIfAbsent(name, Near(it, step, position(name))) }
+            if (!exact) for (name in real) rank(target, name)?.let { near.putIfAbsent(name, Near(it, step, position(name))) }
             return null
+        }
+
+        private suspend fun read() {
+            names = pages.names()
+            list = pages.list()
+            blank = list?.let { Placeholder.of(it.rows, target) }.orEmpty()
         }
 
         private fun position(name: String) = list?.rows?.let { rows -> rows.find { it.title == Titles.of(name) } ?: rows.firstOrNull() }?.position
@@ -201,7 +232,7 @@ internal object NameSearch {
                 val from = (place.before ?: -1) + 1
                 val to = (place.after ?: total) - 1
                 val gap = open(from..to)
-                if (gap == null) { sorted = place.takeIf { it.proven }; break }
+                if (gap == null) { sorted = place.takeIf { it.proven && unread.none { row -> row in from..to } }; break }
                 ask = maxOf(from, (from + to) / 2 - list!!.rows.size / 2).let { if (it in covered) gap else it }
             }
             if (sorted != null) {
@@ -209,6 +240,7 @@ internal object NameSearch {
                 if (exact) return None.also { home() }
             }
             var cursor = sorted?.let { it.after ?: total } ?: origin!!
+            var again = false
             while (lost < 3) {
                 if (spent() >= if (sorted != null) SIMILAR_MS else BUDGET_MS) {
                     if (sorted == null) ended = Ended.TIME else if (near.isEmpty()) home()
@@ -219,7 +251,14 @@ internal object NameSearch {
                     else open(cursor until total) ?: open(0 until minOf(cursor, total))
                 if (at == null) {
                     if (sorted == null && (list?.loading == true || grew) && pages.more()) { look()?.let { return it }; if (open(0 until total) != null) continue }
-                    whole = true
+                    if (unread.isNotEmpty() && !again) { // by now their names may be there
+                        again = true
+                        vain = 0
+                        covered -= unread
+                        cursor = 0
+                        continue
+                    }
+                    whole = unread.isEmpty()
                     if (near.isEmpty()) home()
                     return None
                 }
@@ -276,10 +315,10 @@ internal object NameSearch {
                 look(above = !down)?.let { return it }
                 if (near.isEmpty()) pages.other(moves).let { if (it >= 0) return Other(it) }
                 if (atOnce && near.isNotEmpty()) return null
-                if (!pages.sideways && !grown && (names == was || stale >= 2)) break
+                if (!pages.sideways && !grown && blank.isEmpty() && (names == was || stale >= 2)) break
             }
             ended = Ended.END
-            whole = whole || turned
+            whole = (whole || turned) && unread.isEmpty() && hazy == 0
             return null
         }
 
@@ -309,6 +348,8 @@ internal object NameSearch {
     private const val PROBES = 16
     /** Reads of a screen after a jump until it shows the new place. */
     private const val AGAIN = 8
+    /** How long a screen of placeholders gets to show its names. After two waits for nothing the list is taken as it is. */
+    private const val LOADING_MS = 600L
 
     /** -1 for none, null for several. A state or count after the name is no other name. */
     private fun exactly(target: String, names: List<String>, exact: Boolean): Int? {
