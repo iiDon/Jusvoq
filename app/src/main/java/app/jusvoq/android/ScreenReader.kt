@@ -389,6 +389,17 @@ class ScreenReader(private val service: PhoneControl) {
             return b.width() > b.height() * 2.5f
         }
 
+        /** The list itself says that it can only go back up. One that offers nothing may still move by a swipe. */
+        fun atEnd(n: AccessibilityNodeInfo): Boolean {
+            val can = n.actionList.map { it.id }
+            return NativeActions.scroll("down", can) == null && NativeActions.scroll("up", can) != null
+        }
+
+        /** What a search by name compares. A switch answers to the name of its row only when nothing else there has that name. */
+        internal fun names(all: List<Element>) = all.map { e ->
+            e.label.ifEmpty { e.called.name.takeIf { name -> all.none { Titles.key(Titles.of(it.label)) == Titles.key(name) } }.orEmpty() }
+        }
+
         internal fun actions(n: AccessibilityNodeInfo) = n.actionList.map { NodeAction(it.id, it.label?.toString().orEmpty()) }
 
         fun lists(n: AccessibilityNodeInfo, action: Int) = n.actionList.any { it.id == action }

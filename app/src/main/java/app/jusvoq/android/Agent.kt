@@ -296,117 +296,129 @@ internal class Agent(
         if (Rules.norm(target).isEmpty()) return failed("find needs a target")
         if (list.isNotBlank() && list.trim().removePrefix("#").toIntOrNull() == null) return failed("list must be #N")
         val c = control()
-        var before = ""
         val names = LinkedHashSet<String>()
         val row = list.trim().removePrefix("#").toIntOrNull()
         // A sideways list starts at the reading side, so look along the text first and then back to the other end.
         val rtl = c.resources.configuration.layoutDirection == android.view.View.LAYOUT_DIRECTION_RTL
-        val sides = ArrayDeque(if (rtl) listOf("left", "right") else listOf("right", "left"))
+        val order = if (rtl) listOf("left", "right") else listOf("right", "left")
+        val sides = ArrayDeque(order)
         val visual = !exact && pictureWords.containsMatchIn(target)
-        for (page in 0..(if (row == null) 6 else 20)) {
-            val shown = c.look()
-            currentCoroutineContext()[ChatInputGuard]?.requireCurrent()
-            if (shown.hidden) return failed("Screen unavailable. Ask the user to switch to the target app.")
-            val bounds = row?.let { id ->
-                shown.elements.firstOrNull { it.id == id && it.node.isScrollable && ScreenReader.sideways(it.node) }?.box
-                    ?: return failed("List #$id is no longer visible; inspect the current screen.")
+        lateinit var shown: Snapshot
+        var candidates = emptyList<Element>()
+        /** False when nothing is left on that side. */
+        suspend fun scroll(line: String) = try { execute(Lines.parse(line)); true } catch (e: ActionFailed) {
+            if ("nothing moved" !in e.message.orEmpty()) throw e
+            false
+        }
+        val pages = object : NamePages {
+            override val sideways = row != null
+
+            override suspend fun names(): List<String> {
+                shown = c.look()
+                currentCoroutineContext()[ChatInputGuard]?.requireCurrent()
+                if (shown.hidden) throw ActionFailed("Screen unavailable. Ask the user to switch to the target app.")
+                val bounds = row?.let { id ->
+                    shown.elements.firstOrNull { it.id == id && it.node.isScrollable && ScreenReader.sideways(it.node) }?.box
+                        ?: throw ActionFailed("List #$id is no longer visible; inspect the current screen.")
+                }
+                candidates = if (bounds == null) shown.elements else shown.elements.filter {
+                    !it.node.isScrollable && bounds.contains(it.box.centerX(), it.box.centerY())
+                }
+                if (row != null) candidates.filter { it.label.isNotEmpty() }.mapTo(names) { it.label.substringBefore(" · ").take(40) }
+                return ScreenReader.names(candidates)
             }
-            val candidates = if (bounds == null) shown.elements else shown.elements.filter {
-                !it.node.isScrollable && bounds.contains(it.box.centerX(), it.box.centerY())
-            }
-            // A switch answers to the name of its row only when nothing else on the page has that name.
-            val labelsOnPage = candidates.map { e ->
-                e.label.ifEmpty { e.called.name.takeIf { name -> candidates.none { titled(it, name) } }.orEmpty() }
-            }
-            // Looking for something may be loose, pressing never is. An exact title still comes before a longer one.
-            val i = Rules.exactRow(target, labelsOnPage).let { if (exact || it != null && it >= 0) it else Rules.pick(target, labelsOnPage) }
-            val e = when {
-                i == null -> return failed("Several items match. Use a fresh #N or ask which item.")
-                    .put("screen", shown.describe())
-                i >= 0 -> candidates[i]
-                // The page may already hold it below or above: go straight there instead of paging.
-                page == 0 && row == null && !guide && reveal(target) -> continue
-                exact || !visionEnabled -> null
+
+            // The page may already hold it below or above: go straight there instead of paging.
+            override suspend fun jump() = row == null && !guide && reveal(target)
+
+            override suspend fun other(page: Int): Int {
+                if (exact || !visionEnabled) return -1
                 // A name in a long list is resolved locally. Avoid a network round trip per page.
-                !visual && candidates.any { it.label.isNotBlank() } && !guide && (row != null || page > 0) -> null
-                else -> {
-                    val frame = c.withScreenshot(access, 2500) { shot ->
-                        val sheet = if (visual) Icons.sheet(shot, candidates, c.resources.displayMetrics.density) else null
-                        try { jpeg(sheet ?: shot) to (sheet != null) } finally { sheet?.recycle() }
-                    }
-                    if (frame == null) null else {
-                        val id = withTimeoutOrNull(8000) {
-                            currentCoroutineContext()[ChatInputGuard]?.requireCurrent()
-                            modelWait { brain.locate(target, frame.first, shown.describe(), frame.second) }
-                        }
-                        candidates.find { it.id == id }?.let { original ->
-                            // The model saw an older frame. Never point at a replacement window or row.
-                            currentCoroutineContext()[ChatInputGuard]?.requireCurrent()
-                            val latest = c.reader.read()
-                            val fresh = latest.elements.firstOrNull { it.id == original.id }
-                            if (latest.app != shown.app || fresh == null || fresh.node != original.node ||
-                                fresh.label != original.label || fresh.box != original.box
-                            ) return failed("The visual target changed. Inspect the current screen.")
-                            fresh
-                        }
-                    }
-                }
+                if (!visual && candidates.any { it.label.isNotBlank() } && !guide && (row != null || page > 0)) return -1
+                val e = locate(c, target, visual, shown, candidates) ?: return -1
+                candidates = candidates.map { if (it.id == e.id) e else it }
+                return candidates.indexOf(e)
             }
-            // A visual lookup may finish after the user has changed the target.
-            currentCoroutineContext()[ChatInputGuard]?.requireCurrent()
-            if (e != null) {
-                val out = JSONObject().put("ok", true).put("found", true).put("element", e.line)
-                if (i != null && i >= 0 && !titled(e, target) && Titles.key(e.name) != Titles.key(target)) out.put("exact", false)
-                // Opening the row and changing its switch are two targets, so the model gets both.
-                candidates.filter { it !== e && it.control && it.name.isNotEmpty() && titled(e, it.name) }.singleOrNull()?.let { out.put("control", it.line) }
-                if (mark.isBlank() || !prefs.drawing) {
-                    if (prefs.drawing) c.overlay.point(e.box.centerX(), e.box.centerY())
-                    return out
+
+            override suspend fun next(): Boolean {
+                if (row == null) {
+                    val lists = shown.elements.filter { it.node.isScrollable && !ScreenReader.sideways(it.node) }
+                    return lists.any { !ScreenReader.atEnd(it.node) } && scroll("scroll down")
                 }
-                // Marked right here, on exactly what was found: nothing is left to a second guess.
-                val shape = if (mark in setOf("circle", "box", "arrow")) mark else "circle"
-                val icon = if (visual) " icon" else ""
-                val words = if (prefs.silent) "" else label.replace("\"", "").replace("\n", " ").trim().take(60)
-                val done = execute(Lines.parse("$shape #${e.id}$icon" + if (words.isEmpty()) "" else " \"$words\""))
-                return out.put("marked", done).put("note", policy.markFeedback())
+                while (sides.isNotEmpty()) if (scroll("scroll ${sides.first()} #$row")) return true else sides.removeFirst()
+                return false
             }
-            if (row != null) {
-                for (item in candidates) {
-                    if (item.label.isNotEmpty()) names += item.label.substringBefore(" · ").take(40)
-                }
-                if (guide || page == 20) break
-                while (sides.isNotEmpty()) {
-                    try { execute(Lines.parse("scroll ${sides.first()} #$row")); break }
-                    catch (e: ActionFailed) { if ("nothing moved" !in e.message.orEmpty()) throw e; sides.removeFirst() }
-                }
-                if (sides.isEmpty()) break else continue
+
+            override suspend fun back() = scroll(if (row == null) "scroll up" else "scroll ${if (sides.size == 2) order[1] else order[0]} #$row")
+        }
+        val found = NameSearch.run(target, if (guide) 0 else if (row == null) NameSearch.DOWN else 20, exact, visual, pages)
+        // A visual lookup may finish after the user has changed the target.
+        currentCoroutineContext()[ChatInputGuard]?.requireCurrent()
+        val e = when (found) {
+            NameSearch.Several -> return failed("Several items match. Use a fresh #N or ask which item.").put("screen", shown.describe())
+            is NameSearch.Exact -> candidates[found.index]
+            is NameSearch.Other -> candidates[found.index]
+            is NameSearch.Similar -> if (found.titles.size > 1) {
+                return failed("Nothing has exactly this name, and several are similar. Ask which one, or use its exact name.")
+                    .put("similar", similar(found)).put("screen", shown.describe())
+            } else candidates.getOrNull(found.index)
+            NameSearch.None -> null
+        }
+        if (e != null) {
+            val out = JSONObject().put("ok", true).put("found", true).put("element", e.line)
+            if (found !is NameSearch.Other && !titled(e, target) && Titles.key(e.name) != Titles.key(target)) out.put("exact", false)
+            // Opening the row and changing its switch are two targets, so the model gets both.
+            candidates.filter { it !== e && it.control && it.name.isNotEmpty() && titled(e, it.name) }.singleOrNull()?.let { out.put("control", it.line) }
+            if (mark.isBlank() || !prefs.drawing) {
+                if (prefs.drawing) c.overlay.point(e.box.centerX(), e.box.centerY())
+                return out
             }
-            // The same labels again: this is the end of the page.
-            val labels = shown.elements.joinToString { it.label }
-            if (guide || page == 6 || labels == before || shown.elements.none { it.node.isScrollable && !ScreenReader.sideways(it.node) }) break
-            before = labels
-            try {
-                execute(Lines.parse("scroll down"))
-            } catch (e: ActionFailed) {
-                if ("nothing moved" in e.message.orEmpty()) break
-                throw e
-            }
+            // Marked right here, on exactly what was found: nothing is left to a second guess.
+            val shape = if (mark in setOf("circle", "box", "arrow")) mark else "circle"
+            val icon = if (visual) " icon" else ""
+            val words = if (prefs.silent) "" else label.replace("\"", "").replace("\n", " ").trim().take(60)
+            val done = execute(Lines.parse("$shape #${e.id}$icon" + if (words.isEmpty()) "" else " \"$words\""))
+            return out.put("marked", done).put("note", policy.markFeedback())
         }
         val latest = c.reader.read(keep = true)
         val out = JSONObject().put("ok", true).put("found", false)
             .put("hint", if (guide) "Guide the next visible step." else "Check app context, settings or search. Clarify if ambiguous.")
             .put("screen", latest.describe())
+        if (found is NameSearch.Similar) out.put("similar", similar(found))
         if (row != null && !guide) return out.put("searched", if (sides.isEmpty()) "both ends of the sideways list" else "up to 20 horizontal scrolls")
             .put("items_in_it", JSONArray(names.take(60))).put("hint", "if one of these is what the user means, call find again with that exact name and the same list")
         val rows = latest.elements.filter { it.node.isScrollable && ScreenReader.sideways(it.node) }
         if (rows.isNotEmpty() && !guide) out.put("not_searched", "these lists move sideways; call find again with list: " + rows.take(4).joinToString("; ") { it.line })
-        return out.put("searched", if (guide) "this screen only" else "current page, up to 6 downward scrolls")
+        return out.put("searched", if (guide) "this screen only" else "current page, up to ${NameSearch.DOWN} downward scrolls")
+    }
+
+    private fun similar(found: NameSearch.Similar) = JSONArray(found.titles.take(Titles.MOST).map { it.take(60) })
+
+    /** Asks the fast model which element looks like [target]. Null when it knows none. */
+    private suspend fun locate(c: PhoneControl, target: String, visual: Boolean, shown: Snapshot, candidates: List<Element>): Element? {
+        val frame = c.withScreenshot(access, 2500) { shot ->
+            val sheet = if (visual) Icons.sheet(shot, candidates, c.resources.displayMetrics.density) else null
+            try { jpeg(sheet ?: shot) to (sheet != null) } finally { sheet?.recycle() }
+        } ?: return null
+        val id = withTimeoutOrNull(8000) {
+            currentCoroutineContext()[ChatInputGuard]?.requireCurrent()
+            modelWait { brain.locate(target, frame.first, shown.describe(), frame.second) }
+        }
+        val original = candidates.find { it.id == id } ?: return null
+        // The model saw an older frame. Never point at a replacement window or row.
+        currentCoroutineContext()[ChatInputGuard]?.requireCurrent()
+        val latest = c.reader.read()
+        val fresh = latest.elements.firstOrNull { it.id == original.id }
+        if (latest.app != shown.app || fresh == null || fresh.node != original.node ||
+            fresh.label != original.label || fresh.box != original.box
+        ) throw ActionFailed("The visual target changed. Inspect the current screen.")
+        return fresh
     }
 
     private fun titled(e: Element, name: String) = Titles.key(Titles.of(e.label)) == Titles.key(name)
 
     private suspend fun reveal(target: String): Boolean = try {
-        execute(Command("scroll", Target.Named(target), text = "to"))
+        execute(Command("scroll", Target.Named(target), text = "to", with = PhoneControl.LOADED))
         true
     } catch (_: NotReachable) {
         false

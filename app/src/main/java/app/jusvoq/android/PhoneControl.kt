@@ -1233,7 +1233,7 @@ class PhoneControl : AccessibilityService() {
                 val seen = reader.read()
                 if (seen.hidden) throw ActionFailed("Screen unavailable")
                 if (seen.elements.any { Rules.norm(it.label.substringBefore(" · ")) == Rules.norm(t.text) }) return "\"${t.text.take(60)}\" is already on screen"
-                reader.offScreen(t.text) ?: throw NotReachable("\"${t.text.take(60)}\" is not elsewhere in this page: scroll or use find")
+                reader.offScreen(t.text) ?: throw NotReachable("\"${t.text.take(60)}\" is not elsewhere in this page")
             }
             is Target.Ref -> reader.element(t.id)?.takeIf { it.node.refresh() && ScreenReader.elementLabel(it.node) == it.label }
                 ?: throw ActionFailed("element #${t.id} is gone: look at the new screen")
@@ -1256,6 +1256,37 @@ class PhoneControl : AccessibilityService() {
         return "scrolled to \"${e.label.take(60)}\""
     }
 
+    /** The same for a list that loads its items while it moves: the exact title through all pages first, then what is similar. */
+    private suspend fun searchFor(t: Target.Named): String {
+        val name = t.text.take(60)
+        lateinit var seen: Snapshot
+        var moved = false
+        val pages = object : NamePages {
+            override suspend fun names(): List<String> {
+                currentCoroutineContext()[ChatInputGuard]?.requireCurrent()
+                seen = reader.read()
+                if (seen.hidden) throw ActionFailed("Screen unavailable")
+                return ScreenReader.names(seen.elements)
+            }
+
+            override suspend fun jump() = try { reveal(t); true } catch (_: NotReachable) { false }.also { if (it) moved = true }
+            override suspend fun next() = seen.elements.any { it.node.isScrollable && !ScreenReader.sideways(it.node) && !ScreenReader.atEnd(it.node) } && go("down")
+            override suspend fun back() = go("up")
+            private suspend fun go(dir: String) = try { scroll(Command("scroll", text = dir)); moved = true; true } catch (e: ActionFailed) {
+                if (!e.message.orEmpty().startsWith("nothing moved")) throw e
+                false
+            }
+        }
+        return when (val found = NameSearch.run(t.text, NameSearch.DOWN, exact = false, atOnce = false, pages)) {
+            is NameSearch.Exact -> if (moved) "scrolled to \"${seen.elements[found.index].title.take(60)}\"" else "\"$name\" is already on screen"
+            NameSearch.Several -> "\"$name\" is on screen more than once"
+            is NameSearch.Similar -> throw ActionFailed(Titles.none(t.text, found.titles.map { title ->
+                title to seen.elements.filter { Titles.of(it.title) == title }.singleOrNull()?.let { "#${it.id}" }.orEmpty()
+            }))
+            else -> throw ActionFailed("\"$name\" is not in this page, looked up to ${NameSearch.DOWN} screens down")
+        }
+    }
+
     /** What a scroll is meant for. Without [node] only a swipe can move it. [finger]: where that swipe goes. */
     private class ScrollArea(val box: Rect, val node: AccessibilityNodeInfo?, val finger: Rect = box)
 
@@ -1268,7 +1299,7 @@ class PhoneControl : AccessibilityService() {
 
     /** Moves a list and reports what really happened, so the model never believes in a scroll that did nothing. */
     private suspend fun scroll(c: Command): String {
-        if (c.text == "to") return reveal(c.target!!)
+        if (c.text == "to") return (c.target as? Target.Named)?.takeIf { c.with != LOADED }?.let { searchFor(it) } ?: reveal(c.target!!)
         val dir = c.text
         val flat = dir == "left" || dir == "right"
         val before = reader.read()
@@ -1500,6 +1531,8 @@ class PhoneControl : AccessibilityService() {
         private const val FOCUS_MS = 250L
         /** How long results or a route may take to show one of the words asked for. */
         private const val RESULTS_MS = 1_800L
+        /** A `scroll to` that only uses what the page already holds. No model can write it. */
+        internal const val LOADED = "loaded"
         internal const val LOCKED = "Ask the user to unlock the phone."
         internal const val CLOCK_REFUSED = "the clock app does not accept this: set it by hand in the Clock app"
         internal const val PROMPT_START = "Permission request pending."
