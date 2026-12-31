@@ -53,6 +53,38 @@ class VoiceGateTest {
         assertEquals(1, asked)
     }
 
+    /** Someone goes on in just the moment in which a reply starts. A piece is always being recorded then. */
+    @Test fun aWordThatBeginsWhileTheReplyStartsKeepsItsFirstSound() {
+        for (sameMicrophone in listOf(true, false)) {
+            gate.open()
+            gate.arm()
+            hear(20, 30)
+            val soft = hear(140, 1) // too soft to count as a voice yet
+            val running = gate.epoch
+            val before = gate.moment()
+            assertEquals(VoiceGate.BEFORE, before.size)
+            gate.pause()
+            gate.open(goingOn = sameMicrophone)
+            gate.guard(ReplyEar(null), before)
+            val recorded = hear(3000, 1, epoch = running)
+            val words = hear(3000, 8)
+            assertTrue(gate.talkedOver)
+            val pipe = Pipe()
+            gate.attach(pipe)
+            hear(3000, 1)
+            val expected = soft + (if (sameMicrophone) recorded else emptyList()) + words
+            val at = pipe.got.indexOfFirst { it === soft.single() }
+            assertTrue(at >= 0)
+            expected.forEachIndexed { i, piece -> assertSame("$sameMicrophone $i", piece, pipe.got[at + i]) }
+            gate.pause()
+        }
+        gate.open()
+        gate.arm()
+        hear(20, 5)
+        gate.pause()
+        assertEquals("nothing is kept once listening stopped", 0, gate.moment().size)
+    }
+
     @Test fun aShortClickIsNotAVoice() {
         gate.open()
         gate.arm()
