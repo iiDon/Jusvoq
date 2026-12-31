@@ -59,6 +59,8 @@ class Snapshot(
     private val gaps: Boolean = false,
     /** The title of the page, when no line has it. */
     internal val page: String = "",
+    /** What the page is called, also when a line has it. The next visit to the same page has the same one. */
+    internal val proof: String = "",
 ) {
     val app = app.ifBlank { "" }
     val elements = if (this.app.isEmpty()) emptyList() else elements
@@ -128,6 +130,7 @@ class ScreenReader(private val service: PhoneControl) {
         var keyboard = false
         val epoch = service.privateEpoch
         var active: ActiveWindowProof? = null
+        var window = ""
         val windows = service.windows
         for (win in windows) { // front to back
             if (win.type == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY) continue
@@ -159,6 +162,7 @@ class ScreenReader(private val service: PhoneControl) {
                 active = ActiveWindowProof(win.id, owner, epoch)
             }
             if (app.isEmpty() || win.isActive) app = owner
+            if (win.isActive) window = win.title?.toString().orEmpty()
             page.add(NodeItem(root), if (win.isFocused) r.area() else null)
             if (page.full) break
         }
@@ -187,7 +191,7 @@ class ScreenReader(private val service: PhoneControl) {
             }
             return hidden(note, missingRoot = !keyboard)
         }
-        return remember(snapshot(app, page, note), session, keep)
+        return remember(snapshot(app, page, note, window), session, keep)
     }
 
     // Window enumeration and ACTIVE_WINDOW_ID can straddle a transition. Never merge rows
@@ -216,10 +220,10 @@ class ScreenReader(private val service: PhoneControl) {
         if (BuildConfig.DEBUG && CallService.traceRootMiss(session)) {
             android.util.Log.d("JusvoqRoot", "active_recovered")
         }
-        return remember(snapshot(owner, page, ""), session, keep)
+        return remember(snapshot(owner, page, "", window.title?.toString().orEmpty()), session, keep)
     }
 
-    private fun snapshot(app: String, page: ScreenText, note: String): Snapshot {
+    private fun snapshot(app: String, page: ScreenText, note: String, window: String): Snapshot {
         val title = page.finish()
         val elements = page.rows.map { row ->
             val node = (row.node as NodeItem).node
@@ -230,7 +234,7 @@ class ScreenReader(private val service: PhoneControl) {
                 row.name?.shared == true, ScreenText.hintWords(row.hint), row.shown,
                 Element.More(row.field, row.listed, row.toggle?.takeIf { !it.partly }?.checked, row.node.percent))
         }
-        return Snapshot(app, elements, page.texts.toString(), note, gaps = page.gaps(), page = title)
+        return Snapshot(app, elements, page.texts.toString(), note, gaps = page.gaps(), page = title, proof = page.name(window))
     }
 
     private fun remember(snap: Snapshot, session: SessionAccess, keep: Boolean): Snapshot {
@@ -387,6 +391,17 @@ class ScreenReader(private val service: PhoneControl) {
             if ("HorizontalScrollView" in kind || "ViewPager" in kind) return true
             val b = Rect().also(n::getBoundsInScreen)
             return b.width() > b.height() * 2.5f
+        }
+
+        /** The list itself says that it can only go back up. One that offers nothing may still move by a swipe. */
+        fun atEnd(n: AccessibilityNodeInfo): Boolean {
+            val can = n.actionList.map { it.id }
+            return NativeActions.scroll("down", can) == null && NativeActions.scroll("up", can) != null
+        }
+
+        /** What a search by name compares. A switch answers to the name of its row only when nothing else there has that name. */
+        internal fun names(all: List<Element>) = all.map { e ->
+            e.label.ifEmpty { e.called.name.takeIf { name -> all.none { Titles.key(Titles.of(it.label)) == Titles.key(name) } }.orEmpty() }
         }
 
         internal fun actions(n: AccessibilityNodeInfo) = n.actionList.map { NodeAction(it.id, it.label?.toString().orEmpty()) }

@@ -84,7 +84,9 @@ internal class ScreenText(private val w: Int, private val h: Int) {
     /** Something large that only a picture can show. */
     var drawn = false
         private set
-    private var pane = ""
+    /** What the page in front calls itself. */
+    var pane = ""
+        private set
     private val front = ArrayList<Area>()
 
     /** [modal]: the bounds of a window with the focus. What lies under it cannot be touched. */
@@ -139,6 +141,11 @@ internal class ScreenText(private val w: Int, private val h: Int) {
         } else r.label.isNotEmpty() || r.toggle != null || r.node.scrollable || !frame(r.node)
         return quoted(pane, 80).takeIf { p -> p.isNotEmpty() && rows.none { it.label.substringBefore(" · ").trim() == pane.trim() } }.orEmpty()
     }
+
+    /** The name of the page: its own, else a heading near the top, else that of its [window]. */
+    fun name(window: String) = pane.ifBlank {
+        rows.firstOrNull { it.node.heading && plain(it.node) && it.node.area.y * 4 < h && it.label.isNotBlank() }?.label ?: window
+    }.replace('\n', ' ').trim().take(80)
 
     /** A clickable box without words around something large that has them. */
     private fun frame(n: UiNode): Boolean {

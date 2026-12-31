@@ -1,5 +1,6 @@
 package app.jusvoq.android
 
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
@@ -56,6 +57,8 @@ internal class Chat(
         val timing: RequestTiming? = null,
         /** Where things stood when the user asked. Only [tellDropped] reads them. */
         val presence: Any? = null,
+        /** The user asked this before in the same words, and the phone knows how it was done. */
+        val own: OwnWay? = null,
         val mic: Long = Call.state.value.micGeneration,
     )
 
@@ -79,6 +82,8 @@ internal class Chat(
     private var cycle: Any? = null
     private var asked = 0 // early requests of this cycle
     @Volatile private var inputs = 0 // everything the user said, typed or stopped
+    /** The last thing done was this one, so "that's wrong" means it. */
+    @Volatile private var repeated: OwnWay? = null
     @Volatile private var reading: RequestTiming? = null // the request whose reply is about to be heard
 
     val busy get() = work?.isActive == true
@@ -99,6 +104,7 @@ internal class Chat(
         if (' ' !in key || request.stop || request.unfinished || request.repeat || request.command != null) return
         // The phone may handle this itself, so the name must not leave it yet.
         if (!prefs.guide && ContactRequest.expected(words)) return
+        if (agent.ways?.find(words) != null) return
         if (cycle !== this.cycle) { this.cycle = cycle; asked = 0 }
         if (asked >= MAX_EARLY) return
         asked++
@@ -138,8 +144,11 @@ internal class Chat(
     }
 
     /** Pieces of silence that end a sentence with these partial words. */
-    fun silenceAfter(words: String) =
-        SentenceEnd.after(words, if (readOnly) AppNames.NONE else agent.appNames, prefs.guide, readOnly)
+    fun silenceAfter(words: String): Int {
+        val wait = SentenceEnd.after(words, if (readOnly) AppNames.NONE else agent.appNames, prefs.guide, readOnly)
+        // A task the phone repeats itself is as complete as its other commands. Words that sound unfinished still wait.
+        return if (wait == SentenceEnd.SETTLED && !readOnly && agent.ways?.find(words) != null) SentenceEnd.COMPLETE else wait
+    }
 
     /** The first sound of the latest reply. */
     fun replyHeard() {
@@ -191,6 +200,7 @@ internal class Chat(
     @Synchronized
     fun hear(pcm: ByteArray) {
         inputs++
+        repeated = null
         dropEarly()
         pendingEnd.invalidate()
         LaunchWatch.cancelCurrent()
@@ -218,6 +228,8 @@ internal class Chat(
         // Other new input is a correction: never answer a prompt for the superseded request.
         if (answer == null) LaunchWatch.cancelCurrent()
         val text = request.text
+        repeated?.let { if (WayWords.wrong(text)) agent.ways?.forget(it) }
+        repeated = null
         val ready = if (speech == null) null else takeEarly(text)
         dropEarly()
         show(text)
@@ -249,7 +261,9 @@ internal class Chat(
             return
         }
         val contact = if (readOnly || prefs.guide || busy) null else request.contact
-        add(Said(JSONArray().put(words(text)), scope.async { text }, command, contact, speech, ready, timing, presence()))
+        // The shipped shortcuts come first.
+        val own = if (readOnly || prefs.guide || busy || command != null || contact != null) null else agent.ways?.find(text)
+        add(Said(JSONArray().put(words(text)), scope.async { text }, command, contact, speech, ready, timing, presence(), own = own))
     }
 
     /** Said, shown and kept like any other reply, so a follow-up question makes sense. */
@@ -366,7 +380,7 @@ internal class Chat(
         val first = JSONArray()
         listen(first)
         // The phone would act at once. When the user is still talking, the model gets the whole sentence instead.
-        if (heard.any { it.command != null || it.contact != null }) {
+        if (heard.any { it.command != null || it.contact != null || it.own != null }) {
             awaitRest()
             if (corrected()) listen(first)
         }
@@ -426,13 +440,35 @@ internal class Chat(
             if (corrected()) return if (failure == null) SILENT else ""
             return LocalReply.contact(request, failure, prefs.english) ?: SILENT
         }
+        heard.singleOrNull()?.own?.let { own ->
+            repeated = own
+            val why = try {
+                val said = withContext(ChatInputGuard({ awaitRest() }, ::corrected)) {
+                    checkNotNull(agent.ways).replay(own, prefs.english) {
+                        if (corrected() || prefs.guide) throw ActionFailed("Shortcut expired")
+                        dispatch()
+                        timing?.acting()
+                    }
+                }
+                timing?.acted()
+                done += "the phone repeated this task the way it was done before: done"
+                return if (corrected()) SILENT else said ?: SILENT
+            } catch (e: ActionFailed) { e }
+            done += "the phone began to repeat this task the way it was done before: blocked or unverified"
+            if (corrected()) return ""
+            if (why !is HandedOver) return LocalReply.failed("open ", why.message.orEmpty(), prefs.english).orEmpty()
+            first.put(words("[from the app, not the user: ${why.message} Continue from the screen below.]"))
+        }
         /** Everything asked so far in this request, or null when a part of it is a recording. */
         fun asked(): String? = heard.map { s -> (0 until s.parts.length()).map { s.parts.getJSONObject(it).optString("text") } }.flatten()
             .takeIf { all -> all.none(String::isEmpty) }?.joinToString("\n")
+        // Only a request of its own can be learned, never what is left of another route or a recording.
+        val trail = heard.singleOrNull()?.takeIf { !readOnly && it.command == null && it.contact == null && it.own == null }
+            ?.let { asked() }?.let { agent.ways?.trail(it) }
         val screen = agent.seen()
         StepTrace.mark("read")
         // Early work counts only when the same window still shows exactly the same elements.
-        val ready = heard.singleOrNull()?.early
+        val ready = heard.singleOrNull()?.takeIf { it.own == null }?.early
         val look = ready?.look?.await()?.takeIf { it.window == agent.window() && it.screen == screen }
         val age = look?.let { clock() - it.at } ?: Long.MAX_VALUE
         val shot = look?.jpeg.takeIf { age < 3_000 }
@@ -479,6 +515,7 @@ internal class Chat(
             guard?.requireCurrent()
             // A correction during inference supersedes every pending tool, including hang-up.
             if (corrected()) {
+                trail?.spoil()
                 cited = emptyList()
                 val updated = JSONArray()
                 listen(updated)
@@ -523,7 +560,7 @@ internal class Chat(
                         steps.last = index == calls.lastIndex
                         val action = call.name in ACTIONS
                         if (action) heard.lastOrNull()?.timing?.acting()
-                        withContext(ChatInputGuard({ awaitRest() }, ::corrected) + steps) { agent.run(call) }
+                        withContext(ChatInputGuard({ awaitRest() }, ::corrected) + steps + (trail ?: EmptyCoroutineContext)) { agent.run(call) }
                             .also {
                                 completed.add(call)
                                 if (action && it.optBoolean("ok")) heard.lastOrNull()?.timing?.acted()
@@ -531,6 +568,7 @@ internal class Chat(
                     }
                 } else JSONObject().put("ok", false).put("error", "Not executed. Review the latest request and screen before choosing another step.")
                 stands = stands && nextStepStands(call.name, result)
+                if (call.name !in LEARNED || !result.optBoolean("ok")) trail?.spoil()
                 if (result.has("screen")) unseen = false
                 else if (!steps.last && call.name in setOf("act", "settings") && result.optBoolean("ok")) unseen = true
                 last = result
@@ -543,7 +581,10 @@ internal class Chat(
                 if (call.id.isNotEmpty()) r.put("id", call.id)
                 back.put(JSONObject().put("functionResponse", r))
             }
-            closing(calls, last, shown, step, asked())?.takeIf { accepted && !corrected() }?.let { return it }
+            closing(calls, last, shown, step, asked())?.takeIf { accepted && !corrected() }?.let {
+                learn(trail, it)
+                return it
+            }
             // The reply ended early after a step that skipped its look, or no step reads the screen, like a search that found its
             // target. The model must still see where it got to: old screens never pass for the current one.
             if (unseen || seen == null && !readOnly && last != null) seen = agent.seen().also { last?.put("screen", it) }
@@ -556,7 +597,10 @@ internal class Chat(
             val count = heard.size
             listen(back)
             val corrected = heard.size > count
-            if (corrected) cited = emptyList()
+            if (corrected) {
+                cited = emptyList()
+                trail?.spoil()
+            }
             // The same step again with the same screen after it leads nowhere.
             val thisStep = calls.joinToString { it.optString("name") + it.optJSONObject("args") }
             val stuck = calls.isNotEmpty() && thisStep == lastStep && seen == shown
@@ -570,6 +614,7 @@ internal class Chat(
             if (back.length() == 0) {
                 if (text.isNotEmpty() || step >= 3) {
                     sources += cited
+                    learn(trail, text)
                     return text
                 }
                 back.put(words("[no answer arrived: continue, or write your reply]"))
@@ -577,6 +622,13 @@ internal class Chat(
             now += Turn(JSONObject().put("role", "user").put("parts", back), null, harder = more)
         }
         return if (prefs.english) "Stopped after 40 steps" else "وقفت بعد 40 خطوة وما اكتملت المهمة"
+    }
+
+    /** The request ended well, so its steps may be worth keeping. After the reply, because it looks once more and writes a file. */
+    private fun learn(trail: WayTrail?, reply: String) {
+        if (trail == null || trail.spoiled) return
+        val before = inputs
+        scope.launch { if (inputs == before && Call.active) agent.ways?.learn(trail, reply.replace(SILENT, "")) }
     }
 
     /**
@@ -661,6 +713,8 @@ internal class Chat(
         private const val MAX_EARLY = 2
         private const val LONGEST_REST = 8_000L
         private val ACTIONS = setOf("act", "settings")
+        /** The only tools a learned task may have used. */
+        private val LEARNED = ACTIONS + setOf("find", "screen")
         const val CUT = " (the user stopped this reply before its end)"
         const val DROPPED_EN = "The screen changed, so I dropped that request. Ask again."
         const val DROPPED_AR = "تغيّرت الشاشة، فتركت طلبك. اطلبه مرة ثانية."

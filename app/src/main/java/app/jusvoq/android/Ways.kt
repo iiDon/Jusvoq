@@ -88,8 +88,8 @@ internal enum class Way(
     }
 }
 
-/** One look at the screen, without Android types. [app]: the package in front, empty when nothing can be read. */
-internal class WayScreen(val app: String, val parts: List<Part>, words: List<String> = emptyList(), val texts: String = "") {
+/** One look at the screen, without Android types. [app]: the package in front, empty when nothing can be read. [page]: what its page is called. */
+internal class WayScreen(val app: String, val parts: List<Part>, words: List<String> = emptyList(), val texts: String = "", val page: String = "") {
     /**
      * [on]: the state of a switch, null for anything else. [level]: a slider in percent. [front]: in the window that has the
      * focus, so no dialog lies over it. [names]: everything that can make it sensitive.
