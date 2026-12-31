@@ -267,27 +267,46 @@ internal class ResponsesError(val status: Int, code: String, param: String, requ
  * which exists after response.completed and only when every item was finished.
  */
 internal class ResponsesReader(
-    private val allowTools: Boolean, private val allowSearch: Boolean = false, private val onText: (String) -> Unit = {},
+    private val allowTools: Boolean, private val allowSearch: Boolean = false, private val live: LiveReply? = null, private val onText: (String) -> Unit = {},
 ) {
     private class Item(val type: String) {
+        /** What the server called a message when it began: "commentary", "final_answer" or nothing. */
+        var phase = ""
         val streamed = StringBuilder()
         var done: JSONObject? = null
     }
 
     private val items = java.util.TreeMap<Int, Item>()
     private var speaking: Item? = null
+    /** The one message that may be read while it arrives. */
+    private var answer: Item? = null
     private var size = 0
     var usage: TokenUsage? = null
         private set
+
+    init { live?.open(allowSearch) }
+
+    /**
+     * `phase` labels a message as intermediate commentary, such as a preamble before a tool call, or as the final answer
+     * (developers.openai.com/api/reference/resources/responses/streaming-events, developers.openai.com/api/docs/guides/reasoning).
+     * It is optional. Only a message that has it from its first event is read early, and never beside a tool call.
+     */
+    private fun began(item: Item, phase: String) {
+        item.phase = phase
+        if (item.type == "function_call") { answer = null; live?.withdraw() }
+        if (item.type != "message" || phase == "commentary") return
+        val alone = items.values.all { it === item || it.type != "function_call" && (it.type != "message" || it.phase == "commentary") }
+        if (alone && phase == "final_answer") answer = item else { answer = null; live?.hold() }
+    }
 
     private fun invalid(): Nothing = throw ActionFailed("Invalid model response")
 
     private fun JSONObject.index(): Int = (opt("output_index") as? Int)?.takeIf { it >= 0 } ?: invalid()
 
-    private fun open(index: Int, type: String): Item {
+    private fun open(index: Int, type: String, phase: String = ""): Item {
         if (type !in setOf("message", "reasoning", "function_call") && !(allowSearch && type == WebSearch.CALL)) invalid()
         if (type == "function_call" && !allowTools) throw ActionFailed("Unexpected planner tool call")
-        return items.getOrPut(index) { Item(type) }.also { if (it.type != type || it.done != null) invalid() }
+        return items[index]?.also { if (it.type != type || it.done != null) invalid() } ?: Item(type).also { items[index] = it; began(it, phase) }
     }
 
     private fun say(item: Item, text: String) {
@@ -302,6 +321,7 @@ internal class ResponsesReader(
         speaking = item
         item.streamed.append(text)
         onText(text)
+        if (item === answer) live?.text(text)
     }
 
     /** True once the response is complete. Any other ending throws. */
@@ -310,7 +330,8 @@ internal class ResponsesReader(
             "response.output_item.added" -> {
                 val index = event.index()
                 if (items.containsKey(index)) invalid()
-                open(index, (event.optJSONObject("item") ?: invalid()).optString("type"))
+                val item = event.optJSONObject("item") ?: invalid()
+                open(index, item.optString("type"), item.opt("phase") as? String ?: "")
             }
             "response.output_text.delta" -> say(open(event.index(), "message"), event.opt("delta") as? String ?: invalid())
             "response.refusal.delta", "response.refusal.done" -> throw ActionFailed("Model declined the request")
@@ -336,6 +357,7 @@ internal class ResponsesReader(
         if (item.type == "message") {
             if (value.has("role") && value.opt("role") != "assistant") throw ActionFailed("Unexpected model response role")
             val text = ResponsesApi.messageText(value)
+            if (item === answer && !value.isNull("phase") && value.opt("phase") != "final_answer") { answer = null; live?.withdraw() }
             if (item.streamed.isEmpty()) say(item, text) else if (!item.streamed.contentEquals(text)) invalid()
         }
         item.done = value
@@ -372,7 +394,7 @@ internal suspend fun responsesStream(
         call.execute().use { response ->
             answered = true
             if (!response.isSuccessful) throw refused(response)
-            val reader = ResponsesReader(allowTools, allowSearch) { ensureActive(); onText(it) }
+            val reader = ResponsesReader(allowTools, allowSearch, coroutineContext[LiveReply]) { ensureActive(); onText(it) }
             val source = response.body.source()
             while (true) {
                 ensureActive()

@@ -62,11 +62,15 @@ internal class ReplySound(private val now: () -> Long) {
     private var rate = 0
     private var piece = 0
     private var start: Long? = null
+    /** Where each part of the reply begins in [levels]. A part is a text of its own for the engine. */
+    private val parts = HashMap<Int, Int>()
     private var loudest = 0.0
 
     /** The sound is 16-bit with [channels] channels. Without this call nothing is known about the reply. */
     @Synchronized
-    fun format(rate: Int, channels: Int) {
+    fun format(rate: Int, channels: Int, part: Int = 0) {
+        rest = ByteArray(0)
+        parts[part] = levels.size
         this.rate = rate
         piece = rate / 25 * channels * 2
     }
@@ -85,9 +89,9 @@ internal class ReplySound(private val now: () -> Long) {
         rest = all.copyOfRange(from, all.size)
     }
 
-    /** The engine is at [frame] of the reply now. This also corrects the time after a hiccup. */
+    /** The engine is at [frame] of this [part] now. This also corrects the time after a hiccup. */
     @Synchronized
-    fun reached(frame: Int) { start = now() - if (rate > 0) frame * 1000L / rate else 0 }
+    fun reached(frame: Int, part: Int = 0) { start = now() - (parts[part] ?: levels.size) * 40L - if (rate > 0) frame * 1000L / rate else 0 }
 
     /**
      * The loudest moment around [at]. The width covers slow speakers, echo in the room and an inexact start.
@@ -103,6 +107,34 @@ internal class ReplySound(private val now: () -> Long) {
     }
 
     private companion object { const val AROUND = 10 }
+}
+
+/**
+ * One reply being read, in one or more parts. It is one reading from its first word to its last: while the next part is still on its
+ * way it is not over, so the microphone stays closed. [key]: who sends the parts, null for a reply that is complete.
+ */
+internal class Reading(private val id: String, val sound: ReplySound, val key: Any? = null) {
+    /** Everything given to the engine so far. */
+    @Volatile var text = ""
+        private set
+    private var asked = 0
+    /** The engine can refuse a part while an earlier one is still heard. */
+    private val done = HashSet<Int>()
+    var open = key != null
+        private set
+    val over get() = !open && done.size >= asked
+
+    /** The engine's name for this part. */
+    fun next(part: String): String {
+        text = if (text.isEmpty()) part else "$text $part"
+        return "$id.${asked++}"
+    }
+
+    /** Which part [utterance] is, or null when it belongs to another reading. */
+    fun part(utterance: String): Int? = utterance.takeIf { it.startsWith("$id.") }?.substringAfter('.')?.toIntOrNull()
+
+    fun read(utterance: String) { part(utterance)?.let(done::add) }
+    fun end() { open = false }
 }
 
 /**

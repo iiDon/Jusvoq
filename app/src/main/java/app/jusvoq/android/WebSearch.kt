@@ -89,6 +89,11 @@ internal object WebSearch {
         return if (label.isEmpty() || one.containsMatchIn(label)) host(link.substringAfter("](").trim(' ', '<')) else label
     }
 
+    private val named = Regex(SOURCES, RegexOption.IGNORE_CASE)
+
+    /** True once a list of sources may have begun in [text]. */
+    fun names(text: String) = named.containsMatchIn(text)
+
     /** [raw] without citation markers, links and source lists. Text without any of them comes back unchanged. */
     fun spoken(raw: String): String {
         if (!markers.containsMatchIn(raw) && !one.containsMatchIn(raw)) return raw
