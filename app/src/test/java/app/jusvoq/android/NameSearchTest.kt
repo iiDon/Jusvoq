@@ -7,13 +7,14 @@ import org.junit.Test
 /** Issue #75. The exact title is looked for on every page before a similar one is offered. Nothing here can press. */
 class NameSearchTest {
     /** [held]: names further down that the page already holds. */
-    private class Pages(vararg val all: List<String>, val held: List<String> = emptyList(), val target: String = "", override val sideways: Boolean = false) : NamePages {
+    private open class Pages(vararg val all: List<String>, val held: List<String> = emptyList(), val target: String = "", override val sideways: Boolean = false) : NamePages {
         var at = 0
         var looks = 0
         var downs = 0
         var ups = 0
         var others = 0
         var sees = -1
+        override fun now() = 0L
         override suspend fun names() = all[at].also { looks++ }
         override suspend fun jump() = (target in held).also { if (it) at = all.indexOfFirst { page -> target in page } }
         override suspend fun other(page: Int) = sees.also { others++ }
@@ -21,7 +22,7 @@ class NameSearchTest {
         override suspend fun back() = (at > 0).also { if (it) { at--; ups++ } }
     }
 
-    private fun run(pages: Pages, target: String, most: Int = NameSearch.DOWN, exact: Boolean = false, atOnce: Boolean = false) =
+    private fun run(pages: Pages, target: String, most: Int = NameSearch.ALL, exact: Boolean = false, atOnce: Boolean = false) =
         runBlocking { NameSearch.run(target, most, exact, atOnce, pages) }
 
     @Test fun theExactNameFurtherDownComesBeforeASimilarOneHere() {
@@ -45,7 +46,7 @@ class NameSearchTest {
 
     @Test fun theSearchKeepsItsLimitAndStopsWhereTheListEnds() {
         val long = Pages(*(0..20).map { listOf("Item $it") }.toTypedArray())
-        assertEquals(NameSearch.None, run(long, "Family"))
+        assertEquals(NameSearch.None, run(long, "Family", most = NameSearch.DOWN))
         assertEquals(NameSearch.DOWN, long.downs)
         assertEquals("a picture is only asked for the caller's own reasons", NameSearch.DOWN + 1, long.others)
         val short = Pages(listOf("A"), listOf("B"))
@@ -77,5 +78,241 @@ class NameSearchTest {
         assertEquals(NameSearch.Similar(listOf("Settings icon large"), 0), run(icon, "settings icon", atOnce = true))
         assertEquals(0, icon.downs)
         assertEquals(NameSearch.Other(0), run(Pages(listOf("x")).apply { sees = 0 }, "gear icon", atOnce = true))
+    }
+
+    // ---- long lists ----
+
+    /**
+     * A list of [items] with [VISIBLE] on the screen under a title bar. A page costs [PAGE] ms and a jump [JUMP], which are assumed.
+     * [loaded]: how many it has at first, [chunk]: how many come when its end is reached. [endless]: it makes up more.
+     */
+    private class Phone(val items: MutableList<String>, val jumps: Boolean = false, val positions: Boolean = jumps, var at: Int = 0, var loaded: Int = items.size,
+        val chunk: Int = 0, val endless: Boolean = false, val gate: Long = Long.MAX_VALUE) : NamePages {
+        var clock = 0L
+        var pagings = 0
+        var straight = 0
+        var returned = 0L
+        val reached get() = clock
+        private fun size() = loaded
+        private fun range() = at until minOf(at + VISIBLE, size())
+        private val loading get() = loaded < items.size || endless
+        override fun now() = clock
+        override suspend fun names(): List<String> {
+            clock += READ
+            if (clock > gate) throw ActionFailed("Request changed.")
+            return listOf("Contacts") + range().map(items::get)
+        }
+        override fun list() = NameList(range().map { NameRow(Titles.of(items[it]), it.takeIf { positions }) }, if (positions) size() else 0, jumps, loading, at > 0)
+        private fun end() = maxOf(size() - VISIBLE, 0)
+        override suspend fun next(): Boolean {
+            if (at >= end()) return false
+            clock += PAGE; pagings++
+            at = minOf(at + VISIBLE - 1, end())
+            return true
+        }
+        override suspend fun back(): Boolean {
+            if (at == 0) return false
+            clock += PAGE; pagings++
+            at = maxOf(at - VISIBLE + 1, 0)
+            return true
+        }
+        override suspend fun goTo(position: Int): Boolean { check(jumps); clock += JUMP; straight++; at = minOf(position, end()); return true }
+        override suspend fun more(): Boolean {
+            clock += 300
+            if (endless) repeat(chunk) { items += word(items.size) }
+            loaded = minOf(loaded + chunk, items.size)
+            return true
+        }
+        val screen get() = range().map(items::get)
+    }
+
+    private var trip: NameSearch.Trip? = null
+    private fun search(phone: Phone, target: String, most: Int = NameSearch.ALL, exact: Boolean = false) =
+        runBlocking { NameSearch.run(target, most, exact, false, phone) { trip = it } }
+
+    private companion object {
+        const val VISIBLE = 12
+        const val PAGE = 450L
+        const val JUMP = 100L
+        const val READ = 10L
+        private const val LETTERS = "abcdefghijklmnopqrstuvwxyz"
+        /** Without a digit, all different, and in no order. */
+        fun word(i: Int): String { var n = i * 7919 + 13; return buildString { repeat(5) { append(LETTERS[n % 26]); n = n / 26 + n % 17 * 31 } }.replaceFirstChar(Char::uppercase) + LETTERS[i % 26] + LETTERS[i / 26 % 26] + LETTERS[i / 676 % 26] }
+        fun latin(n: Int) = List(n) { word(it) }
+        private const val ARABIC = "ابتجحخدرزسشصعغفقكلمنهوي"
+        fun arabic(n: Int) = List(n) { i -> buildString { var k = i * 7919 + 13; repeat(4) { append(ARABIC[k % 23]); k = k / 23 + k % 13 * 29 }; append(ARABIC[i % 23]); append(ARABIC[i / 23 % 23]) } }
+        fun sortedArabic(n: Int) = arabic(n).filter { !it.startsWith("ال") }.sortedWith(compareBy { name -> name.map { 'a' + ARABIC.indexOf(it) }.joinToString("") })
+    }
+
+    @Test fun everyNameOfAListIsFoundWhereverItIs() {
+        for (n in listOf(30, 200, 1000)) for (jumps in listOf(true, false)) for (sorted in listOf(true, false)) for (names in listOf(latin(n), arabic(n))) {
+            val list = if (!sorted) names else if (names[0][0] in 'A'..'Z') names.sorted() else sortedArabic(n)
+            for (i in list.indices step maxOf(1, list.size / 23)) {
+                if (i > if (jumps) (if (sorted) n else 800) else 150) continue // as far as the time goes
+                val phone = Phone(list.toMutableList(), jumps)
+                assertTrue("$n $jumps $sorted $i ${list[i]}", search(phone, list[i]) is NameSearch.Exact)
+                assertTrue(list[i] in phone.screen)
+            }
+        }
+    }
+
+    @Test fun theTimeHasAnEndAndTheSameSearchGoesOn() {
+        val list = latin(1000)
+        val phone = Phone(list.toMutableList())
+        assertEquals(NameSearch.None, search(phone, list[330]))
+        assertEquals(NameSearch.Ended.TIME, trip!!.ended)
+        assertTrue("${phone.clock}", phone.clock in 8_000..8_600)
+        assertTrue("it stays there: ${trip!!.told()}", phone.at > 150 && "continues from here" in trip!!.told())
+        phone.clock = 0
+        assertTrue(search(phone, list[330]) is NameSearch.Exact)
+        val feed = Phone(latin(40).toMutableList(), chunk = 20, endless = true)
+        assertEquals(NameSearch.None, search(feed, "Family"))
+        assertEquals("a feed", NameSearch.Ended.TIME, trip!!.ended)
+        assertTrue(feed.clock < 8_900)
+        val jumping = Phone(latin(40).toMutableList(), jumps = true, chunk = 20, endless = true)
+        assertEquals(NameSearch.None, search(jumping, "Family"))
+        assertEquals(NameSearch.Ended.TIME, trip!!.ended)
+        assertTrue("${jumping.clock}", jumping.clock < 8_900)
+    }
+
+    @Test fun aListThatLoadsWhileItMovesIsSeenToItsEnd() {
+        for (jumps in listOf(true, false)) {
+            val list = latin(120)
+            val phone = Phone(list.toMutableList(), jumps, loaded = 30, chunk = 30)
+            assertTrue("$jumps", search(phone, list[110]) is NameSearch.Exact)
+            val none = Phone(list.toMutableList(), jumps, loaded = 30, chunk = 30)
+            assertEquals(NameSearch.None, search(none, "Family"))
+            assertTrue(trip!!.whole && trip!!.ended == NameSearch.Ended.END)
+            assertEquals("120 and the title", 121, trip!!.names)
+        }
+    }
+
+    @Test fun aSortedListSaysEarlyThatTheNameIsMissing() {
+        for ((list, target) in listOf(latin(1000).sorted() to "Mmmfamily", sortedArabic(1000) to "ممعمر")) {
+            val phone = Phone(list.toMutableList(), jumps = true)
+            assertEquals(NameSearch.None, search(phone, target, exact = true))
+            assertEquals(NameSearch.Ended.SORTED, trip!!.ended)
+            assertTrue("$target ${phone.straight}", phone.straight <= 12 && phone.clock < 1_500)
+            assertEquals("and the list is back where it was", 0, phone.at)
+            val paged = Phone(list.toMutableList())
+            assertEquals(NameSearch.None, search(paged, if (target[0] in 'A'..'Z') "Aamfamily" else "اابرار", exact = true))
+            assertEquals(NameSearch.Ended.SORTED, trip!!.ended)
+            assertEquals("never fewer screens than before", NameSearch.DOWN, paged.pagings)
+        }
+    }
+
+    @Test fun theOrderIsNotBelievedWithoutProof() {
+        // Favourites stand above, sorted by themselves, and the wanted name comes only below.
+        val rest = latin(300).sorted()
+        val list = listOf("Create new contact", "My profile") + rest.filterIndexed { i, _ -> i % 20 == 0 } + rest
+        for (jumps in listOf(true, false)) for (i in listOf(30, 60, 100)) assertTrue("$jumps $i", search(Phone(list.toMutableList(), jumps), list[i]) is NameSearch.Exact)
+        // One row that breaks the order, a footer, and names in a sorting of their own.
+        val odd = rest.toMutableList().apply { add(120, "Zzz") }
+        assertTrue(search(Phone(odd.toMutableList(), jumps = true), odd[119]) is NameSearch.Exact)
+        assertTrue(search(Phone(odd.toMutableList(), jumps = true), "Zzz") is NameSearch.Exact)
+        val footer = (rest + "Add an account").toMutableList()
+        assertTrue(search(Phone(footer, jumps = true), rest[200]) is NameSearch.Exact)
+        val descending = rest.reversed().toMutableList()
+        assertTrue(search(Phone(descending, jumps = true), rest[10]) is NameSearch.Exact)
+        // "Item 10" stands before "Item 9" for one app and after it for another.
+        val numbers = (1..120).map { "Item $it" }.toMutableList()
+        assertTrue(search(Phone(numbers, jumps = true), "Item 100") is NameSearch.Exact)
+    }
+
+    @Test fun arabicAndLatinNamesInOneList() {
+        val latin = latin(200).sorted()
+        val arabic = sortedArabic(200)
+        for (list in listOf(latin + arabic, arabic + latin)) for (target in listOf(latin[3], latin[150], arabic[2], arabic[100])) {
+            val phone = Phone(list.toMutableList(), jumps = true)
+            assertTrue(target, search(phone, target) is NameSearch.Exact)
+            assertTrue("$target ${phone.straight}", phone.straight <= 14)
+        }
+    }
+
+    @Test fun onlyLettersEverySortingAgreesOnAreCompared() {
+        for ((a, b) in listOf("Ali" to "Basma", "ali" to "Basma", "Ali" to "Ali Omar", "أحمد" to "بدر", "آمنة" to "بدر", "سارة" to "عمر", "علي" to "عمر"))
+            { assertEquals("$a $b", -1, NameOrder.order(a, b)); assertEquals("$b $a", 1, NameOrder.order(b, a)) }
+        for ((a, b) in listOf("Ali Z" to "Alia", "José" to "Josf", "سارة" to "ساري", "مؤمن" to "موسى", "Item 2" to "Item 10", "العائلة" to "بدر", "The Who" to "Umma", "علي" to "Ali", "★ Ali" to "Basma"))
+            assertNull("$a $b", NameOrder.order(a, b))
+        assertEquals("both have the article", -1, NameOrder.order("العائلة", "القمر"))
+    }
+
+    @Test fun aSearchThatBeginsAtTheEndLooksUpwards() {
+        val list = latin(100)
+        val phone = Phone(list.toMutableList(), at = 88)
+        assertTrue(search(phone, list[5]) is NameSearch.Exact)
+        val none = Phone(list.toMutableList(), at = 88)
+        assertEquals(NameSearch.None, search(none, "Family"))
+        assertTrue(trip!!.whole)
+        val middle = Phone(list.toMutableList(), at = 50)
+        search(middle, "Family")
+        assertTrue(trip!!.told(), !trip!!.whole && "above was not searched" in trip!!.told())
+        val straight = Phone(list.toMutableList(), jumps = true, at = 50)
+        assertTrue("above the start", search(straight, list[5]) is NameSearch.Exact)
+    }
+
+    @Test fun theWayBackIsShort() {
+        val list = latin(200).toMutableList().apply { set(4, "Family trip") }
+        val phone = Phone(list.toMutableList(), jumps = true)
+        assertEquals(NameSearch.Similar(listOf("Family trip"), 1), search(phone, "Family").also { assertTrue("Family trip" in phone.screen) })
+        val before = Phone(list.toMutableList(), jumps = true).also { search(it, "Nobody") }.clock
+        assertTrue("${phone.clock} $before", phone.clock - before <= JUMP + READ)
+        val nobody = Phone(list.toMutableList(), jumps = true, at = 30)
+        assertEquals(NameSearch.None, search(nobody, "Nobody"))
+        assertEquals("nothing similar: as it was", 30, nobody.at)
+        // Without jumps it goes back over a few screens only, and says where the name is.
+        val paged = Phone(list.toMutableList())
+        assertEquals(NameSearch.Similar(listOf("Family trip"), -1), search(paged, "Family"))
+        assertTrue(trip!!.told(), "screens up" in trip!!.told())
+        assertTrue(paged.clock < 8_900)
+    }
+
+    @Test fun similarNamesOfASortedListAreAllSeen() {
+        val names = latin(400) + List(30) { "Ali " + word(it + 500) } + listOf("Omar Ali")
+        val phone = Phone(names.sorted().toMutableList(), jumps = true)
+        val found = search(phone, "Ali") as NameSearch.Similar
+        assertEquals("they go over three screens", 30, found.titles.size)
+        assertTrue("and nothing better can come", phone.clock < 2_000)
+        val inside = Phone((latin(200) + "Omar Ali").sorted().toMutableList(), jumps = true)
+        assertEquals(listOf("Omar Ali"), (search(inside, "Ali") as NameSearch.Similar).titles)
+    }
+
+    @Test fun theUserCanStopItAtAnyTime() {
+        for (jumps in listOf(true, false)) {
+            val phone = Phone(latin(1000).toMutableList(), jumps, gate = 1_000)
+            assertThrows(ActionFailed::class.java) { search(phone, "Family") }
+            assertTrue(phone.clock < 1_600)
+        }
+    }
+
+    @Test fun aListThatDoesNotJumpAsItSaysIsPaged() {
+        val list = latin(100)
+        val phone = Phone(list.toMutableList(), jumps = true)
+        val lame = object : NamePages by phone { override suspend fun goTo(position: Int) = false.also { phone.clock += 700 } }
+        assertTrue(runBlocking { NameSearch.run(list[60], NameSearch.ALL, false, false, lame) } is NameSearch.Exact)
+    }
+
+    @Test fun thePagesOwnSearchIsNamed() {
+        fun thing(name: String, field: Boolean = false, listed: Boolean = false, id: String = "", pressable: Boolean = true) = PageSearch.Thing(name, id, field, pressable, listed)
+        for (yes in listOf(thing("Search contacts", field = true), thing("البحث في جهات الاتصال", field = true, listed = true), thing("Search"), thing("بحث"), thing("Search…", listed = true), thing("", id = "search action")))
+            assertEquals(yes.name, 1, PageSearch.of(listOf(thing("Ali", listed = true), yes)))
+        for (no in listOf(thing("Search party", listed = true), thing("Message", field = true), thing("Find my phone"), thing("Research"), thing("Search", pressable = false), thing("أبحاث")))
+            assertEquals(no.name, -1, PageSearch.of(listOf(no)))
+        assertEquals("the field first", 1, PageSearch.of(listOf(thing("Search"), thing("ابحث هنا", field = true))))
+    }
+
+    @Test fun howFarAndHowFast() {
+        println("Simulated: list | name | six screens before | now by pages | now, unsorted with jumps | now, sorted with jumps")
+        for (n in listOf(30, 200, 1000)) {
+            val list = latin(n)
+            for ((what, target) in listOf("last" to list.last(), "missing" to "Mmmfamily")) {
+                fun cell(phone: Phone, most: Int = NameSearch.ALL): String {
+                    val found = search(phone, target, most, exact = true)
+                    return "${if (found is NameSearch.Exact) "found" else trip!!.ended.name.lowercase()} ${"%.1f".format(java.util.Locale.ROOT, phone.clock / 1000.0)} s"
+                }
+                println("Simulated: $n | $what | ${cell(Phone(list.toMutableList()), NameSearch.DOWN)} | ${cell(Phone(list.toMutableList()))} | " +
+                    "${cell(Phone(list.toMutableList(), jumps = true))} | ${cell(Phone(list.sorted().toMutableList(), jumps = true))}")
+            }
+        }
     }
 }

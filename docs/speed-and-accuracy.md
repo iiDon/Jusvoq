@@ -9,7 +9,7 @@ Keep fast decisions separate from planning and measure where time goes. Try the 
 | Complete request for a common setting: Wi-Fi, mobile data, Bluetooth, dark mode, Do Not Disturb, battery saver, airplane mode, auto-rotate, night light, location, one app's notifications, ringer, brightness | Dispatch locally with `switch` | Open the documented page, require exactly one switch with a known title, press once. At most two known rows may lead to it. Success is the state Android reports, or the switch on the page where Android reports none. A press alone proves nothing: some switches ignore apps. Anything unexpected goes to the model with a note of what was done. An ignored press goes to the user, never to a retry. |
 | The same sentence whose steps a model finished twice, with **Remember how my tasks are done** on | Repeat the learned steps locally | Same package, version, Android build and languages. Before each step the same page and exactly one control with that exact title, one press, then the page or state it led to before. At the first difference the model goes on with a note that names no titles. Two misses in a row or "that's wrong" delete it. See [What proves a learned step](#what-proves-a-learned-step). |
 | A name to press, `click @"Family"` | Press only an element whose title is exactly that | Wait up to 1.5 s for the exact title. Then report at most three similar titles with their numbers. A state or count after the name is allowed. Words inside a message never count. |
-| A name further down a list, `find` or `scroll to @"Family"` | Look for the exact title on the screen, in what the page holds, then up to six screens down | Offer a similar name only after that, back on the screen. Stop where the list says it ends. Never press. |
+| A name further down a list, `find` or `scroll to @"Family"` | Look for the exact title on the screen, in what the page holds, then through the list for about 8 seconds | Offer a similar name only after that. Stop where the list ends or, when it is provably sorted, where the name would be. Never press. See [Long lists](#long-lists). |
 | Known full UI label | Ask for `find(target="Language", exact=true)` | Match normalized text on each observed screen. A duplicate on that screen needs clarification. No visual lookup. |
 | Visible icon or uncertain label | Use ordinary find with vision if available | Check fresh evidence. A miss on a text search cannot rule out an icon. |
 | One explicit correction between two different named Settings pages in idle control chat | Dispatch the replacement locally | Require a complete open request, a correction cue and the full replacement label. Never reuse the first destination. |
@@ -365,3 +365,32 @@ A press is learned only when the screen shows that it opened something. The firs
 - Names of pages, layouts and selected tabs are kept only as fingerprints. The exact name of what was pressed is still kept, encrypted on the phone.
 
 Debug builds write to the log tag `JusvoqWays` why a run taught nothing, such as `not learned: NO_PROOF after 3 steps, last CLICK`. These are codes, never words of the user or the screen.
+
+## Long lists
+
+A search by name used to stop after six screens, about 70 names. Now it goes on while the list shows new names, for about 8 seconds. That is a choice, not a measurement: about as long as somebody watches a list move without wondering what is wrong. A stop, a touch or a correction ends it before the next step.
+
+| List | How it is searched |
+| --- | --- |
+| Offers Android's "scroll to position", as current versions of `RecyclerView` do | Straight from screen to screen, also to the part above the start |
+| The same, and sorted | The end first, then the middle of what is left, until the place of the name is on the screen |
+| Anything else, such as `ListView` and Compose | Page by page. When it is at its end already, upwards |
+
+**When an order is believed.** At least 12 rows must stand in rising order without one that contradicts, and any contradiction above only counts as another section, such as favourites. Names are compared only by letters that every sorting agrees on. Accents, digits, signs, spaces against letters, ة, ى, ؤ and ئ, and a leading "ال" or "The" give no answer, and then the search goes on. A page by page search also looks at six screens first, so it never sees less than before, and needs 24 rows in order.
+
+**What a miss tells the model.** How much was searched and why it stopped, and the page's own search field or button when it has one. Nothing is typed by itself. After the time is over, the same search goes on from there.
+
+**The way back** to a similar name, or to the start when there is none, is one step where the list takes a position. Without that it goes back over at most six screens, and otherwise says how far up the name is.
+
+Simulated, with 12 names on a screen and an assumed 0.45 s for a page and 0.1 s for a step to a position. **Nothing here was measured on a phone.**
+
+| Names | Wanted name | Six screens, before | By pages | To positions, unsorted | To positions, sorted |
+| ---: | --- | --- | --- | --- | --- |
+| 30 | last | found, 0.9 s | found, 0.9 s | found, 0.1 s | found, on the first screen |
+| 30 | missing | certain, 0.9 s | certain, 0.9 s | certain, 0.3 s | certain, 0.3 s |
+| 200 | last | not reached, 2.8 s | found, 8.3 s | found, 0.1 s | found, 0.6 s |
+| 200 | missing | not certain, 2.8 s | not certain, 8.3 s | certain, 1.9 s | certain, 0.3 s |
+| 1000 | last | not reached, 2.8 s | not reached, 8.3 s | found, 0.1 s | found, 0.9 s |
+| 1000 | missing | not certain, 2.8 s | not certain, 8.3 s | not certain, 8 s | certain, 0.9 s |
+
+"Last" is the last name of the unsorted list, which stands elsewhere in the sorted one. It is found at once because the end is looked at first. A name in the middle of an unsorted list takes up to the time of a missing one.
