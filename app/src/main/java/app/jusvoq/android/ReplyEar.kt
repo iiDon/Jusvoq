@@ -4,18 +4,38 @@ package app.jusvoq.android
  * Decides, while a reply is read aloud, whether the microphone hears a person. One is made for each reply.
  * [reply] is null when only the user hears the reply. Otherwise the microphone hears it too, and a voice must be clearly
  * louder than the reply can be at that moment. A missed interruption is fine. Taking our own voice for the user is not.
+ * Until [until] the user may still be going on with the sentence before. On a speaker that is noticed from the first moment
+ * when [echo] tells how loud replies are in the microphone. Without it the first second is only used to learn that.
  */
-internal class ReplyEar(private val reply: ReplySound?) {
+internal class ReplyEar(private val reply: ReplySound?, private val echo: Echo? = null, private val until: Long = 0) {
+    /** [share] of a reply that comes back into the microphone at its start, at worst. [loudest] is its loudest moment. */
+    class Echo(val share: Double, private val loudest: Double) {
+        /** The loudness a voice needs at any moment of such a reply. */
+        val level get() = share * loudest * FIRST_MARGIN
+    }
+
+    private var first = 0.0
+
     private var voiced = 0
     private var gap = 0
     private var learned = 0
     private var share = 0.0 // how much of the reply comes back into the microphone, at worst
     private var burst = 0.0
 
+    /** What this reply taught about the next one. Null when it was too short. Read after the reply. */
+    @get:Synchronized val learnedEcho get() = if (reply == null || learned < LEARN) null else Echo(first, reply.loudest())
+
     /** [level] is the loudness of 40 ms of sound, [room] how loud it is here when nobody talks. */
+    @Synchronized
     fun hear(level: Double, room: Double, at: Long): Boolean {
         if (reply == null) return sustained(level > (room * 3).coerceIn(260.0, 1800.0), PRIVATE)
         val own = reply.near(at)
+        if (echo != null && learned < LEARN && (at <= until || voiced > 0)) {
+            val voice = level > maxOf(room(room), (own ?: 0.0) * echo.share * FIRST_MARGIN)
+            if (voice && own != null && own >= AUDIBLE) burst = maxOf(burst, level / own)
+            if (sustained(voice, PRIVATE)) return true
+            if (voiced > 0) return false
+        }
         if (own == null) { // nothing to compare with
             voiced = 0
             return false
@@ -23,10 +43,12 @@ internal class ReplyEar(private val reply: ReplySound?) {
         val ratio = if (own < AUDIBLE) 0.0 else level / own
         if (learned < LEARN) {
             if (own >= AUDIBLE) learned++
-            share = maxOf(share, ratio)
+            share = maxOf(share, ratio, burst) // a burst that ended was no person
+            burst = 0.0
+            first = share
             return false
         }
-        val voice = level > maxOf((room * 4).coerceIn(500.0, 2500.0), own * share * MARGIN)
+        val voice = level > maxOf(room(room), own * share * MARGIN)
         if (voice) burst = maxOf(burst, ratio) else if (own >= AUDIBLE) share = maxOf(share * 0.99, ratio)
         val person = sustained(voice, SPEAKER)
         if (voiced == 0) { // too short for a person, so it was the reply or a noise
@@ -48,7 +70,11 @@ internal class ReplyEar(private val reply: ReplySound?) {
         const val LEARN = 25
         const val KEEP = 18 // the voice until it counts, and a moment before it
         const val MARGIN = 2.5
+        const val FIRST_MARGIN = 4.0 // the echo of an earlier reply is only a guess
         const val AUDIBLE = 200.0
+
+        /** The loudness a voice needs in a room this loud, while a speaker plays. */
+        fun room(floor: Double) = (floor * 4).coerceIn(500.0, 2500.0)
     }
 }
 
@@ -92,6 +118,9 @@ internal class ReplySound(private val now: () -> Long) {
     /** The engine is at [frame] of this [part] now. This also corrects the time after a hiccup. */
     @Synchronized
     fun reached(frame: Int, part: Int = 0) { start = now() - (parts[part] ?: levels.size) * 40L - if (rate > 0) frame * 1000L / rate else 0 }
+
+    @Synchronized
+    fun loudest() = loudest
 
     /**
      * The loudest moment around [at]. The width covers slow speakers, echo in the room and an inexact start.

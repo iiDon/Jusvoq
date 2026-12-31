@@ -125,9 +125,10 @@ class CallService : Service() {
         watchPhone(ownCommunication = !own && !written)
         if (own) {
             val systemInput = prefs.provider != "gemini"
-            speech = SystemSpeech(this, prefs.english, prefs.replyVoice, onEarly = { cycle, words -> chat?.prepare(cycle, words) },
+            speech = SystemSpeech(this, prefs.english, prefs.replyVoice, onEarly = { cycle, words, talking -> chat?.prepare(cycle, words, talking) },
                 onEarlyDrop = { chat?.dropEarly() }, onCut = { chat?.cutShort(it) },
-                silenceAfter = { chat?.silenceAfter(it) ?: SentenceEnd.OPEN }, onHeard = { chat?.replyHeard() }) { chat?.ask(it) }
+                silenceAfter = { chat?.silenceAfter(it) ?: SentenceEnd.OPEN },
+                replyAfter = { chat?.replyAfter(it) ?: SentenceEnd.OPEN }, onHeard = { chat?.replyHeard() }) { chat?.ask(it) }
             chat = Chat(scope, brain, agent, ChatMemory(memory::add), prefs.chatSettings(), { speech?.speak(it) }, ::trace, pendingEnd,
                 SystemClock::elapsedRealtime, checkNotNull(speech).listening, parts = speech) {
                 deferEnd(it, null)
