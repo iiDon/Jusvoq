@@ -635,9 +635,9 @@ class PhoneControl : AccessibilityService() {
     /** One look for a way. The same for the shipped ways and the user's own ones, while they are learned and when they run. */
     internal fun wayScreen(s: Snapshot = reader.read()): WayScreen {
         val front = rootInActiveWindow?.windowId
-        return WayScreen(s.app, s.elements.filter { it.on != null || it.level != null || it.node.isClickable }.map {
-            WayScreen.Part(it.id, it.title, it.on, it.level, it.node.isClickable, it.node.isEnabled, it.node.windowId == front, it.names)
-        }, s.elements.map { it.title } + s.page, s.texts, s.proof)
+        return WayScreen(s.app, s.elements.filter { it.on != null || it.level != null || it.node.isClickable || it.tab != null }.map {
+            WayScreen.Part(it.id, it.title, it.on, it.level, it.node.isClickable, it.node.isEnabled, it.node.windowId == front, it.names, it.tab)
+        }, s.elements.map { it.title } + s.page, s.texts, s.proof, s.view)
     }
 
     private fun known(part: WayScreen.Part, seen: Snapshot?): Pair<Element, Snapshot> =
@@ -1146,7 +1146,7 @@ class PhoneControl : AccessibilityService() {
     private suspend fun gate(what: String, names: List<String>, screen: Snapshot, x: Int, y: Int, confirmRisky: Boolean): Boolean {
         val asks = Rules.ask(names, screen.texts)
         // A sensitive step is never learned, whatever the user answers.
-        if (asks != Rules.Ask.NOTHING) currentCoroutineContext()[WayTrail]?.spoil()
+        if (asks != Rules.Ask.NOTHING) currentCoroutineContext()[WayTrail]?.spoil(WayTrail.Why.SENSITIVE)
         when {
             isController(rootInActiveWindow?.packageName) -> ask(what)
             asks == Rules.Ask.CONFIRM -> ask(what)
@@ -1174,7 +1174,7 @@ class PhoneControl : AccessibilityService() {
     }
 
     private suspend fun ask(what: String) {
-        currentCoroutineContext()[WayTrail]?.spoil()
+        currentCoroutineContext()[WayTrail]?.spoil(WayTrail.Why.USER_WAS_ASKED)
         if (!overlay.confirm(what)) throw ActionFailed("the user refused or did not answer: $what. Do not retry; ask them what they want")
     }
 

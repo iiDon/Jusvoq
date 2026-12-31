@@ -104,14 +104,25 @@ internal enum class Way(
     }
 }
 
-/** One look at the screen, without Android types. [app]: the package in front, empty when nothing can be read. [page]: what its page is called. */
-internal class WayScreen(val app: String, val parts: List<Part>, words: List<String> = emptyList(), val texts: String = "", val page: String = "") {
+/** One look at the screen, without Android types. [app]: the package in front, empty when nothing can be read. [page]: what its page is called. [view]: its layout. */
+internal class WayScreen(val app: String, val parts: List<Part>, words: List<String> = emptyList(), val texts: String = "", val page: String = "", val view: String = "") {
     /**
      * [on]: the state of a switch, null for anything else. [level]: a slider in percent. [front]: in the window that has the
      * focus, so no dialog lies over it. [names]: everything that can make it sensitive.
      */
     data class Part(val id: Int, val title: String, val on: Boolean? = null, val level: Int? = null, val pressable: Boolean = true,
-        val enabled: Boolean = true, val front: Boolean = true, val names: List<String> = listOf(title))
+        val enabled: Boolean = true, val front: Boolean = true, val names: List<String> = listOf(title), val tab: Tab? = null)
+
+    /** One of several side by side, of which exactly one is selected. [bar]: the same number for the same tabs. [name]: see [Titles.tab]. */
+    data class Tab(val bar: Int, val name: String, val selected: Boolean)
+
+    /** The selected tab of each bar in the window in front. A bar that is there twice proves nothing. */
+    val selected: Map<Int, String> by lazy {
+        parts.filter { it.front && it.tab?.selected == true }.mapNotNull { it.tab }.groupBy { it.bar }.filterValues { it.size == 1 }.mapValues { it.value[0].name }
+    }
+
+    /** Everything the page says apart from the tabs of [bar]. */
+    fun beside(bar: Int?): Set<String> = titles - parts.filter { it.tab != null && it.tab.bar == bar }.map { Ways.title(it.title) }.toSet()
 
     val titles = (parts.map { it.title } + words).mapTo(HashSet(), Ways::title)
 }

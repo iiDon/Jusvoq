@@ -33,11 +33,12 @@ internal object WayReplay {
     /** It is there, but under another window. */
     data object Covered : Found
 
-    /** The one control of this [kind] with exactly this title. A row and the switch in it can share a name and are not the same. */
-    fun find(kind: OwnStep.Kind, title: String, s: WayScreen): Found {
-        val key = Titles.key(title)
+    /** The one control of the [step]'s kind with exactly its title. A row and the switch in it can share a name and are not the same. */
+    fun find(step: OwnStep, s: WayScreen): Found {
+        val key = Titles.key(step.title)
         val all = s.parts.filter { p ->
-            (if (kind == OwnStep.Kind.SWITCH) p.on != null else p.on == null && p.pressable) && p.level == null && Titles.key(Titles.of(p.title)) == key
+            if (step.kind == OwnStep.Kind.TAB) p.tab != null && p.tab.bar == step.bar && p.tab.name == step.title
+            else (if (step.kind == OwnStep.Kind.SWITCH) p.on != null else p.on == null && p.pressable) && p.level == null && Titles.key(Titles.of(p.title)) == key
         }
         val front = all.filter { it.front }
         return if (front.size > 1) Several else front.singleOrNull()?.let(::One) ?: if (all.isEmpty()) None else Covered
@@ -76,12 +77,13 @@ internal object WayReplay {
                 }
                 continue
             }
-            val find = { s: WayScreen -> find(step.kind, step.title, s) }
+            val find = { s: WayScreen -> find(step, s) }
             val first = (await(before, phone, left, step.kind, find = find).first as One).part
-            if (step.on != null && first.on == step.on) continue
+            // It is already so. An app can open on the tab it had last.
+            if (step.on != null && first.on == step.on || step.kind == OwnStep.Kind.TAB && first.tab?.selected == true) continue
             phone.ready()
             val (part, s) = again(first, before, phone, find) ?: throw left.over("The page changed before the next press.")
-            if (!part.enabled) throw left.over("The next control cannot be used now.")
+            if (!part.enabled || !part.pressable && step.kind == OwnStep.Kind.TAB) throw left.over("The next control cannot be used now.")
             if (Rules.ask(part.names, s.texts) != Rules.Ask.NOTHING) throw left.over("The next control needs the user's confirmation.")
             left.pressed++
             left.proved = false
@@ -91,7 +93,14 @@ internal object WayReplay {
                 stopped(e, phone)
                 throw left.over("The press was interrupted.")
             }
-            await(step.after, phone, left, step.kind) { now -> if (step.on == null) None else find(now).let { if (it is One && it.part.on != step.on) None else it } }
+            val beside = s.beside(step.bar)
+            await(step.after, phone, left, step.kind) { now ->
+                val there = if (step.kind == OwnStep.Kind.CLICK) None else find(now)
+                if (there !is One) there
+                // A tab that is selected but still shows the old page has not opened.
+                else if (step.kind == OwnStep.Kind.TAB) there.takeIf { it.part.tab?.selected == true && now.beside(step.bar) != beside } ?: None
+                else if (there.part.on != step.on) None else there
+            }
             left.proved = true
         }
         await(way.steps.last().after, phone, left) { None }
@@ -107,8 +116,8 @@ internal object WayReplay {
         val end = phone.now() + AGAIN_MS
         while (true) {
             val s = phone.look()
-            val now = if (WayTrail.proof(s) == page) (find(s) as? One)?.part else null
-            if (now != null && now.on == first.on) return now to s
+            val now = if (page.fits(WayTrail.proof(s))) (find(s) as? One)?.part else null
+            if (now != null && now.on == first.on && now.tab?.selected == first.tab?.selected) return now to s
             if (phone.now() >= end) return null
             phone.sleep(LOOK_MS)
         }
@@ -119,7 +128,7 @@ internal object WayReplay {
      * believed. [calm]: the same for the whole page. A page that no longer changes ends the wait early.
      */
     private suspend fun await(page: WayProof, phone: ReplayPhone, left: Left, kind: OwnStep.Kind? = null, calm: Boolean = false, find: (WayScreen) -> Found): Pair<Found, WayScreen> {
-        val wants = kind == OwnStep.Kind.SWITCH || kind == OwnStep.Kind.CLICK && left.proved
+        val wants = kind == OwnStep.Kind.SWITCH || kind == OwnStep.Kind.TAB || kind == OwnStep.Kind.CLICK && left.proved
         val end = phone.now() + PAGE_MS
         var since = phone.now()
         var last: Found = None
@@ -129,11 +138,11 @@ internal object WayReplay {
         val hold = if (left.proved) 0 else Ways.HOLD_MS
         while (true) {
             val s = phone.look()
-            val here = WayTrail.proof(s) == page
+            val here = page.fits(WayTrail.proof(s))
             val found = if (here) find(s) else None
-            val shown = Triple(s.app, s.page, s.parts.map { it.title to it.on })
+            val shown = Triple(s.app, s.page, s.parts.map { Triple(it.title, it.on, it.tab?.selected) })
             if (here && !wants && (!calm || shown == before)) return found to s
-            val same = found is One && (last as? One)?.part.let { it?.id == found.part.id && it.on == found.part.on }
+            val same = found is One && (last as? One)?.part.let { (it?.id == found.part.id || kind == OwnStep.Kind.TAB) && it?.on == found.part.on && it?.tab == found.part.tab }
             if (!same) held = phone.now()
             else if (phone.now() - held >= hold) return found to s
             last = found
@@ -147,6 +156,7 @@ internal object WayReplay {
                     !left.proved -> "The page after the press is not what it was the last time."
                     !here -> "Another page is open than the last time."
                     found == Several -> "Several controls have the next name."
+                    kind == OwnStep.Kind.TAB -> "The tabs that lead there are not on this page."
                     else -> "The next control is not on this page."
                 })
             }
@@ -170,6 +180,8 @@ internal class OwnWays(
     private val on: () -> Boolean,
     private val place: (app: String) -> WayPlace?,
     private val look: () -> WayScreen?,
+    /** Why something was not learned. Codes only, and only a debug build writes them down. */
+    private val tell: (String) -> Unit = {},
     private val phone: suspend (beforeDispatch: () -> Unit, run: suspend (ReplayPhone) -> Unit) -> Unit,
 ) {
     fun load() { if (on()) book.load() }
@@ -180,7 +192,11 @@ internal class OwnWays(
         return book.find(WayWords.key(text))?.takeIf { it.place == place(it.app) }
     }
 
-    fun trail(text: String): WayTrail? = if (on() && WayWords.learnable(text)) WayTrail(text) else null
+    fun trail(text: String): WayTrail? {
+        if (!on()) return null
+        if (!WayWords.learnable(text)) return null.also { tell("not learned: ${WayTrail.Why.SENTENCE}") }
+        return WayTrail(text, tell)
+    }
 
     /** The words to say, or null when the open page says it. Throws [HandedOver] when the model must go on. */
     suspend fun replay(way: OwnWay, english: Boolean, beforeDispatch: () -> Unit): String? {
@@ -196,10 +212,13 @@ internal class OwnWays(
 
     /** The model finished. [reply] is what it says. */
     fun learn(trail: WayTrail, reply: String) {
-        if (trail.spoiled || !on() || !WayWords.finished(reply, trail.sentence)) return
+        if (trail.spoiled || !on()) return
+        if (!WayWords.finished(reply, trail.sentence)) return trail.spoil(WayTrail.Why.REPLY)
         val steps = look()?.let(trail::finish) ?: return
-        val where = place(steps[0].after.app) ?: return
-        book.add(OwnWay(WayWords.key(trail.sentence), trail.sentence.trim(), where, steps))
+        val where = place(steps[0].after.app) ?: return trail.spoil(WayTrail.Why.APP_IS_GONE)
+        val key = WayWords.key(trail.sentence)
+        book.add(OwnWay(key, trail.sentence.trim(), where, steps))
+        tell("run kept: ${steps.joinToString { s -> s.kind.name + s.by?.let { " by $it" }.orEmpty() }}, " + if (book.find(key) != null) "known now" else "once more is needed")
     }
 
     fun forget(way: OwnWay) = book.remove(way.key)

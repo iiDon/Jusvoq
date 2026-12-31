@@ -8,8 +8,30 @@ import kotlinx.coroutines.flow.StateFlow
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** Where the user is: the package in front and the title of its page. */
-internal data class WayProof(val app: String, val page: String)
+/**
+ * Where the user is: the package in front, the name of its page, the layout of that page and the tab that is selected in each bar.
+ * All but the package are fingerprints, so no word of a page is kept. Null and a missing bar mean that it is not compared.
+ */
+internal data class WayProof(val app: String, val page: String?, val view: String? = null, val tabs: Map<Int, String> = emptyMap()) {
+    /** [now] is the same place as this one. */
+    fun fits(now: WayProof) = app == now.app && (page == null || page == now.page) && (view == null || view == now.view) && tabs.all { (bar, tab) -> now.tabs[bar] == tab }
+
+    /** Anywhere in this app. */
+    fun anywhere() = WayProof(app, null)
+
+    /** What both runs had in common, or null when that is nothing. A name that changes by itself is content and proves nothing. */
+    fun common(o: WayProof): WayProof? {
+        if (this == o) return this
+        if (app != o.app) return null
+        val both = WayProof(app, page.takeIf { it == o.page }, view.takeIf { it == o.view }, tabs.filter { (bar, tab) -> o.tabs[bar] == tab })
+        return both.takeIf { !it.page.isNullOrEmpty() || !it.view.isNullOrEmpty() || it.tabs.isNotEmpty() }
+    }
+
+    companion object {
+        fun mark(text: String): String = if (text.isEmpty()) "" else java.security.MessageDigest.getInstance("SHA-256")
+            .digest(text.toByteArray()).take(8).joinToString("") { "%02x".format(it) }
+    }
+}
 
 /** What a way depends on. When any of it changes, the pages can look different and the model does the task again. */
 internal data class WayPlace(val version: Long, val build: String, val language: String)
@@ -17,9 +39,21 @@ internal data class WayPlace(val version: Long, val build: String, val language:
 /**
  * One step the model did and the screen proved. [title]: a package for [Kind.OPEN], a page for [Kind.SETTINGS], else the exact title
  * of the control. [on]: the state a switch must have afterwards, so it had the other one before. [before] is null for the first step.
+ * [bar]: the tabs a [Kind.TAB] is one of. [by]: what proved that a press opened something.
  */
-internal data class OwnStep(val kind: Kind, val title: String, val before: WayProof?, val after: WayProof, val on: Boolean? = null) {
-    enum class Kind { OPEN, SETTINGS, CLICK, SCROLL, SWITCH }
+internal data class OwnStep(val kind: Kind, val title: String, val before: WayProof?, val after: WayProof, val on: Boolean? = null,
+    val bar: Int? = null, val by: By? = null) {
+    enum class Kind { OPEN, SETTINGS, CLICK, SCROLL, SWITCH, TAB }
+    enum class By { PAGE, VIEW, TAB }
+
+    /** This step with only the proof that [o], the same step in another run, had as well. Null when it was another step or no proof is left. */
+    fun common(o: OwnStep): OwnStep? {
+        if (copy(before = null, after = o.after) != o.copy(before = null)) return null
+        val end = after.common(o.after) ?: return null
+        val start = if (before == null || o.before == null) (if (before == o.before) null else return null) else before.common(o.before) ?: return null
+        val proved = when (by) { By.PAGE -> !end.page.isNullOrEmpty(); By.VIEW -> !end.view.isNullOrEmpty(); By.TAB -> end.tabs.isNotEmpty(); null -> true }
+        return if (proved) copy(before = start, after = end) else null
+    }
 }
 
 /** A sentence of the user and how it was done. It is used once the same steps worked twice. */
@@ -131,8 +165,9 @@ internal class WayBook(private val store: WayStore, private val now: () -> Long 
     @Synchronized
     fun add(way: OwnWay) {
         load()
-        val old = ways[way.key]?.takeIf { it.steps == way.steps && it.place == way.place }
-        ways[way.key] = way.copy(runs = minOf((old?.runs ?: 0) + 1, 2), learned = old?.learned ?: now(), used = now())
+        val old = ways[way.key]?.takeIf { it.place == way.place && it.steps.size == way.steps.size }
+        val same = old?.steps?.zip(way.steps) { a, b -> a.common(b) }?.takeIf { null !in it }?.filterNotNull()
+        ways[way.key] = way.copy(steps = same ?: way.steps, runs = if (same == null) 1 else 2, learned = old?.learned?.takeIf { same != null } ?: now(), used = now())
         while (ways.size > MOST) ways.remove(ways.values.minBy { it.used }.key)
         save()
     }
@@ -169,8 +204,10 @@ internal class WayBook(private val store: WayStore, private val now: () -> Long 
         runCatching { store.write(if (ways.isEmpty()) null else text()) }
     }
 
-    private fun json(p: WayProof) = JSONObject().put("app", p.app).put("page", p.page)
-    private fun proof(o: JSONObject) = WayProof(o.getString("app"), o.getString("page"))
+    private fun json(p: WayProof) = JSONObject().put("app", p.app).putOpt("page", p.page).putOpt("view", p.view)
+        .put("tabs", JSONObject().also { o -> p.tabs.forEach { (bar, tab) -> o.put("$bar", tab) } })
+    private fun proof(o: JSONObject) = WayProof(o.getString("app"), o.opt("page") as? String, o.opt("view") as? String,
+        o.getJSONObject("tabs").let { t -> t.keys().asSequence().associate { it.toInt() to t.getString(it) } })
 
     private fun text() = JSONArray(ways.values.map { w ->
         JSONObject().put("key", w.key).put("sentence", w.sentence).put("runs", w.runs).put("missed", w.missed).put("learned", w.learned).put("used", w.used)
@@ -179,6 +216,8 @@ internal class WayBook(private val store: WayStore, private val now: () -> Long 
                 JSONObject().put("kind", s.kind.name).put("title", s.title).put("after", json(s.after)).also { o ->
                     s.before?.let { o.put("before", json(it)) }
                     s.on?.let { o.put("on", it) }
+                    s.bar?.let { o.put("bar", it) }
+                    s.by?.let { o.put("by", it.name) }
                 }
             }))
     }).toString()
@@ -189,7 +228,8 @@ internal class WayBook(private val store: WayStore, private val now: () -> Long 
             OwnWay(o.getString("key"), o.getString("sentence"), WayPlace(o.getLong("version"), o.getString("build"), o.getString("language")),
                 List(steps.length()) { steps.getJSONObject(it) }.map { s ->
                     OwnStep(OwnStep.Kind.valueOf(s.getString("kind")), s.getString("title"), s.optJSONObject("before")?.let(::proof), proof(s.getJSONObject("after")),
-                        if (s.has("on")) s.getBoolean("on") else null)
+                        if (s.has("on")) s.getBoolean("on") else null, if (s.has("bar")) s.getInt("bar") else null,
+                        if (s.has("by")) OwnStep.By.valueOf(s.getString("by")) else null)
                 }, o.getInt("runs"), o.getInt("missed"), o.getLong("learned"), o.getLong("used"))
         }
     }

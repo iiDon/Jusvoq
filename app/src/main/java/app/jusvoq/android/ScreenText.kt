@@ -88,6 +88,7 @@ internal class ScreenText(private val w: Int, private val h: Int) {
     var pane = ""
         private set
     private val front = ArrayList<Area>()
+    private val large = ArrayList<String>()
 
     /** [modal]: the bounds of a window with the focus. What lies under it cannot be touched. */
     fun add(root: UiNode, modal: Area? = null) {
@@ -110,6 +111,7 @@ internal class ScreenText(private val w: Int, private val h: Int) {
         if (own.isNotEmpty() && texts.length < 6000) texts.append(own).append('\n')
         val under = front.any { it.has(box.x, box.y) }
         if (pane.isEmpty() && !under && !n.password) pane = n.pane
+        if (!under && box.size * 2 >= w.toLong() * h) layout(n.viewId)?.let(large::add)
         if (!drawn && !under) {
             val seen = Area(maxOf(box.left, 0), maxOf(box.top, 0), minOf(box.right, w), minOf(box.bottom, h))
             if (seen.width > 0 && seen.height > 0) drawn = PictureRule.drawn(n.kind, own,
@@ -146,6 +148,46 @@ internal class ScreenText(private val w: Int, private val h: Int) {
     fun name(window: String) = pane.ifBlank {
         rows.firstOrNull { it.node.heading && plain(it.node) && it.node.area.y * 4 < h && it.label.isNotBlank() }?.label ?: window
     }.replace('\n', ' ').trim().take(80)
+
+    /**
+     * What the developer calls the large parts of the page, from the outside in, or empty. Two pages with the same names look alike to
+     * this, and then it proves nothing.
+     */
+    val view get() = large.filter { id -> large.count { it == id } == 1 }.joinToString("/").take(400)
+
+    private fun layout(id: String) = id.substringAfterLast('/').takeIf { "/" in id && !id.startsWith("android:") && it !in frames && "obfuscated" !in it }
+
+    /**
+     * The tab each row is, for rows side by side of which exactly one is selected. Not inside anything that scrolls: chips, stories and
+     * lists hold the user's own things, and they cannot be told from tabs there.
+     */
+    fun tabs(): Map<Listed, WayScreen.Tab> {
+        val fit = rows.filter { r ->
+            val n = r.node
+            (n.clickable || n.selected) && r.toggle == null && !n.editable && !n.scrollable && n.percent == null && !n.password &&
+                generateSequence(n.parent) { it.parent }.none { it.scrollable }
+        }
+        val nodes = fit.mapTo(HashSet()) { it.node }
+        val outer = fit.filter { r -> generateSequence(r.node.parent) { it.parent }.none { it in nodes } }
+        val under = HashMap<UiNode, Int>()
+        for (r in outer) near(r.node).forEach { under[it] = (under[it] ?: 0) + 1 }
+        val bars = outer.groupBy { r -> near(r.node).firstOrNull { (under[it] ?: 0) > 1 } }
+        val out = HashMap<Listed, WayScreen.Tab>()
+        for ((parent, bar) in bars) {
+            if (parent == null || bar.size !in 2..7 || bar.count { chosen(it.node) } != 1) continue
+            val first = bar[0].node.area
+            // Side by side: a column of rows with a selected one is a list.
+            if (bar.any { it.node.area.y !in first.top until first.bottom } || bar.map { it.node.area }.let { all -> all.any { a -> all.any { b -> a !== b && a.has(b.x, b.y) } } }) continue
+            val names = bar.map { Titles.tab(it.label.ifEmpty { it.name?.title.orEmpty() }) }
+            val number = names.sorted().hashCode()
+            for ((i, r) in bar.withIndex()) out[r] = WayScreen.Tab(number, names[i], chosen(r.node))
+        }
+        return out
+    }
+
+    private fun near(n: UiNode) = generateSequence(n.parent) { it.parent }.take(4)
+
+    private fun chosen(n: UiNode) = n.selected || n.children.any { !it.clickable && it.visible && it.selected }
 
     /** A clickable box without words around something large that has them. */
     private fun frame(n: UiNode): Boolean {
@@ -241,6 +283,9 @@ internal class ScreenText(private val w: Int, private val h: Int) {
 
         /** Money, math and other signs that carry meaning on their own, such as an emoji or a star. */
         private val signs = setOf(Character.CURRENCY_SYMBOL, Character.OTHER_SYMBOL)
+
+        /** These hold every page of an app. */
+        private val frames = setOf("content", "action_bar_root", "decor_content_parent", "root", "main", "container", "fragment_container", "nav_host_fragment")
 
         /** What "on", "off" and "selected" already say, as Android and common apps write it. */
         private val states = setOf("on", "off", "checked", "not checked", "unchecked", "selected", "not selected", "enabled", "disabled",

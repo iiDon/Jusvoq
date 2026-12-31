@@ -551,7 +551,7 @@ internal class Chat(
                     // The model must know what the user already heard.
                     now += Turn(JSONObject().put("role", "model").put("parts", JSONArray().put(words(live.spoken + CUT))), null)
                 }
-                trail?.spoil()
+                trail?.spoil(WayTrail.Why.CORRECTED)
                 cited = emptyList()
                 val updated = JSONArray()
                 listen(updated)
@@ -608,7 +608,7 @@ internal class Chat(
                     }
                 } else JSONObject().put("ok", false).put("error", "Not executed. Review the latest request and screen before choosing another step.")
                 stands = stands && nextStepStands(call.name, result)
-                if (call.name !in LEARNED || !result.optBoolean("ok")) trail?.spoil()
+                if (call.name !in LEARNED) trail?.spoil(WayTrail.Why.OTHER_ACTION) else if (!result.optBoolean("ok")) trail?.spoil(WayTrail.Why.FAILED_STEP)
                 if (result.has("screen")) unseen = false
                 else if (!steps.last && call.name in setOf("act", "settings") && result.optBoolean("ok")) unseen = true
                 last = result
@@ -639,7 +639,7 @@ internal class Chat(
             val corrected = heard.size > count
             if (corrected) {
                 cited = emptyList()
-                trail?.spoil()
+                trail?.spoil(WayTrail.Why.CORRECTED)
             }
             // The same step again with the same screen after it leads nowhere.
             val thisStep = calls.joinToString { it.optString("name") + it.optJSONObject("args") }

@@ -31,6 +31,8 @@ internal object Titles {
     private const val COUNT = "[0-9]+\\+? (?:$FRESH)(?: (?:$THINGS))?|[0-9]+\\+? (?:$THINGS) (?:$FRESH)|(?:$THINGS) (?:جديدتان|جديدتين|جديده|غير مقروءه)"
     /** After a comma these are no part of a name either. */
     private val state = Regex(" ?[,،] ?(?:$COUNT|[0-9]+\\+? (?:$THINGS)|رسالتان|رسالتين|اشعاران|اشعارين|$STATE)$")
+    /** A bare number behind a tab: "Updates (12)", "Chats, 99+". Elsewhere it can be the end of a name. */
+    private val number = Regex(" ?(?:\\([0-9]+\\+?\\)|[,،] ?[0-9]+\\+?)$")
     private val count = Regex("(?: has)? \\(?(?:$COUNT)\\)?$")
 
     /** [key] without the state or count an app adds to a name: "Inbox, 3 unread", "WhatsApp 2 new messages". */
@@ -42,6 +44,12 @@ internal object Titles {
             text = less
         }
     }
+
+    /**
+     * The name of a tab. Apps put a count or a note behind it, like "Inbox, 3 new", "Updates (12)" or "Subscriptions: new content". Two tabs of one bar
+     * that become equal by this are no use to anybody who looks for one of them.
+     */
+    fun tab(label: String) = bare(key(of(label).substringBefore(": ").substringBefore(":\n")).let { it.replace(number, "").ifEmpty { it } })
 
     /** Letters, digits and signs that make another name ("C++"), without other punctuation and emoji. */
     fun letters(key: String) = key.map { if (it.isLetterOrDigit() || it in "+#&@%$€£") it else ' ' }.joinToString("").trim().replace(Regex(" +"), " ")
