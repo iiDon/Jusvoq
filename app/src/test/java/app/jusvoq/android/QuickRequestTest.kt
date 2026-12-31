@@ -52,7 +52,7 @@ class QuickRequestTest {
         }
         for (text in listOf(
             "Open network settings and turn off mobile data", "افتح إعدادات الشبكة وغيّر الشريحة",
-            "Open battery saver", "افتح توفير الطاقة", "Turn on battery saver", "طف توفير البطارية",
+            "Open battery saver", "افتح توفير الطاقة",
             "Open battery saver settings and enable it", "افتح إعدادات توفير الطاقة وشغله",
             "Open battery saver settings?", "لا تفتح إعدادات توفير البطارية",
             "Open network settings?", "افتح إعدادات الشبكة، لا، قصدي…",

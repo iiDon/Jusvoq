@@ -127,7 +127,7 @@ class NumberRequestTest {
         "turn up the volume 20", "lower the volume to 20", "خل صوت المنبه 50", "set the alarm volume to 50", "set the ringer volume to 50",
         "خل الصوت 50 في يوتيوب", "set the volume to 50 in YouTube", "خل الصوت 50 وشغل الموسيقى", "set the volume to 50 and play music",
         "خل الصوت 50؟", "is the volume 50", "volume 50?", "كم الصوت", "لا تخلي الصوت 50", "don't set the volume to 50", "الصوت عالي", "خل الصوت عادي",
-        "خل الصوت 50 لا 30", "خل الصوت 50 دقيقة", "set the volume to 50 for 10 minutes", "set the volume to 12.5", "خل السطوع 50",
+        "خل الصوت 50 لا 30", "خل الصوت 50 دقيقة", "set the volume to 50 for 10 minutes", "set the volume to 12.5",
     )
 
     @Test fun aCorrectionNeverRunsTheFirstNumber() {

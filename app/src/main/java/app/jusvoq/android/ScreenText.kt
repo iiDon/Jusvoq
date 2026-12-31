@@ -65,12 +65,16 @@ internal val UiNode.children: Sequence<UiNode> get() = (0 until count).asSequenc
 internal class Borrowed(val title: String, val about: String, val shared: Boolean, val source: UiNode?)
 
 /** One line of the list. [toggle] holds the state: the element itself or the only switch inside its row. */
-internal class Listed(val node: UiNode, val label: String, val name: Borrowed?, val toggle: UiNode?) {
+internal class Listed(val node: UiNode, val label: String, val name: Borrowed?, val toggle: UiNode?,
+    /** Inside something that scrolls, where people, chats and files are. */
+    val listed: Boolean = false) {
     /** False for a line that would only repeat or decorate another one. The element itself stays usable. */
     var shown = true
     /** It has a state of its own, so its row's name says what it changes. A plain button's row only says where it is. */
     val control = toggle != null || node.percent != null
     val hint = if (label.isEmpty() && name == null && !node.password) ScreenText.hint(node.viewId) else ""
+    /** What a field is called, apart from the text in it. */
+    val field = if (node.editable) (if (ScreenText.value(node).isEmpty()) label else ScreenText.described(node)).ifEmpty { name?.title.orEmpty() } else ""
 }
 
 /** Collects the lines of the screen, window by window from front to back. No Android calls, so it is unit tested. */
@@ -86,17 +90,17 @@ internal class ScreenText(private val w: Int, private val h: Int) {
     /** [modal]: the bounds of a window with the focus. What lies under it cannot be touched. */
     fun add(root: UiNode, modal: Area? = null) {
         val before = rows.size
-        walk(root, false, null, 0)
+        walk(root, false, null, 0, false)
         if (modal != null && rows.size > before) front += modal
     }
 
     val full get() = rows.size >= MAX
 
-    private fun walk(n: UiNode, covered: Boolean, merged: UiNode?, depth: Int) {
+    private fun walk(n: UiNode, covered: Boolean, merged: UiNode?, depth: Int, listed: Boolean) {
         if (full || depth > 60) return
         if (!n.visible) {
             // Android 17's own sliders call themselves invisible, and only the thumb inside is not.
-            if (n.kind.endsWith("SeekBar")) n.children.forEach { walk(it, covered, merged, depth + 1) }
+            if (n.kind.endsWith("SeekBar")) n.children.forEach { walk(it, covered, merged, depth + 1, listed) }
             return
         }
         val own = own(n)
@@ -116,13 +120,13 @@ internal class ScreenText(private val w: Int, private val h: Int) {
         if (n != merged && !under && (actionable(n) || n.scrollable || n.percent != null || own.isNotEmpty() && !covered) &&
             box.width > 0 && box.height > 0 && box.x in 0 until w && box.y in 0 until h) {
             val label = label(n, own)
-            rows += Listed(n, label, if (label.isEmpty()) borrowed(n, h) else null, toggle)
+            rows += Listed(n, label, if (label.isEmpty()) borrowed(n, h) else null, toggle, listed)
         }
         // Chrome makes a whole page clickable. Only a row's label can hold all the text inside it.
         val inside = toggle.takeIf { it != n } ?: merged
         for (c in n.children) {
             if (full) break
-            walk(c, covered || row, inside, depth + 1)
+            walk(c, covered || row, inside, depth + 1, listed || n.scrollable || n.collection)
         }
     }
 
@@ -161,9 +165,9 @@ internal class ScreenText(private val w: Int, private val h: Int) {
             n.heading && plain(n) -> "heading"
             else -> "text"
         }
-        val value = if (n.editable && !n.password && !n.showsHint) n.text else ""
+        val value = value(n)
         val words = when {
-            value.isNotEmpty() -> n.desc.ifEmpty { n.hint }.ifEmpty { related(n)?.first.orEmpty() }.takeIf { it != value }.orEmpty()
+            value.isNotEmpty() -> described(n)
             r.label.isNotEmpty() -> r.label
             r.control || n.editable -> r.name?.title.orEmpty()
             else -> ""
@@ -218,8 +222,12 @@ internal class ScreenText(private val w: Int, private val h: Int) {
         if (more.isNotEmpty()) append(" more $more")
     }
 
-    /** One element as a name on the screen can mean it. [usable]: it can be pressed or typed into. [control]: a switch or slider. */
-    class Called(val label: String, val name: String, val shared: Boolean, val usable: Boolean, val control: Boolean = false)
+    /**
+     * One element as a name on the screen can mean it. [usable]: it can be pressed or typed into. [control]: a switch or slider.
+     * [field]: the name of a text field, which is not what is typed in it. [listed]: it is part of something that scrolls.
+     */
+    class Called(val label: String, val name: String, val shared: Boolean, val usable: Boolean, val control: Boolean = false,
+        val field: String = "", val listed: Boolean = false)
 
     companion object {
         const val MAX = 130
@@ -244,6 +252,11 @@ internal class ScreenText(private val w: Int, private val h: Int) {
         }
 
         fun own(n: UiNode) = own(n.text, n.desc, n.hint, n.password)
+
+        /** What is typed in a field. */
+        fun value(n: UiNode) = if (n.editable && !n.password && !n.showsHint) n.text else ""
+
+        fun described(n: UiNode) = n.desc.ifEmpty { n.hint }.ifEmpty { related(n)?.first.orEmpty() }.takeIf { it != n.text }.orEmpty()
 
         fun label(n: UiNode, own: String = own(n)): String = if (n.clickable || n.longClickable) full(n, own) else own
 
@@ -395,18 +408,59 @@ internal class ScreenText(private val w: Int, private val h: Int) {
         fun hintWords(hint: String) = wordParts.findAll(hint).joinToString(" ") { it.value.lowercase() }
 
         /**
-         * The one element a name on the screen means: -1 for none, null for several. Things that can be pressed come
-         * before plain text. A switch in a row that can be pressed itself does not answer to the row's name, also when the
-         * switch says that name too.
+         * The one element a name on the screen means: -1 for none, null for several. Only its title counts, never the rest of its
+         * row. Things that can be pressed come before plain text. A switch in a row that can be pressed itself does not answer to
+         * the row's name, also when the switch says that name too.
+         *
+         * A state or count after the name is no other name. Once [late], when nothing better appeared, punctuation and emoji may
+         * differ too, but not in a list: "سارة ❤" may be another person than "سارة". Anything sensitive needs its exact name.
          */
-        fun meant(wanted: String, all: List<Called>, loose: Boolean): Int? {
+        fun meant(wanted: String, all: List<Called>, late: Boolean = false): Int? {
+            val key = Titles.key(wanted)
+            if (key.isEmpty()) return -1
+            val names = names(all)
             val usable = all.indices.filter { all[it].usable }
-            val titles = usable.filter { !all[it].control }.mapTo(HashSet()) { Rules.norm(all[it].label.substringBefore(" · ")) }
-            val i = Rules.pick(wanted, usable.map { k ->
-                val e = all[k]
-                if (e.control && Rules.norm(e.label) in titles) "" else e.label.ifEmpty { if (e.shared) "" else e.name }
-            }, loose) ?: return null
-            return if (i >= 0) usable[i] else Rules.pick(wanted, all.map { it.label }, loose)
+            fun found(among: List<Int>, fits: (String) -> Boolean) = among.filter { names[it].any(fits) }
+            val near = usable.filter { all[it].run { Rules.ask(listOf(label, name), "") == Rules.Ask.NOTHING } }
+            val match = found(usable) { it == key }
+                .ifEmpty { found(near) { Titles.bare(it) == key } }
+                .ifEmpty { found(all.indices.toList()) { it == key } }
+                .ifEmpty { if (late && Titles.letters(key).isNotEmpty()) found(near.filter { !all[it].listed }) { Titles.letters(it) == Titles.letters(key) } else emptyList() }
+            return if (match.size > 1) null else match.firstOrNull() ?: -1
+        }
+
+        /** Titles that hold the wanted words or are part of them, the likeliest first. For a question, never for a press. */
+        fun similar(wanted: String, all: List<Called>): List<Int> {
+            val key = Titles.letters(Titles.key(wanted))
+            if (key.isEmpty()) return emptyList()
+            val names = names(all)
+            return all.indices.filter { all[it].usable || all[it].control }.mapNotNull { i ->
+                val title = Titles.letters(names[i].firstOrNull().orEmpty())
+                val rank = when {
+                    title.isEmpty() -> null
+                    title == key -> 0
+                    title.startsWith(key) -> 1
+                    key in title -> 2
+                    title.length >= 3 && " $title " in " $key " -> 3
+                    else -> null
+                }
+                rank?.let { i to it }
+            }.sortedBy { it.second }.take(Titles.MOST).map { it.first }
+        }
+
+        /** Every name an element answers to, its title first. */
+        private fun names(all: List<Called>): List<List<String>> {
+            val rows = all.filter { it.usable && !it.control }.mapTo(HashSet()) { Titles.key(Titles.of(it.label)) }
+            return all.map { e ->
+                when {
+                    e.field.isNotEmpty() -> listOf(e.field)
+                    e.control && Titles.key(e.label) in rows -> emptyList()
+                    // The whole line counts too, as the model reads it.
+                    e.label.isNotEmpty() -> listOf(Titles.of(e.label), e.label, e.label.take(140))
+                    e.shared || !e.usable && !e.control -> emptyList()
+                    else -> listOf(e.name)
+                }.map(Titles::key).filter { it.isNotEmpty() }.distinct()
+            }
         }
     }
 }

@@ -399,7 +399,16 @@ class PhoneControl : AccessibilityService() {
 
     private suspend fun runVerb(c: Command, confirmRisky: Boolean): String {
         return when (c.verb) {
-            "settings" -> openSettings(c.text)
+            "settings" -> openSettings(c.text, c.app)
+            "switch" -> when (c.with) {
+                Ways.RINGER -> { pulse(); device.run(c) }
+                Ways.BRIGHTNESS -> Ways.brightness(c.text, WayHands("", confirmRisky))
+                else -> {
+                    val (app, label) = if (c.app.isEmpty()) "" to "" else exactApp(c.app)
+                    if (app == packageName) throw ActionFailed("Jusvoq does not change its own settings. The user can do it in Settings")
+                    Ways.turn(Way.of(c.with)!!, c.text == "on", label, Build.VERSION.SDK_INT, WayHands(app, confirmRisky))
+                }
+            }
             "open" -> openApp(c.text)
             "link" -> openUrl(c.text)
             "search" -> openResults(c.with, c.text)
@@ -515,7 +524,8 @@ class PhoneControl : AccessibilityService() {
     }
 
     /** Prefer the overview. Vendor builds without a matching action fall back to Settings. */
-    private suspend fun openSettings(page: String): String {
+    private suspend fun openSettings(page: String, app: String = ""): String {
+        val about = if (app.isEmpty()) "" else exactApp(app).first
         val action = when (page) {
             "home" -> android.provider.Settings.ACTION_SETTINGS
             "about" -> android.provider.Settings.ACTION_DEVICE_INFO_SETTINGS
@@ -535,14 +545,29 @@ class PhoneControl : AccessibilityService() {
             "default_apps" -> android.provider.Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS
             "network" -> android.provider.Settings.ACTION_WIRELESS_SETTINGS
             "keyboard" -> android.provider.Settings.ACTION_INPUT_METHOD_SETTINGS
+            // https://developer.android.com/reference/android/provider/AlarmClock#ACTION_SHOW_ALARMS
+            "alarms" -> AlarmClock.ACTION_SHOW_ALARMS
+            // https://developer.android.com/reference/android/provider/AlarmClock#ACTION_SHOW_TIMERS
+            "timers" -> AlarmClock.ACTION_SHOW_TIMERS
+            // https://developer.android.com/reference/android/provider/Settings#ACTION_DATA_USAGE_SETTINGS
+            "data_usage" -> android.provider.Settings.ACTION_DATA_USAGE_SETTINGS
+            // https://developer.android.com/reference/android/provider/Settings#ACTION_VPN_SETTINGS
+            "vpn" -> android.provider.Settings.ACTION_VPN_SETTINGS
+            // https://developer.android.com/reference/android/provider/Settings#ACTION_CAST_SETTINGS
+            "cast" -> android.provider.Settings.ACTION_CAST_SETTINGS
+            // https://developer.android.com/reference/android/provider/Settings#ACTION_APPLICATION_DETAILS_SETTINGS
+            "app_info" -> android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS
+            "app_notifications" -> android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS
+            // https://developer.android.com/reference/android/provider/Settings#ACTION_APP_LOCALE_SETTINGS
+            "app_language" -> if (Build.VERSION.SDK_INT >= 33) android.provider.Settings.ACTION_APP_LOCALE_SETTINGS
+                else throw ActionFailed("this Android version has no language page for one app")
             else -> throw ActionFailed("Unknown settings page")
         }
         return SettingsNavigation.request(page) { destination ->
             currentCoroutineContext().ensureActive()
             val baseline = lastChange
             val target = if (destination == "home") android.provider.Settings.ACTION_SETTINGS else action
-            // NEW_TASK alone can resume the last subpage instead of the requested destination.
-            val intent = Intent(target).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            val intent = settingsIntent(target, if (target == action) about else "")
             // Only a page of another app must replace the window in front. Within Settings nothing may need to change.
             val page = intent.resolveActivity(packageManager)?.packageName
             val left = rootInActiveWindow?.takeIf { page != null && it.packageName != null && it.packageName != page }?.windowId
@@ -554,6 +579,7 @@ class PhoneControl : AccessibilityService() {
                 StepTrace.mark("started")
             } catch (e: RuntimeException) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
+                if (target == AlarmClock.ACTION_SHOW_ALARMS || target == AlarmClock.ACTION_SHOW_TIMERS) throw ActionFailed("the clock app has no such page")
                 return@request false
             }
             settle(baseline = baseline)
@@ -561,6 +587,100 @@ class PhoneControl : AccessibilityService() {
                 settle(contentReady = true)
             StepTrace.mark("settled")
             true
+        }
+    }
+
+    /** NEW_TASK alone can resume the last subpage instead of the requested one. [app]: the package a page is about. */
+    private fun settingsIntent(action: String, app: String) = Intent(action)
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP).apply {
+            if (app.isEmpty()) return@apply
+            if (action == android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS) putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, app)
+            else data = Uri.fromParts("package", app, null)
+        }
+
+    /** Package and label of the one app with exactly this name. A similar app is somebody else's setting. */
+    private fun exactApp(name: String): Pair<String, String> {
+        val all = launcherApps()
+        val app = all.find { it.second == name }?.second ?: AppNames(all).find(QuickRequest.normalized(name))
+            ?: throw ActionFailed("no single installed app is called exactly \"${name.take(60)}\"")
+        return app to (labelOf(app) ?: name)
+    }
+
+    private val states by lazy { PhoneStates(this) }
+
+    /** [app]: the package whose page is meant. It remembers the last look, so a press lands on what was just checked. */
+    private inner class WayHands(private val app: String, private val confirmRisky: Boolean) : WayPhone {
+        private val origin = rootInActiveWindow?.packageName?.toString()
+        private var page = ""
+        private var seen: Snapshot? = null
+
+        override fun now() = SystemClock.uptimeMillis()
+        override suspend fun sleep(ms: Long) = delay(ms)
+        override fun state(way: Way) = states.of(way)
+        override fun light() = states.light
+
+        override suspend fun ready() {
+            currentCoroutineContext()[ChatInputGuard]?.awaitCurrent()
+            currentCoroutineContext().ensureActive()
+            if (!Call.active || Call.access.readOnly || prefs.guide) throw ActionFailed("Action cancelled")
+            if (isLocked()) throw ActionFailed(LOCKED)
+        }
+
+        override suspend fun open(page: WayPage): String? {
+            val intent = settingsIntent(page.action, if (page.forApp) app else "")
+            // "android" is the system's own chooser, not a page.
+            val owner = intent.resolveActivity(packageManager)?.packageName?.takeIf { it != "android" } ?: return null
+            // An older page left open there would come up after Back instead of the app the user was in.
+            if (origin != owner) intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK)
+            pulse()
+            try { startActivity(intent) } catch (_: RuntimeException) { return null }
+            this.page = owner
+            return owner
+        }
+
+        override suspend fun look(): WayScreen {
+            val s = reader.read().also { seen = it }
+            val front = rootInActiveWindow?.windowId
+            return WayScreen(s.app, s.elements.filter { it.on != null || it.level != null || it.node.isClickable }.map {
+                WayScreen.Part(it.id, it.title, it.on, it.level, it.node.isClickable, it.node.isEnabled, it.node.windowId == front, it.names)
+            }, s.elements.map { it.title } + s.page, s.texts)
+        }
+
+        private fun known(part: WayScreen.Part): Pair<Element, Snapshot> {
+            val s = seen ?: throw ActionFailed("The screen changed. Inspect it again.")
+            return (s.elements.find { it.id == part.id } ?: throw ActionFailed("The screen changed. Inspect it again.")) to s
+        }
+
+        override suspend fun press(part: WayScreen.Part) {
+            press(Target.Ref(part.id), confirmRisky, long = false, retry = false, known = known(part))
+        }
+
+        override suspend fun set(part: WayScreen.Part, percent: Int) {
+            own(Command("set", Target.Ref(part.id), text = percent.toString()), confirmRisky, known(part))
+        }
+
+        override suspend fun more() = try { scroll(Command("scroll", text = "down")); true } catch (_: ActionFailed) { false }
+
+        /** Only while one of the pages opened here is in front, so Back never closes something of the user's. */
+        override suspend fun back(times: Int): Boolean {
+            // The user was in Settings already. Only a window opened on top of the page goes away again.
+            val inside = origin == page
+            // Elsewhere the page was opened without older ones below it, so all of its windows are from here.
+            var left = if (inside) times - 1 else times + 1
+            while (left-- > 0) {
+                // A closing window leaves a moment without a readable one, and Android drops a Back before the next one has the focus.
+                val read = now() + BACK_MS
+                while (now() < read && windows.none { it.isFocused && it.id == rootInActiveWindow?.windowId }) delay(40)
+                if (left < times) delay(FOCUS_MS)
+                val front = rootInActiveWindow?.packageName?.toString()
+                if (front == null || front != page && front != "com.android.systemui") break
+                currentCoroutineContext().ensureActive()
+                val window = rootInActiveWindow?.windowId
+                if (!performGlobalAction(GLOBAL_ACTION_BACK)) return false
+                val end = now() + BACK_MS * 2
+                while (now() < end && rootInActiveWindow.let { it == null || it.windowId == window }) delay(40)
+            }
+            return inside || origin != null && rootInActiveWindow?.packageName == origin
         }
     }
 
@@ -822,28 +942,36 @@ class PhoneControl : AccessibilityService() {
             // The words often belong to a text beside the slider.
             val screen = reader.read()
             val sliders = screen.elements.filter { ScreenReader.isSlider(it.node) }
-            val i = Rules.pick(t.text, sliders.map { it.label.ifEmpty { it.name } }) ?: throw ActionFailed("several sliders match \"${t.text}\": use #N")
+            // Among sliders alone, the name of the row is the name of the slider.
+            val i = ScreenText.meant(t.text, sliders.map { ScreenText.Called(it.label, it.name, shared = false, usable = true) })
+                ?: throw ActionFailed("several sliders match \"${t.text}\": use #N")
             if (i >= 0) return sliders[i] to screen
         }
         return named(t.text)
     }
 
+    /** Late content gets a moment, but only for the exact name. A name that is only similar is reported, never used. */
     private suspend fun named(target: String): Pair<Element, Snapshot> {
         val start = SystemClock.uptimeMillis()
         while (true) {
-            // The previous screen may still be showing, so give a better match time to appear.
-            val loose = SystemClock.uptimeMillis() - start > 1500
+            val late = SystemClock.uptimeMillis() - start > EXACT_MS
             val screen = reader.read()
-            val i = ScreenText.meant(target, screen.elements.map { it.called }, loose)
-                ?: throw ActionFailed("several elements match \"$target\": use #N")
-            if (i >= 0) return screen.elements[i] to screen
+            val called = screen.elements.map { it.called }
+            val i = ScreenText.meant(target, called, late)
+            if (i != null && i >= 0) return screen.elements[i] to screen
+            if (i == null || late) {
+                val similar = ScreenText.similar(target, called).map { k -> screen.elements[k].let { Titles.of(it.field.ifEmpty { it.title }) to "#${it.id}" } }
+                if (i == null) throw ActionFailed(Titles.several(target, similar))
+                if (similar.isNotEmpty()) throw ActionFailed(Titles.none(target, similar))
+            }
             if (SystemClock.uptimeMillis() - start > 3000) throw ActionFailed("\"$target\" is not on screen")
             delay(150)
         }
     }
 
-    private suspend fun press(t: Target, confirmRisky: Boolean, long: Boolean, retry: Boolean = true): String {
-        val found = if (t is Target.Named) named(t.text) else null
+    /** [known]: the element and the screen it was just found on, so it needs no second search. */
+    private suspend fun press(t: Target, confirmRisky: Boolean, long: Boolean, retry: Boolean = true, known: Pair<Element, Snapshot>? = null): String {
+        val found = known ?: if (t is Target.Named) named(t.text) else null
         val e = found?.first ?: resolve(t)
         val p = if (e != null) Place(e.box, e.node) else place(t)
         val x = p.x.toInt()
@@ -883,6 +1011,7 @@ class PhoneControl : AccessibilityService() {
             generateSequence(n) { it.parent }.take(6).firstOrNull { if (long) it.isLongClickable else it.isClickable }
         }
         val action = if (long) AccessibilityNodeInfo.ACTION_LONG_CLICK else AccessibilityNodeInfo.ACTION_CLICK
+        val before = reader.fingerprint()
         val baseline = lastChange
         beforeTouch()
         if (target?.performAction(action) != true) {
@@ -893,7 +1022,7 @@ class PhoneControl : AccessibilityService() {
             gesture(x, y, x, y, if (long) 650 else 60)
         }
         settle(baseline = baseline)
-        return if (title.isEmpty()) "pressed" else "pressed \"${title.take(60)}\""
+        return PressReceipt.of(if (title.isEmpty()) "pressed" else "pressed \"${title.take(60)}\"", before, reader.fingerprint())
     }
 
     private fun validPress(item: Element, window: Int?, x: Int, y: Int, confirmed: Boolean): Boolean {
@@ -1023,8 +1152,8 @@ class PhoneControl : AccessibilityService() {
     }
 
     /** The app's own list of actions decides, so the name and the element are both checked like a press. */
-    private suspend fun own(c: Command, confirmRisky: Boolean): String {
-        val (e, screen) = target(c)
+    private suspend fun own(c: Command, confirmRisky: Boolean, known: Pair<Element, Snapshot>? = null): String {
+        val (e, screen) = known ?: target(c)
         val node = e.node
         val full = e.title
         val name = full.take(60)
@@ -1360,10 +1489,15 @@ class PhoneControl : AccessibilityService() {
         /** Shapes that mark an element, as opposed to free drawing. */
         private val POINTING = setOf("box", "ellipse", "circle", "arrow", "step", "label")
         private const val SLIDE_MS = 260L
+        /** How long an exact name may take to appear before a similar one is reported. */
+        private const val EXACT_MS = 1_500L
         // Lists report a movement about every 100 ms, so a shorter silence already means that they stopped.
         private const val SCROLL_QUIET = 180L
         /** How long a requested Settings page may leave the previous app in front. Used only while it does. */
         private const val ARRIVAL_MS = 3_000L
+        /** How long one Back may take to show the window behind it. */
+        private const val BACK_MS = 900L
+        private const val FOCUS_MS = 250L
         /** How long results or a route may take to show one of the words asked for. */
         private const val RESULTS_MS = 1_800L
         internal const val LOCKED = "Ask the user to unlock the phone."

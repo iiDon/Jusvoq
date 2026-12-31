@@ -318,7 +318,8 @@ internal class Agent(
             val labelsOnPage = candidates.map { e ->
                 e.label.ifEmpty { e.called.name.takeIf { name -> candidates.none { titled(it, name) } }.orEmpty() }
             }
-            val i = if (exact) Rules.exactLabel(target, labelsOnPage) else Rules.pick(target, labelsOnPage)
+            // Looking for something may be loose, pressing never is. An exact title still comes before a longer one.
+            val i = Rules.exactRow(target, labelsOnPage).let { if (exact || it != null && it >= 0) it else Rules.pick(target, labelsOnPage) }
             val e = when {
                 i == null -> return failed("Several items match. Use a fresh #N or ask which item.")
                     .put("screen", shown.describe())
@@ -355,6 +356,7 @@ internal class Agent(
             currentCoroutineContext()[ChatInputGuard]?.requireCurrent()
             if (e != null) {
                 val out = JSONObject().put("ok", true).put("found", true).put("element", e.line)
+                if (i != null && i >= 0 && !titled(e, target) && Titles.key(e.name) != Titles.key(target)) out.put("exact", false)
                 // Opening the row and changing its switch are two targets, so the model gets both.
                 candidates.filter { it !== e && it.control && it.name.isNotEmpty() && titled(e, it.name) }.singleOrNull()?.let { out.put("control", it.line) }
                 if (mark.isBlank() || !prefs.drawing) {
@@ -401,7 +403,7 @@ internal class Agent(
         return out.put("searched", if (guide) "this screen only" else "current page, up to 6 downward scrolls")
     }
 
-    private fun titled(e: Element, name: String) = Rules.norm(e.label.substringBefore(" · ")) == Rules.norm(name)
+    private fun titled(e: Element, name: String) = Titles.key(Titles.of(e.label)) == Titles.key(name)
 
     private suspend fun reveal(target: String): Boolean = try {
         execute(Command("scroll", Target.Named(target), text = "to"))

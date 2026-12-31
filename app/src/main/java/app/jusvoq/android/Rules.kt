@@ -25,6 +25,12 @@ object Rules {
         return match
     }
 
+    /** Like [exactLabel], but the title of a row is enough. A chat row also holds its last message. */
+    internal fun exactRow(wanted: String, labels: List<String>): Int? {
+        val whole = exactLabel(wanted, labels)
+        return if (whole == null || whole >= 0) whole else exactLabel(wanted, labels.map(Titles::of))
+    }
+
     private fun words(vararg w: String) =
         Regex("(?<![\\p{L}\\p{N}])(?:ال)?(?:${w.joinToString("|") { Regex.escape(norm(it)) }})(?![\\p{L}\\p{N}])")
 
@@ -78,9 +84,9 @@ object Rules {
     /**
      * Index of the one label meant by [wanted], -1 when nothing matches, or
      * null when several different labels match equally well (caller must ask).
-     * With [loose] off, words in the middle of a label do not count.
+     * For looking something up. A press needs the exact name, see [ScreenText.meant].
      */
-    fun pick(wanted: String, labels: List<String>, loose: Boolean = true): Int? {
+    fun pick(wanted: String, labels: List<String>): Int? {
         val w = norm(wanted)
         if (w.isEmpty()) return -1
         var best = 0
@@ -90,7 +96,7 @@ object Rules {
             val rank = when {
                 text == w -> 3
                 text.startsWith(w) -> 2
-                loose && text.contains(w) -> 1
+                text.contains(w) -> 1
                 else -> continue
             }
             // A stronger match later in the list can resolve an earlier tie.

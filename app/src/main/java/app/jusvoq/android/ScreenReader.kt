@@ -16,15 +16,23 @@ class Element(
     private val hint: String = "",
     /** False when its line would only repeat or decorate another one. */
     val shown: Boolean = true,
+    private val more: More = More(),
 ) {
+    /** [field], [listed]: see [ScreenText.Called]. [on]: the state of a switch, null when partly on or none. [level]: a slider, in percent. */
+    class More(val field: String = "", val listed: Boolean = false, val on: Boolean? = null, val level: Int? = null)
+
+    val field get() = more.field
+    val on get() = more.on
+    val level get() = more.level
+
     /** What to call it in front of the user. */
     val title get() = label.ifEmpty { name }.ifEmpty { hint }
 
     val names get() = names(label, name, about, control, hint)
 
-    internal val called get() = ScreenText.Called(label, if (control) name else "", shared, node.isClickable || node.isEditable, control)
+    internal val called get() = ScreenText.Called(label, if (control) name else "", shared, node.isClickable || node.isEditable, control, more.field, more.listed)
 
-    fun at(box: Rect) = Element(id, node, label, box, line, name, about, control, shared, hint, shown)
+    fun at(box: Rect) = Element(id, node, label, box, line, name, about, control, shared, hint, shown, more)
 
     /** [node] still is what this element was: the same words, or the same row around it. [strict]: the whole row. */
     internal fun same(screenHeight: Int, strict: Boolean = false): Boolean {
@@ -50,7 +58,7 @@ class Snapshot(
     /** Something here has no words, so the list alone does not show the whole screen. */
     private val gaps: Boolean = false,
     /** The title of the page, when no line has it. */
-    private val page: String = "",
+    internal val page: String = "",
 ) {
     val app = app.ifBlank { "" }
     val elements = if (this.app.isEmpty()) emptyList() else elements
@@ -219,7 +227,8 @@ class ScreenReader(private val service: PhoneControl) {
             // A recycled row gives its switch another name, and so another number.
             val id = ids.getOrPut(node to if (node.isEditable) "" else row.label.ifEmpty { name }) { nextId++ }
             Element(id, node, row.label, row.node.area.rect(), page.line(id, row), name, row.name?.about.orEmpty(), row.control,
-                row.name?.shared == true, ScreenText.hintWords(row.hint), row.shown)
+                row.name?.shared == true, ScreenText.hintWords(row.hint), row.shown,
+                Element.More(row.field, row.listed, row.toggle?.takeIf { !it.partly }?.checked, row.node.percent))
         }
         return Snapshot(app, elements, page.texts.toString(), note, gaps = page.gaps(), page = title)
     }

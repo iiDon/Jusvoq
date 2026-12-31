@@ -74,9 +74,17 @@ internal object Difficulty {
     fun hard(words: String): Boolean = parts(words) >= 3 || compares.containsMatchIn(plain(words))
 }
 
+/** Android can accept a press and ignore it, so a press alone is no proof. */
+internal object PressReceipt {
+    const val UNCHANGED = ", but nothing on the screen changed. Check before you report it, and do not repeat it blindly"
+
+    /** [before] and [after]: the screen's fingerprints, null while it could not be read. */
+    fun of(done: String, before: Int?, after: Int?) = if (before != null && before == after) done + UNCHANGED else done
+}
+
 /** What the results of one model reply say about the next step. */
 internal object StepResult {
-    private val decided = Regex("the user (?:refused|cancelled)|declined|unlock the (?:device|phone)", RegexOption.IGNORE_CASE)
+    private val decided = Regex("the user (?:refused|cancelled)|declined|unlock the (?:device|phone)|only the user can tap", RegexOption.IGNORE_CASE)
 
     /** The step failed, was stale or found nothing. The user's own no is an answer and needs no second thought. */
     fun missed(result: JSONObject): Boolean =
@@ -99,7 +107,7 @@ internal object StepResult {
             // The launch only requests the page, so a Settings page must have replaced what was there.
             "settings" -> silent.takeIf { readable && after != before && "settings" in app }
             // Read back from Android. A search or a route whose words are not on the page yet needs a look.
-            "torch", "volume", "search", "route" -> LocalReply.done(line, receipt, english).takeIf { LocalReply.needed(line) && !AppLinks.unseen(receipt) }
+            "torch", "volume", "search", "route", "switch" -> LocalReply.done(line, receipt, english).takeIf { LocalReply.needed(line) && !AppLinks.unseen(receipt) }
             "click" -> (command.target as? Target.Ref)?.let { switched(it.id, before, after, english) }
             else -> null
         }

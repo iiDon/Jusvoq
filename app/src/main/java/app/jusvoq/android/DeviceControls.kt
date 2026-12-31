@@ -41,6 +41,27 @@ internal object DeviceActions {
         fun send()
     }
 
+    interface Ringer {
+        val fixed: Boolean
+        /** One of [Ways.RINGS]. */
+        val mode: String
+        /** Android asks for Do Not Disturb access before an app may silence the phone. */
+        val allowed: Boolean
+        /** False when Android refused it. */
+        fun set(mode: String): Boolean
+    }
+
+    const val RINGER_ACCESS = "silent mode needs Do Not Disturb access for Jusvoq, which only the user can allow in Settings"
+    const val RINGER_KEPT = "Android did not change the ringer"
+
+    /** Read back, because a phone can keep its own mode, for example during Do Not Disturb. */
+    suspend fun ringer(wanted: String, r: Ringer): String {
+        if (r.fixed) throw ActionFailed(VOLUME_FIXED)
+        val already = r.mode == wanted
+        if (!already && (!r.set(wanted) || !within(600) { r.mode == wanted })) throw ActionFailed(if (r.allowed) RINGER_KEPT else RINGER_ACCESS)
+        return Ways.receipt(Ways.RINGER, "", wanted, already)
+    }
+
     const val TORCH_ON = "flashlight is on"
     const val TORCH_OFF = "flashlight is off"
     const val TORCH_NONE = "this phone has no back flashlight"
@@ -162,6 +183,10 @@ internal object LocalReply {
         DeviceActions.TORCH_FAILED to Said("The flashlight didn't change.", "الكشاف ما تغيّر."),
         PhoneControl.CLOCK_REFUSED to Said("The clock app didn't take the timer. Set it there by hand.", "تطبيق الساعة ما قبل المؤقت. حطه من التطبيق نفسه."),
         DeviceActions.VOLUME_FIXED to Said("This device has a fixed volume.", "مستوى الصوت ثابت في هذا الجهاز."),
+        DeviceActions.RINGER_ACCESS to Said("Android needs Do Not Disturb access before I can do that. Allow Jusvoq there in Settings and ask again. Vibrate usually works without it.",
+            "أندرويد يطلب صلاحية عدم الإزعاج عشان أسويها. اسمح لـ Jusvoq من الإعدادات واطلبني مرة ثانية. الهزاز غالبًا يشتغل بدونها."),
+        DeviceActions.RINGER_KEPT to Said("The phone didn't change the ringer.", "الجوال ما غيّر وضع الرنين."),
+        Ways.KEPT to Said("Android didn't let me change it. The page is open, tap it yourself.", "أندرويد ما سمح لي أغيّره. الصفحة مفتوحة، اضغطه بنفسك."),
         DeviceActions.MUTED to Said("Media muted.", "كتمت صوت الوسائط."),
         DeviceActions.PLAYING to Said("Playing.", "اشتغل."),
         DeviceActions.ALREADY_PLAYING to Said("Sent. Something may already have been playing.", "أرسلت الأمر. ممكن فيه شي كان شغال من قبل."),
@@ -200,14 +225,14 @@ internal object LocalReply {
 
     /** These change something the screen may not show, so the user needs words. */
     fun needed(line: String) = line.startsWith("torch ") || line.startsWith("volume ") || line.startsWith("media ") ||
-        line.startsWith("timer ") || link(line) || line == "press volume_up" || line == "press volume_down"
+        line.startsWith("timer ") || line.startsWith("switch ") || link(line) || line == "press volume_up" || line == "press volume_down"
 
     /** These carry the user's own words. */
     internal fun link(line: String) = line.startsWith("search ") || line.startsWith("route ")
 
     fun done(line: String, receipt: String, english: Boolean): String? {
         if (!needed(line)) return null
-        val said = replies[receipt] ?: timer(receipt) ?: AppLinks.said(receipt) ?: percent.find(receipt)?.groupValues?.get(1)?.let { Said("Volume $it%.", "الصوت $it%.") }
+        val said = replies[receipt] ?: timer(receipt) ?: AppLinks.said(receipt) ?: Ways.said(receipt, english)?.let { Said(it, it) } ?: percent.find(receipt)?.groupValues?.get(1)?.let { Said("Volume $it%.", "الصوت $it%.") }
             ?: if (receipt.endsWith(DeviceActions.TRACK_SILENT)) Said("I sent it, but nothing is playing.", "أرسلت الأمر، بس ما فيه شي شغال.")
             else Said("Sent. I can't confirm the change.", "أرسلت الأمر، وما أقدر أتأكد من التغيير.")
         return if (english) said.en else said.ar
@@ -255,6 +280,7 @@ internal class DeviceControls(private val context: Context) {
         "torch" -> torch(c.text == "on")
         "volume" -> DeviceActions.volume(c.text, volume)
         "media" -> DeviceActions.media(c.text, media(c.text))
+        "switch" -> DeviceActions.ringer(c.text, ringer)
         else -> throw ActionFailed("unknown command '${c.verb}'")
     }
 
@@ -314,6 +340,15 @@ internal class DeviceControls(private val context: Context) {
 
         // Do Not Disturb can forbid it. The readback then shows the old level.
         private fun guarded(change: () -> Unit) { try { change() } catch (_: SecurityException) { } }
+    }
+
+    // https://developer.android.com/reference/android/media/AudioManager#setRingerMode(int)
+    private val ringer = object : DeviceActions.Ringer {
+        private val modes = mapOf("ring" to AudioManager.RINGER_MODE_NORMAL, "vibrate" to AudioManager.RINGER_MODE_VIBRATE, "silent" to AudioManager.RINGER_MODE_SILENT)
+        override val fixed get() = audio.isVolumeFixed
+        override val mode get() = audio.ringerMode.let { now -> modes.entries.first { it.value == now }.key }
+        override val allowed get() = context.getSystemService(android.app.NotificationManager::class.java).isNotificationPolicyAccessGranted
+        override fun set(mode: String) = try { audio.ringerMode = modes.getValue(mode); true } catch (_: SecurityException) { false }
     }
 
     private fun media(key: String) = object : DeviceActions.Media {

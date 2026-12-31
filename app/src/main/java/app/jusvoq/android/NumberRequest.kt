@@ -229,8 +229,11 @@ internal object NumberRequest {
         if (full.matches(text)) return 100
         val rest = arabicVolume.find(text)?.groupValues?.get(1)?.replace(arabicTo, "")
             ?: englishVolume.find(text)?.groupValues?.get(1) ?: return null
-        return levels[rest] ?: joined(rest, ::level)
+        return percent(rest)
     }
+
+    /** "40%", "النص" or "max" as the rest of a sentence about a level. */
+    internal fun percent(rest: String): Int? = levels[rest] ?: joined(rest, ::level)
 
     private fun level(text: String): Int? {
         // Right-to-left text can carry the sign on either side.

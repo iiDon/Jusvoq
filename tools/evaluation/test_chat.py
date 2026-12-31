@@ -55,13 +55,21 @@ class AppContract(unittest.TestCase):
                 if c.verb == "draw":
                     self.assertEqual(c.shape, sample["shape"])
                 else:
-                    self.assertEqual((c.text, c.enter), (sample["text"], sample["enter"]))
+                    self.assertEqual((c.text, c.enter, c.app), (sample["text"], sample["enter"], sample["app"]))
+                if c.verb == "switch":
+                    self.assertEqual(c.with_, sample["with"])
 
     def test_labels_match_as_in_the_app(self):
         for p in CONTRACT["picks"]:
             with self.subTest(wanted=p["wanted"]):
-                self.assertEqual((phone.pick(p["wanted"], p["labels"]), phone.pick(p["wanted"], p["labels"], loose=False),
-                                  phone.exact(p["wanted"], p["labels"])), (p["loose"], p["strict"], p["exact"]))
+                self.assertEqual((phone.pick(p["wanted"], p["labels"]), phone.exact(p["wanted"], p["labels"])), (p["loose"], p["exact"]))
+
+    def test_a_name_presses_only_what_the_app_would_press(self):
+        for p in CONTRACT["names"]:
+            with self.subTest(wanted=p["wanted"], items=p["items"]):
+                items = [(i[1:], i[0] != "t", i[0] == "r", i.startswith("bSend")) for i in p["items"]]
+                self.assertEqual((phone.named(p["wanted"], items), phone.named(p["wanted"], items, late=True), phone.similar(p["wanted"], items)),
+                                 (p["early"], p["late"], p["similar"]))
 
     def test_every_page_has_the_apps_own_risk_decision(self):
         pages = {page_text(items) for c in CASES for items in c.pages.values()}

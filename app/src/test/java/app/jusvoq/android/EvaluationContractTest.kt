@@ -106,7 +106,7 @@ class EvaluationContractTest {
         val c = try { Lines.parse(line) } catch (_: BadLine) { return out.put("error", true) }
         out.put("verb", c.verb).put("acts", c.acts)
         c.ink?.let { return out.put("shape", it.shape).put("target", name(it.places.firstOrNull())) }
-        return out.put("target", name(c.target)).put("text", c.text).put("enter", c.enter).put("with", c.with)
+        return out.put("target", name(c.target)).put("text", c.text).put("enter", c.enter).put("with", c.with).put("app", c.app)
     }
 
     private fun contract(pages: Set<String>, requests: Set<String>): JSONObject {
@@ -138,12 +138,18 @@ class EvaluationContractTest {
             .put("next_step_stands", JSONObject().apply { names.forEach { put(it, nextStepStands(it, good)) } })
             .put("find_miss_stands", nextStepStands("find", JSONObject().put("ok", true).put("found", false)))
             .put("settings", JSONArray(Lines.SETTINGS.sorted()))
+            .put("app_settings", JSONArray(Lines.APP_SETTINGS.sorted())).put("switches", JSONArray(Way.entries.map { it.key }.sorted()))
             .put("lines", JSONArray(LINES.map(::parsed)))
             .put("picks", JSONArray(PICKS.map { (wanted, labels) ->
                 JSONObject().put("wanted", wanted).put("labels", JSONArray(labels))
                     .put("loose", Rules.pick(wanted, labels) ?: JSONObject.NULL)
-                    .put("strict", Rules.pick(wanted, labels, loose = false) ?: JSONObject.NULL)
                     .put("exact", Rules.exactLabel(wanted, labels) ?: JSONObject.NULL)
+            }))
+            // Which element a visible name presses, at once and after the wait for late content.
+            .put("names", JSONArray(NAMES.map { (wanted, items) ->
+                val all = items.map { ScreenText.Called(it.drop(1), "", false, usable = it[0] != 't', listed = it[0] == 'r') }
+                JSONObject().put("wanted", wanted).put("items", JSONArray(items)).put("similar", JSONArray(ScreenText.similar(wanted, all)))
+                    .put("early", ScreenText.meant(wanted, all) ?: JSONObject.NULL).put("late", ScreenText.meant(wanted, all, late = true) ?: JSONObject.NULL)
             }))
             // The page texts come from the evaluator's cases. The app decides which of their labels are sensitive.
             .put("pages", JSONObject().apply {
@@ -188,7 +194,10 @@ class EvaluationContractTest {
             "timer 60", "timer 0", "torch on", "torch", "volume 40%", "volume mute", "volume 101", "media next", "media loud", "set #3 40", "set 40",
             "do #3 Archive", "do #3", "drag 1 2 3 4", "drag 1 2", "wait 300", "say \"hi\"", "link \"https://example.com\"",
             "search \"YouTube\" \"سورة الكهف\"", "search Google Maps \"a \\\"b\\\" \\n c\"", "search \"YouTube\"", "search \"YouTube\" \" \"", "search YouTube cats",
-            "route \"Riyadh Park\"", "route \"المطار\" walk", "route \"المطار\" fly", "route Jeddah", "dial 5", "refuse",
+            "route \"Riyadh Park\"", "route \"المطار\" walk", "route \"المطار\" fly", "route Jeddah",
+            "switch wifi off", "switch WIFI On", "switch wifi", "switch nfc on", "switch notifications \"YouTube\" off", "switch notifications off", "switch ringer vibrate",
+            "switch ringer on", "switch brightness 40%", "switch brightness up", "switch brightness 101", "settings app_info \"YouTube\"", "settings app_info", "settings alarms",
+            "dial 5", "refuse",
             "box #3 \"Here\"", "circle #3", "highlight #3", "arrow #3", "label #3", "step 1 #3", "clear", "card #3 \"text\"", "box",
         )
         val PICKS = listOf(
@@ -196,6 +205,14 @@ class EvaluationContractTest {
             "إعدادات اللغة" to listOf("اعدادات اللغه", "اللغة"), "language" to listOf("Language preferences", "Language"),
             "Language" to listOf("Language", "Language"), "missing" to listOf("Language"), "" to listOf("Language"),
             "لغة" to listOf("اللغة", "الشاشة"),
+        )
+        /** Each item starts with r for a row in a list, b for a button elsewhere or t for plain text. */
+        val NAMES = listOf(
+            "العائلة" to listOf("rالعائلة الكبيرة · هلا", "rسعد · العائلة وصلت"), "العائلة" to listOf("rالعائلة الكبيرة · هلا", "rالعائله · تمام"),
+            "Sara" to listOf("rSara · Hi", "rSara"), "Inbox" to listOf("rInbox, 3 unread"), "WhatsApp" to listOf("bWhatsApp 2 new messages", "tWhatsApp"),
+            "واتساب" to listOf("rواتساب، ٣ رسائل جديدة"), "Team" to listOf("rTeam 2", "rTeam 2 updates"), "Save" to listOf("bSave…"), "سارة" to listOf("rسارة ❤"),
+            "Send" to listOf("bSend…"), "Wi-Fi" to listOf("bWi\u2011Fi · Connected"), "Network" to listOf("tNetwork"), "Chats" to listOf("bChats, tab, 1 of 4"),
+            "" to listOf("bSave"), "missing" to listOf("bSave"),
         )
     }
 }

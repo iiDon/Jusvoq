@@ -80,7 +80,7 @@ class ScreenTextTest {
             assertEquals(listOf("list \"\"", "button \"$title · $summary\"", "switch \"$title\" on", "button \"Bluetooth · Off\"", "switch \"Bluetooth\" off"), plain(page))
             val called = page.rows.map { ScreenText.Called(it.label, if (it.control) it.name?.title.orEmpty() else "", it.name?.shared == true, it.node.clickable) }
             // The name alone opens the row. Its switch needs its number.
-            assertEquals(1, ScreenText.meant(title, called, loose = false))
+            assertEquals(1, ScreenText.meant(title, called))
         }
     }
 
@@ -90,7 +90,7 @@ class ScreenTextTest {
             val page = read(list(row))
             assertEquals("The title is not said twice", listOf("list \"\"", "text \"$summary\"", "switch \"$title\" off"), plain(page))
             val called = page.rows.map { ScreenText.Called(it.label, if (it.control) it.name?.title.orEmpty() else "", it.name?.shared == true, it.node.clickable) }
-            assertEquals(page.rows.indexOfFirst { it.control }, ScreenText.meant(title, called, loose = false))
+            assertEquals(page.rows.indexOfFirst { it.control }, ScreenText.meant(title, called))
         }
     }
 
@@ -99,8 +99,8 @@ class ScreenTextTest {
         for (summary in listOf("", " · 41 hours ago", " · قبل ساعة")) {
             val all = listOf(ScreenText.Called("Play Store$summary", "", false, true), ScreenText.Called("Play Store", "", false, true, control = true),
                 ScreenText.Called("Quick Share", "", false, true, control = true))
-            assertEquals(0, ScreenText.meant("Play Store", all, loose = false))
-            assertEquals("Without such a row the switch answers", 2, ScreenText.meant("Quick Share", all, loose = false))
+            assertEquals(0, ScreenText.meant("Play Store", all))
+            assertEquals("Without such a row the switch answers", 2, ScreenText.meant("Quick Share", all))
         }
     }
 
