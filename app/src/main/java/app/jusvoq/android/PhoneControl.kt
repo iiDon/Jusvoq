@@ -630,6 +630,8 @@ class PhoneControl : AccessibilityService() {
             val intent = settingsIntent(page.action, if (page.forApp) app else "")
             // "android" is the system's own chooser, not a page.
             val owner = intent.resolveActivity(packageManager)?.packageName?.takeIf { it != "android" } ?: return null
+            // An older page left open there would come up after Back instead of the app the user was in.
+            if (origin != owner) intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK)
             pulse()
             try { startActivity(intent) } catch (_: RuntimeException) { return null }
             this.page = owner
@@ -663,13 +665,19 @@ class PhoneControl : AccessibilityService() {
         override suspend fun back(times: Int): Boolean {
             // The user was in Settings already. Only a window opened on top of the page goes away again.
             val inside = origin == page
-            repeat(if (inside) times - 1 else times) {
+            // Elsewhere the page was opened without older ones below it, so all of its windows are from here.
+            var left = if (inside) times - 1 else times + 1
+            while (left-- > 0) {
+                // A closing window leaves a moment without a readable one, and Android drops a Back before the next one has the focus.
+                val read = now() + BACK_MS
+                while (now() < read && windows.none { it.isFocused && it.id == rootInActiveWindow?.windowId }) delay(40)
+                if (left < times) delay(FOCUS_MS)
                 val front = rootInActiveWindow?.packageName?.toString()
-                if (front == null || front != page && front != "com.android.systemui") return@repeat
+                if (front == null || front != page && front != "com.android.systemui") break
                 currentCoroutineContext().ensureActive()
                 val window = rootInActiveWindow?.windowId
                 if (!performGlobalAction(GLOBAL_ACTION_BACK)) return false
-                val end = now() + BACK_MS
+                val end = now() + BACK_MS * 2
                 while (now() < end && rootInActiveWindow.let { it == null || it.windowId == window }) delay(40)
             }
             return inside || origin != null && rootInActiveWindow?.packageName == origin
@@ -1489,6 +1497,7 @@ class PhoneControl : AccessibilityService() {
         private const val ARRIVAL_MS = 3_000L
         /** How long one Back may take to show the window behind it. */
         private const val BACK_MS = 900L
+        private const val FOCUS_MS = 250L
         /** How long results or a route may take to show one of the words asked for. */
         private const val RESULTS_MS = 1_800L
         internal const val LOCKED = "Ask the user to unlock the phone."
