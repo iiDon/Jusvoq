@@ -218,6 +218,28 @@ class OwnWaysTest {
         assertEquals(0, rig.requests.size)
     }
 
+    /** Android 17 often shows no readable window right after a page was requested. */
+    @Test fun aPageThatIsUnreadableForAMomentIsStillLearned() {
+        val row = Part(1, "Sound")
+        val blank = WayScreen("", emptyList())
+        val home = WayScreen("settings.app", listOf(row), page = "Settings")
+        val sound = WayScreen("settings.app", listOf(Part(2, "Volume")), page = "Sound")
+        for ((line, kind, title) in listOf(Triple("settings home", Kind.SETTINGS, "home"), Triple("open \"Settings\"", Kind.OPEN, "settings.app"))) {
+            val trail = WayTrail("show the sound page")
+            trail.before(Lines.parse(line), null) { home }
+            trail.after { blank }
+            trail.before(Lines.parse("click #1"), "Sound") { home }
+            trail.after { blank }
+            assertEquals(listOf(OwnStep(kind, title, null, WayProof("settings.app", "Settings")),
+                OwnStep(Kind.CLICK, "Sound", WayProof("settings.app", "Settings"), WayProof("settings.app", "Sound"))), trail.finish(sound))
+        }
+        val other = WayTrail("show the sound page")
+        other.before(Lines.parse("settings home"), null) { home }
+        other.after { home }
+        other.before(Lines.parse("click #1"), "Sound") { WayScreen("other.app", listOf(row), page = "Settings") }
+        assertNull("Another app in between", other.finish(sound))
+    }
+
     @Test fun openingAnAppAloneIsAWayToo() {
         val rig = taught("take me to my notes", listOf("open \"Notes\""))
         rig.ask("take me to my notes")
