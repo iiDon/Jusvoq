@@ -1088,8 +1088,6 @@ class PhoneControl : AccessibilityService() {
             throw ActionFailed("The button changed. Inspect it again.")
         }
 
-        // The user can have been faster. Another press would turn it on again.
-        if (off && under?.node?.let(::NodeItem)?.let { if (it.checkable) it else ScreenText.inner(it) }?.checked != true) throw ActionFailed("The button changed. Inspect it again.")
         val target = e?.node?.let { n ->
             generateSequence(n) { it.parent }.take(6).firstOrNull { if (long) it.isLongClickable else it.isClickable }
         }
@@ -1097,6 +1095,8 @@ class PhoneControl : AccessibilityService() {
         val before = reader.fingerprint()
         val baseline = lastChange
         beforeTouch()
+        // The user can have been faster. Another press would turn it on again, so this is the last look before it.
+        if (off && under?.node?.let(::stillOn) != true) throw ActionFailed("The button changed. Inspect it again.")
         if (target?.performAction(action) != true) {
             if (confirmed && target != null) throw ActionFailed("Confirmed action failed. Do not retry.")
             if (confirmed && !sameConfirmedWindow(window, rootInActiveWindow?.windowId)) {
@@ -1120,6 +1120,14 @@ class PhoneControl : AccessibilityService() {
         return now.elements.find { it.id == old.id } ?: alike.singleOrNull { it.node == old.node } ?: alike.singleOrNull {
             it.node.windowId == old.node.windowId && it.on == old.on && it.control == old.control && it.node.isClickable == old.node.isClickable
         }
+    }
+
+    /** Asks the app itself for the state of the switch in [row]. What Android remembers of it can be a tenth of a second old. */
+    private fun stillOn(row: AccessibilityNodeInfo): Boolean {
+        if (!row.refresh()) return false
+        val item = NodeItem(row)
+        val switch = if (item.checkable) item else ScreenText.inner(item) as? NodeItem ?: return false
+        return switch.node.refresh() && switch.checked
     }
 
     private fun validPress(item: Element, window: Int?, x: Int, y: Int, confirmed: Boolean): Boolean {
