@@ -240,6 +240,51 @@ class NameSearchTest {
         }
     }
 
+    /** Android can hand out the rows of the old place for a moment after a jump. */
+    @Test fun theRowsOfTheOldPlaceAreNotTakenForTheNewOnes() {
+        for (sorted in listOf(true, false)) for (late in 1..2) {
+            val list = if (sorted) latin(300).sorted() else latin(300)
+            fun lagging(phone: Phone) = object : NamePages by phone {
+                private var old = phone.at
+                private var left = 0
+                private suspend fun <T> shown(read: suspend () -> T): T {
+                    if (left <= 0) return read()
+                    val now = phone.at
+                    phone.at = old
+                    return read().also { phone.at = now }
+                }
+                override suspend fun goTo(position: Int): Boolean { old = phone.at; left = late; return phone.goTo(position) }
+                override suspend fun names() = shown { phone.names() }
+                override fun list(): NameList { val now = phone.at; if (left > 0) phone.at = old; return phone.list().also { phone.at = now } }
+                override suspend fun again() { left--; phone.clock += 40 }
+            }
+            for (i in list.indices step 13) {
+                val phone = Phone(list.toMutableList(), jumps = true)
+                assertTrue("$sorted $late $i", runBlocking { NameSearch.run(list[i], NameSearch.ALL, false, false, lagging(phone)) } is NameSearch.Exact)
+                assertTrue(list[i] in phone.screen)
+            }
+            val similar = Phone((list + "Family Group").let { if (sorted) it.sorted() else it }.toMutableList(), jumps = true)
+            val found = runBlocking { NameSearch.run("Family", NameSearch.ALL, false, false, lagging(similar)) } as NameSearch.Similar
+            assertTrue("it is on the screen again", found.index >= 0 && "Family Group" in similar.screen)
+            if (!sorted) {
+                val none = Phone(list.toMutableList(), jumps = true)
+                assertEquals(NameSearch.None, runBlocking { NameSearch.run("Family", NameSearch.ALL, false, false, lagging(none)) { trip = it } })
+                assertEquals("all 300 and the title", 301, trip!!.names)
+            }
+        }
+        // It never shows the new place: then it is not believed that anything there was seen.
+        val stuck = Phone(latin(100).toMutableList(), jumps = true)
+        val never = object : NamePages by stuck { override suspend fun goTo(position: Int) = true.also { stuck.clock += 100 } }
+        assertTrue(runBlocking { NameSearch.run(stuck.items[90], NameSearch.ALL, false, false, never) } is NameSearch.Exact)
+    }
+
+    @Test fun afterASortedMissTheListIsBackWhereItWas() {
+        val phone = Phone(latin(300).sorted().toMutableList(), jumps = true, at = 40)
+        assertEquals(NameSearch.None, search(phone, "Mmmfamily"))
+        assertEquals(NameSearch.Ended.SORTED, trip!!.ended)
+        assertEquals(40, phone.at)
+    }
+
     /** Two Arabic favourites that happen to be in order prove nothing about the Arabic names after the Latin ones. */
     @Test fun favouritesInAnotherScriptProveNothing() {
         val arabic = sortedArabic(80)

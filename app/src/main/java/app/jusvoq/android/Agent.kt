@@ -360,6 +360,7 @@ internal class Agent(
                 execute(Command("scroll", Target.Ref(long!!.first.id), text = "to", with = PhoneControl.POSITION, ms = position.toLong()))
                 true
             } catch (_: NotReachable) { false }
+            override suspend fun again() = c.again()
             override suspend fun more() = long?.let { (element, now) -> c.loadsMore(element, now.total) } == true
 
             // The page may already hold it below or above: go straight there instead of paging.

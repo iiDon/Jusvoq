@@ -1424,6 +1424,9 @@ class PhoneControl : AccessibilityService() {
         }
     }
 
+    /** Until something changed, or a moment later. */
+    internal suspend fun again() = awaitChange(lastChange, 40)
+
     /** True when the list goes on now, after it said that it was at its end. */
     internal suspend fun loadsMore(list: Element, total: Int): Boolean {
         val end = SystemClock.uptimeMillis() + LOAD_MS
@@ -1462,6 +1465,7 @@ class PhoneControl : AccessibilityService() {
 
             override fun now() = SystemClock.uptimeMillis()
             override fun list() = list?.second
+            override suspend fun again() = this@PhoneControl.again()
             override suspend fun goTo(position: Int) = try { goTo(list!!.first.node, position); moved = true; true } catch (_: NotReachable) { false }
             override suspend fun more() = list?.let { (element, now) -> loadsMore(element, now.total) } == true
             override suspend fun jump() = try { reveal(t); true } catch (_: NotReachable) { false }.also { if (it) moved = true }

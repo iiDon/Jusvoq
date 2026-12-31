@@ -28,6 +28,8 @@ internal interface NamePages {
     suspend fun next(): Boolean
     /** One page the other way. */
     suspend fun back(): Boolean
+    /** A short wait before the same screen is read again. */
+    suspend fun again() {}
     /** Straight to this position of [list]. False when it did not get there. */
     suspend fun goTo(position: Int) = false
     /** Waits a moment for a list that is still loading. True when it goes on now. */
@@ -170,12 +172,17 @@ internal object NameSearch {
 
         private suspend fun probe(position: Int): Found? {
             moves++
-            if (!pages.goTo(position)) lost++
-            val end = look()
-            // A row without a name is not asked for again.
-            covered += position
+            val there = pages.goTo(position)
+            var end = look()
+            var tries = 0
+            while (end == null && there && !around(position) && tries++ < AGAIN) { pages.again(); end = look() }
+            // A row without a name is not asked for again. One that was never on the screen is.
+            if (there && around(position)) covered += position else lost++
             return end
         }
+
+        /** Right after a jump Android can still hand out the rows of the old place. */
+        private fun around(position: Int) = list?.rows?.mapNotNull { it.position }.orEmpty().let { it.isNotEmpty() && position in it.min()..it.max() }
 
         private fun open(range: IntRange) = range.firstOrNull { it !in covered }
 
@@ -203,7 +210,10 @@ internal object NameSearch {
             }
             var cursor = sorted?.let { it.after ?: total } ?: origin!!
             while (lost < 3) {
-                if (spent() >= if (sorted != null) SIMILAR_MS else BUDGET_MS) { if (sorted == null) ended = Ended.TIME; return None }
+                if (spent() >= if (sorted != null) SIMILAR_MS else BUDGET_MS) {
+                    if (sorted == null) ended = Ended.TIME else if (near.isEmpty()) home()
+                    return None
+                }
                 // What starts with the wanted name stands right after its place, and nothing is more similar.
                 val at = if (sorted != null && near.values.any { it.rank == 3 }) starting(sorted.after ?: total) ?: return None
                     else open(cursor until total) ?: open(0 until minOf(cursor, total))
@@ -281,7 +291,11 @@ internal object NameSearch {
             val (first, at) = best.entries.first()
             if (first !in names) {
                 val away = step - at.step
-                if (at.position != null && list?.jumps == true && lost == 0) { if (pages.goTo(at.position)) names = pages.names() }
+                if (at.position != null && list?.jumps == true && lost == 0) {
+                    if (pages.goTo(at.position)) names = pages.names()
+                    var tries = 0
+                    while (first !in names && tries++ < AGAIN) { pages.again(); names = pages.names() }
+                }
                 else if (abs(away) <= DOWN) {
                     var left = abs(away)
                     while (first !in names && left-- > 0 && (if (away > 0) pages.back() else pages.next())) names = pages.names()
@@ -293,6 +307,8 @@ internal object NameSearch {
     }
 
     private const val PROBES = 16
+    /** Reads of a screen after a jump until it shows the new place. */
+    private const val AGAIN = 8
 
     /** -1 for none, null for several. A state or count after the name is no other name. */
     private fun exactly(target: String, names: List<String>, exact: Boolean): Int? {
