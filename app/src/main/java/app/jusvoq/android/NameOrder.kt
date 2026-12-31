@@ -91,6 +91,14 @@ internal class NameOrder(target: String) {
         return Place(before, after, run.last().first, run.size, rising)
     }
 
+    /** The order is proven and the name stands among the rows seen, or begins with the last letter seen or the one after it. */
+    fun close(): Boolean {
+        val place = place()?.takeIf { it.proven } ?: return false
+        if (place.after != null) return true
+        val last = rows.lastEntry()?.value ?: return false
+        return last.script == wanted!!.script && wanted.bare[0] - last.bare[0] <= 1
+    }
+
     companion object {
         const val RISING = 12
         private const val ARABIC = "ابتثجحخدذرزسشصضطظعغفقكلمنهوي"

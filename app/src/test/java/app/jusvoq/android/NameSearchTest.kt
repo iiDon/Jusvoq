@@ -425,6 +425,75 @@ class NameSearchTest {
         assertTrue(runBlocking { NameSearch.run(list[60], NameSearch.ALL, false, false, lame) } is NameSearch.Exact)
     }
 
+    /** Contacts: 300 names, no jumps, 0.7 s for a page. [own]: where its search is seen. */
+    private class WithSearch(val phone: Phone, val own: NamePages.OwnSearch, val page: Long = 250) : NamePages by phone {
+        var asked = 0
+        override suspend fun next() = phone.next().also { phone.clock += page }
+        override suspend fun back() = phone.back().also { phone.clock += page }
+        override suspend fun ownSearch() = (if (asked++ == 0) own else NamePages.OwnSearch.NONE)
+    }
+    private fun WithSearch.find(name: String, exact: Boolean = false, atOnce: Boolean = false): NameSearch.Found {
+        phone.clock = 0
+        return runBlocking { NameSearch.run(name, NameSearch.ALL, exact, atOnce, this@find) { trip = it } }
+    }
+    private fun contacts(names: List<String>, own: NamePages.OwnSearch = NamePages.OwnSearch.SHOWN, positions: Boolean = true) =
+        WithSearch(Phone(names.toMutableList(), jumps = false, positions = positions), own)
+
+    @Test fun aLongListWithItsOwnSearchIsLeftToThatSearch() {
+        for (list in listOf(latin(300).sorted(), latin(300), arabic(300))) {
+            val phone = contacts(list)
+            assertEquals(NameSearch.None, phone.find(list[290]))
+            assertEquals(NameSearch.Ended.OWN_SEARCH, trip!!.ended)
+            assertEquals("23 of about 300 names, not searched further", trip!!.told())
+            assertFalse("nobody may say that the name is missing", trip!!.whole || trip!!.sure)
+            assertTrue("${phone.phone.clock}", phone.phone.pagings == 1 && phone.phone.clock < 1_000)
+            // The model searches once more, so it goes on from here as before.
+            assertEquals(NameSearch.None, phone.find(list[290]))
+            assertEquals(NameSearch.Ended.TIME, trip!!.ended)
+            assertTrue(phone.phone.at > 100)
+        }
+    }
+
+    @Test fun aSearchThatScrolledAwayIsBackOnTheScreen() {
+        val phone = contacts(latin(300), NamePages.OwnSearch.ABOVE)
+        assertEquals(NameSearch.None, phone.find("Mmmfamily"))
+        assertEquals(NameSearch.Ended.OWN_SEARCH, trip!!.ended)
+        assertEquals(0, phone.phone.at)
+    }
+
+    @Test fun onlyAListThatIsTooLongIsLeft() {
+        val long = latin(300)
+        fun ended(phone: WithSearch, name: String = "Mmmfamily", atOnce: Boolean = false) = phone.find(name, exact = !atOnce, atOnce = atOnce).let { trip!!.ended }
+        assertEquals("short enough", NameSearch.Ended.END, ended(contacts(latin(80))))
+        assertEquals("no total", NameSearch.Ended.TIME, ended(contacts(long, positions = false)))
+        assertEquals("no search of its own", NameSearch.Ended.TIME, ended(contacts(long, NamePages.OwnSearch.NONE)))
+        assertEquals("the words describe a look", NameSearch.Ended.TIME, ended(contacts(long), atOnce = true))
+        assertTrue("already on the second screen", contacts(long).find(long[20]) is NameSearch.Exact)
+        val jumping = WithSearch(Phone(long.toMutableList(), jumps = true), NamePages.OwnSearch.SHOWN)
+        assertTrue(jumping.find(long[290]) is NameSearch.Exact)
+        assertEquals(0, jumping.asked)
+    }
+
+    @Test fun aSortedListGoesOnWhenTheNameIsClose() {
+        for (list in listOf(latin(300).sorted(), sortedArabic(300))) {
+            val last = list[22][0] // the last row of the second screen
+            val near = list.indexOfFirst { it[0] > last }.let { next -> list.indexOfLast { it[0] == list[next][0] } }
+            assertTrue(near > 22)
+            assertTrue("${list[near]}", contacts(list).find(list[near]) is NameSearch.Exact)
+            val far = contacts(list)
+            assertEquals(NameSearch.None, far.find(list.last()))
+            assertEquals(NameSearch.Ended.OWN_SEARCH, trip!!.ended)
+        }
+    }
+
+    @Test fun aSimilarNameIsOfferedWithTheWordThatTheRestWasNotSearched() {
+        val list = latin(300).toMutableList().apply { set(3, "Family trip") }
+        val found = contacts(list).find("Family")
+        assertEquals(listOf("Family trip"), (found as NameSearch.Similar).titles)
+        assertEquals(NameSearch.Ended.OWN_SEARCH, trip!!.ended)
+        assertTrue(trip!!.told().endsWith("not searched further"))
+    }
+
     @Test fun thePagesOwnSearchIsNamed() {
         fun thing(name: String, field: Boolean = false, listed: Boolean = false, id: String = "", pressable: Boolean = true) = PageSearch.Thing(name, id, field, pressable, listed)
         for (yes in listOf(thing("Search contacts", field = true), thing("البحث في جهات الاتصال", field = true, listed = true), thing("Search"), thing("بحث"), thing("Search…", listed = true), thing("", id = "search action")))

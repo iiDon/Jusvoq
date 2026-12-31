@@ -45,6 +45,9 @@ internal interface NamePages {
     suspend fun goTo(position: Int) = false
     /** Waits a moment for a list that is still loading. True when it goes on now. */
     suspend fun more() = false
+    /** The page has its own search, and the model was not told so a moment ago: then it searches here once more on purpose. */
+    suspend fun ownSearch() = OwnSearch.NONE
+    enum class OwnSearch { NONE, SHOWN, /** Only on the first screen. */ ABOVE }
 }
 
 /**
@@ -82,11 +85,16 @@ internal object NameSearch {
         TIME,
         /** The caller wanted no more pages. */
         PAGES,
+        /** Too long to go through, and the page has a search of its own that needs one step. */
+        OWN_SEARCH,
     }
 
     /** What the search did, for the one who asked. [names]: how many different ones it saw. [whole]: it saw the list from its start to its end.
      * [above]: screens up to the similar name that was not scrolled back to. [unread]: rows that never showed a name of their own. */
-    class Trip(val ended: Ended, val names: Int, val whole: Boolean, val above: Int = 0, val unread: Int = 0) {
+    class Trip(val ended: Ended, val names: Int, val whole: Boolean, val above: Int = 0, val unread: Int = 0, val total: Int = 0) {
+        /** The name is really not there, as far as a list can tell. */
+        val sure get() = ended != Ended.OWN_SEARCH && unread == 0
+
         /** In a few words, for the model. */
         fun told(): String = searched() + if (above > 0) ". The similar one is about $above screens up" else ""
 
@@ -95,6 +103,7 @@ internal object NameSearch {
             Ended.SORTED -> "the list is sorted and has no such name where it would be"
             Ended.TIME -> "about $names names in ${BUDGET_MS / 1000} seconds, and the list goes on. The same search again continues from here"
             Ended.PAGES -> "about $names names"
+            Ended.OWN_SEARCH -> "$names of about $total names, not searched further"
         }
     }
 
@@ -129,10 +138,11 @@ internal object NameSearch {
 
         private var blank = emptySet<String>() // of this screen, see [Placeholder]
         private val unread = HashSet<Int>()
+        private val listed = HashSet<String>()
         private var hazy = 0 // the same in a list that does not number its rows
         private var vain = 0 // waits in a row that brought no names
 
-        fun trip() = Trip(ended, counted.size, whole, above, unread.size + hazy)
+        fun trip() = Trip(ended, if (ended == Ended.OWN_SEARCH) rowsSeen else counted.size, whole && ended == Ended.END, above, unread.size + hazy, total)
         private fun spent() = pages.now() - begin
         private val lasting get() = !pages.sideways && spent() >= BUDGET_MS
 
@@ -153,6 +163,7 @@ internal object NameSearch {
                 total = now.total
                 val rows = now.rows.filter { it.title !in blank }
                 order.add(rows, above)
+                rows.mapTo(listed) { it.title }
                 for (row in now.rows) row.position?.let { covered += it; if (row.title in blank) unread += it }
                 for (row in rows) row.position?.let { unread -= it; titles[it] = row.title }
                 hazy += now.rows.count { it.position == null && it.title in blank }
@@ -282,7 +293,20 @@ internal object NameSearch {
 
         // ---- page by page ----
 
+        /** Rows of the list, without what else is on the page. */
+        private val rowsSeen get() = if (covered.isEmpty()) listed.size else covered.size
+
+        /** [pace]: ms for one more screen. */
+        private fun tooLong(pace: Long): Boolean {
+            val now = list ?: return false
+            if (pages.sideways || atOnce || now.jumps || now.total <= 0 || now.rows.isEmpty()) return false
+            val screens = (now.total - rowsSeen) / maxOf(1, now.rows.size - 1)
+            return screens * pace > BUDGET_MS - spent() && !order.close()
+        }
+
         private suspend fun paged(): Found? {
+            var paging = 0
+            var from = 0L
             var down = true
             var turned = false
             val low = !whole // it began somewhere below the start
@@ -296,6 +320,12 @@ internal object NameSearch {
             while (true) {
                 if (moves >= most) { ended = Ended.PAGES; return null }
                 if (lasting) { ended = Ended.TIME; return null }
+                if (paging == 1 && tooLong(pages.now() - from)) when (pages.ownSearch()) {
+                    NamePages.OwnSearch.NONE -> Unit
+                    NamePages.OwnSearch.SHOWN -> { ended = Ended.OWN_SEARCH; return null }
+                    // One screen back, so the model finds it at once.
+                    NamePages.OwnSearch.ABOVE -> { ended = Ended.OWN_SEARCH; if (if (down) pages.back() else pages.next()) { step += if (down) -1 else 1; return look() }; return null }
+                }
                 val upwards = low && !pages.sideways && !turned && list?.up == true
                 val place = if (moves >= DOWN) order.place()?.takeIf { it.proven && it.size >= SORTED } else null
                 if (place != null) {
@@ -304,6 +334,7 @@ internal object NameSearch {
                     if (down && place.after != null) turn()
                 }
                 val was = names
+                from = pages.now()
                 var grown = false
                 var on = if (down) pages.next() else pages.back()
                 if (!on && down && (list?.loading == true || grew)) { on = pages.more(); grown = on }
@@ -311,6 +342,7 @@ internal object NameSearch {
                 if (!on && down && moves == 0 && upwards) { turn(); on = pages.back() }
                 if (!on) break
                 moves++
+                paging++
                 if (!grown) step += if (down) 1 else -1
                 look(above = !down)?.let { return it }
                 if (near.isEmpty()) pages.other(moves).let { if (it >= 0) return Other(it) }

@@ -1444,6 +1444,21 @@ class PhoneControl : AccessibilityService() {
         return of(now)?.let { PageSearch.told(it.line) } ?: first?.let(::of)?.let { PageSearch.told(null) }
     }
 
+    private var pointedAt = "" // the page whose own search the model was told about
+    private var pointedTime = 0L
+
+    /** See [NamePages.ownSearch]. */
+    internal fun ownSearch(now: Snapshot, first: Snapshot?): NamePages.OwnSearch {
+        fun has(s: Snapshot?) = s != null && PageSearch.of(s.elements.map { it.searching }) >= 0
+        val where = if (has(now)) NamePages.OwnSearch.SHOWN else if (has(first)) NamePages.OwnSearch.ABOVE else return NamePages.OwnSearch.NONE
+        val page = "${rootInActiveWindow?.windowId} ${now.app} ${now.proof}"
+        val time = SystemClock.uptimeMillis()
+        val told = page == pointedAt && time - pointedTime < POINTED_MS
+        pointedAt = page
+        pointedTime = time
+        return if (told) NamePages.OwnSearch.NONE else where
+    }
+
     /** The same for a list that loads its items while it moves: the exact title through all pages first, then what is similar. */
     private suspend fun searchFor(t: Target.Named): String {
         val name = t.text.take(60)
@@ -1468,6 +1483,7 @@ class PhoneControl : AccessibilityService() {
             override suspend fun again() = this@PhoneControl.again()
             override suspend fun goTo(position: Int) = try { goTo(list!!.first.node, position); moved = true; true } catch (_: NotReachable) { false }
             override suspend fun more() = list?.let { (element, now) -> loadsMore(element, now.total) } == true
+            override suspend fun ownSearch() = ownSearch(seen, first)
             override suspend fun jump() = try { reveal(t); true } catch (_: NotReachable) { false }.also { if (it) moved = true }
             override suspend fun next() = seen.elements.any { it.node.isScrollable && !ScreenReader.sideways(it.node) && !ScreenReader.atEnd(it.node) } && go("down")
             override suspend fun back() = go("up")
@@ -1482,7 +1498,7 @@ class PhoneControl : AccessibilityService() {
             is NameSearch.Similar -> throw ActionFailed(Titles.none(t.text, found.titles.map { title ->
                 title to seen.elements.filter { Titles.of(it.title) == title }.singleOrNull()?.let { "#${it.id}" }.orEmpty()
             }) + ". Searched: ${trip!!.told()}." + pageSearch(seen, first)?.let { " $it" }.orEmpty())
-            else -> throw ActionFailed("\"$name\" is not in this list. Searched: ${trip!!.told()}." + pageSearch(seen, first)?.let { " $it" }.orEmpty())
+            else -> throw ActionFailed("\"$name\" ${if (trip!!.sure) "is not in this list" else "was not found"}. Searched: ${trip!!.told()}." + pageSearch(seen, first)?.let { " $it" }.orEmpty())
         }
     }
 
@@ -1739,6 +1755,8 @@ class PhoneControl : AccessibilityService() {
         internal const val POSITION = "position"
         /** How long a list may take to show the item it was sent to. */
         private const val JUMP_MS = 700L
+        /** The model answers a hint within this time, or it belongs to an older request. */
+        private const val POINTED_MS = 60_000L
         /** How long a list that shows a spinner may take to go on. */
         private const val LOAD_MS = 1_200L
         internal const val LOCKED = "Ask the user to unlock the phone."

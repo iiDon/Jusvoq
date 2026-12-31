@@ -412,6 +412,8 @@ A search by name used to stop after six screens, about 70 names. Now it goes on 
 
 **Rows without their names yet.** Some apps show "…", or one and the same text in most rows, while a list loads. Such a screen gets up to 0.6 s, a list that can jump gets a second look at those rows at the end, and they never prove an order. When some stay like that the result says how many, and never "the whole list". After two waits for nothing the search goes on without waiting, because a call log can also show one name in most rows.
 
+**A page with its own search.** On a device a page of Contacts took 0.65 to 0.7 s, so a name near the end of 300 needed two searches and 17 s, and the app's own search needs one step. When a list cannot jump, says how many names it has, and the pace of its second screen shows that the rest does not fit into the 8 seconds, the search stops there and names that search field. It goes on when the order is proven and the name is close: between the rows seen, or with the last letter seen or the next one. When the model searches the same page again within a minute, it goes on as before.
+
 **What a miss tells the model.** How much was searched and why it stopped, and the page's own search field or button when it has one. Nothing is typed by itself. After the time is over, the same search goes on from there.
 
 **The way back** to a similar name, or to the start when there is none, is one step where the list takes a position. Without that it goes back over at most six screens, and otherwise says how far up the name is.
