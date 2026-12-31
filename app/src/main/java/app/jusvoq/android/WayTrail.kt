@@ -91,8 +91,11 @@ internal class WayTrail(val sentence: String) : AbstractCoroutineContextElement(
 
     /** The last step again on a screen that had more time. False when it did not do what a repeat could check. */
     private fun settled(now: WayScreen): Boolean {
-        val step = steps.lastOrNull()?.copy(after = proof(now)) ?: return true
-        val done = now.app.isNotEmpty() && now.app == step.after.app && now.app == steps[0].after.app && when (step.kind) {
+        val last = steps.lastOrNull() ?: return true
+        // Right after it opened, a page can be unreadable for a moment. Then only this look shows which app it is.
+        val step = last.copy(after = proof(now), title = if (last.kind == OwnStep.Kind.OPEN && last.title.isEmpty()) now.app else last.title)
+        val home = (if (steps.size == 1) step else steps[0]).after.app
+        val done = now.app.isNotEmpty() && now.app == home && when (step.kind) {
             OwnStep.Kind.OPEN -> now.app == step.title
             OwnStep.Kind.SETTINGS -> now.page.isNotEmpty()
             OwnStep.Kind.CLICK -> now.page.isNotEmpty() && step.after != step.before

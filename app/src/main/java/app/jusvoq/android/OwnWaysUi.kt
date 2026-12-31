@@ -50,7 +50,8 @@ internal fun OwnWaysList() {
         fun change(block: () -> Unit) { scope.launch(Dispatchers.IO) { block() } }
         ways.forEach { way ->
             Row(Modifier.fillMaxWidth().padding(start = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
+                // One stop for a screen reader, or "Delete" comes between the sentence and what it is about.
+                Column(Modifier.weight(1f).semantics(mergeDescendants = true) {}) {
                     Text(way.sentence, fontWeight = FontWeight.Medium)
                     val date = DateFormat.getDateInstance(DateFormat.MEDIUM, if (english) Locale.ENGLISH else Locale.forLanguageTag("ar")).format(Date(way.learned))
                     Note(remember(way.app) { appName(context, way.app) } + " · " + date + if (way.known) "" else tr(" · done once so far", " · مرة وحدة للحين"))
