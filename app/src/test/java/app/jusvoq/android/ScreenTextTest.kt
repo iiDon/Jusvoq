@@ -62,6 +62,19 @@ class ScreenTextTest {
     private fun plain(vararg roots: FakeNode) = plain(read(*roots))
     private fun names(row: Listed) = Element.names(row.label, row.name?.title.orEmpty(), row.name?.about.orEmpty(), row.control, "")
 
+    @Test fun rowsKnowTheirPlaceInTheirList() {
+        val page = read(node(0, 0, w, h, text("Contacts", 0, 0), list(*Array(3) { i ->
+            node(0, 100 + i * 200, w, 300 + i * 200, text("Name $i", 100, 120 + i * 200)) { clickable = true; position = 40 + i } })))
+        val rows = page.rows.filter { it.item != null }
+        assertEquals(listOf("Name 0", "Name 1", "Name 2"), rows.map { it.label })
+        assertEquals(listOf(40, 41, 42), rows.map { it.item!!.position })
+        assertEquals(1, rows.map { it.item!!.list }.distinct().size)
+        assertNull("the title is outside", page.rows.first { it.label == "Contacts" }.item)
+        val spins = node(0, 700, w, 800, node(400, 720, 500, 780) { kind = "android.widget.ProgressBar" })
+        assertTrue(ScreenText.loading(list(text("Name", 0, 120), spins)))
+        assertFalse("a download with a value", ScreenText.loading(list(node(0, 700, w, 800) { kind = "android.widget.ProgressBar"; percent = 40 })))
+    }
+
     /** Only what takes no press itself needs a tap at its place, and only that waits for the page. */
     @Test fun aPressGoesToTheElementWhereverItIs() {
         val label = text("Wi-Fi", 0, 0)

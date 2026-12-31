@@ -458,7 +458,7 @@ class Phone:
         if i is None:
             return {**self._failed("Several items match. Use a fresh #N or ask which item."), "screen": self.screen()}
         if i < 0:
-            return {"ok": True, "found": False, "screen": self.screen(), "searched": "current page, up to 6 downward scrolls",
+            return {"ok": True, "found": False, "screen": self.screen(), "searched": "the whole list, about 20 names",
                     "hint": "Check app context, settings or search. Clarify if ambiguous."}
         out = {"ok": True, "found": True, "element": self.line(here[i])}
         if args.get("mark"):

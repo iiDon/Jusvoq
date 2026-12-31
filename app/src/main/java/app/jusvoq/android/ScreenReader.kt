@@ -19,12 +19,14 @@ class Element internal constructor(
     private val more: More = More(),
 ) {
     /** [field], [listed]: see [ScreenText.Called]. [on]: the state of a switch, null when partly on or none. [level]: a slider, in percent. */
-    internal class More(val field: String = "", val listed: Boolean = false, val on: Boolean? = null, val level: Int? = null, val tab: WayScreen.Tab? = null)
+    internal class More(val field: String = "", val listed: Boolean = false, val on: Boolean? = null, val level: Int? = null, val tab: WayScreen.Tab? = null, val item: Listed.Item? = null)
 
     val field get() = more.field
     val on get() = more.on
     val level get() = more.level
     internal val tab get() = more.tab
+    internal val item get() = more.item
+    internal val searching get() = PageSearch.Thing(more.field.ifEmpty { label.ifEmpty { name } }, hint, node.isEditable && !node.isPassword, node.isClickable, more.listed)
 
     /** What to call it in front of the user. */
     val title get() = label.ifEmpty { name }.ifEmpty { hint }
@@ -236,7 +238,7 @@ class ScreenReader(private val service: PhoneControl) {
             val id = ids.getOrPut(node to if (node.isEditable) "" else row.label.ifEmpty { name }) { nextId++ }
             Element(id, node, row.label, row.node.area.rect(), page.line(id, row), name, row.name?.about.orEmpty(), row.control,
                 row.name?.shared == true, ScreenText.hintWords(row.hint), row.shown,
-                Element.More(row.field, row.listed, row.toggle?.takeIf { !it.partly }?.checked, row.node.percent, tabs[row]))
+                Element.More(row.field, row.listed, row.toggle?.takeIf { !it.partly }?.checked, row.node.percent, tabs[row], row.item))
         }
         return Snapshot(app, elements, page.texts.toString(), note, gaps = page.gaps(), page = title, proof = page.name(window), view = page.view)
     }

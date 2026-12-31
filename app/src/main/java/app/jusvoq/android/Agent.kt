@@ -325,6 +325,9 @@ internal class Agent(
         val sides = ArrayDeque(order)
         val visual = !exact && pictureWords.containsMatchIn(target)
         lateinit var shown: Snapshot
+        var first: Snapshot? = null
+        var long: Pair<Element, NameList>? = null
+        var trip: NameSearch.Trip? = null
         var candidates = emptyList<Element>()
         /** False when nothing is left on that side. */
         suspend fun scroll(line: String) = try { execute(Lines.parse(line)); true } catch (e: ActionFailed) {
@@ -345,9 +348,20 @@ internal class Agent(
                 candidates = if (bounds == null) shown.elements else shown.elements.filter {
                     !it.node.isScrollable && bounds.contains(it.box.centerX(), it.box.centerY())
                 }
+                if (first == null) first = shown
+                long = if (row == null) c.nameList(shown) else null
                 if (row != null) candidates.filter { it.label.isNotEmpty() }.mapTo(names) { it.label.substringBefore(" · ").take(40) }
                 return ScreenReader.names(candidates)
             }
+
+            override fun now() = SystemClock.uptimeMillis()
+            override fun list() = long?.second
+            override suspend fun goTo(position: Int) = try {
+                execute(Command("scroll", Target.Ref(long!!.first.id), text = "to", with = PhoneControl.POSITION, ms = position.toLong()))
+                true
+            } catch (_: NotReachable) { false }
+            override suspend fun again() = c.again()
+            override suspend fun more() = long?.let { (element, now) -> c.loadsMore(element, now.total) } == true
 
             // The page may already hold it below or above: go straight there instead of paging.
             override suspend fun jump() = row == null && !guide && reveal(target)
@@ -372,7 +386,7 @@ internal class Agent(
 
             override suspend fun back() = scroll(if (row == null) "scroll up" else "scroll ${if (sides.size == 2) order[1] else order[0]} #$row")
         }
-        val found = NameSearch.run(target, if (guide) 0 else if (row == null) NameSearch.DOWN else 20, exact, visual, pages)
+        val found = NameSearch.run(target, if (guide) 0 else if (row != null) 20 else if (visual) NameSearch.DOWN else NameSearch.ALL, exact, visual, pages) { trip = it }
         // A visual lookup may finish after the user has changed the target.
         currentCoroutineContext()[ChatInputGuard]?.requireCurrent()
         val e = when (found) {
@@ -381,7 +395,7 @@ internal class Agent(
             is NameSearch.Other -> candidates[found.index]
             is NameSearch.Similar -> if (found.titles.size > 1) {
                 return failed("Nothing has exactly this name, and several are similar. Ask which one, or use its exact name.")
-                    .put("similar", similar(found)).put("screen", shown.describe())
+                    .put("similar", similar(found)).put("screen", shown.describe()).put("searched", trip!!.told())
             } else candidates.getOrNull(found.index)
             NameSearch.None -> null
         }
@@ -406,11 +420,12 @@ internal class Agent(
             .put("hint", if (guide) "Guide the next visible step." else "Check app context, settings or search. Clarify if ambiguous.")
             .put("screen", latest.describe())
         if (found is NameSearch.Similar) out.put("similar", similar(found))
+        if (row == null && !guide) c.pageSearch(latest, first)?.let { out.put("hint", it) }
         if (row != null && !guide) return out.put("searched", if (sides.isEmpty()) "both ends of the sideways list" else "up to 20 horizontal scrolls")
             .put("items_in_it", JSONArray(names.take(60))).put("hint", "if one of these is what the user means, call find again with that exact name and the same list")
         val rows = latest.elements.filter { it.node.isScrollable && ScreenReader.sideways(it.node) }
         if (rows.isNotEmpty() && !guide) out.put("not_searched", "these lists move sideways; call find again with list: " + rows.take(4).joinToString("; ") { it.line })
-        return out.put("searched", if (guide) "this screen only" else "current page, up to ${NameSearch.DOWN} downward scrolls")
+        return out.put("searched", if (guide) "this screen only" else trip!!.told())
     }
 
     private fun similar(found: NameSearch.Similar) = JSONArray(found.titles.take(Titles.MOST).map { it.take(60) })

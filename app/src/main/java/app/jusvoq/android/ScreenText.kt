@@ -67,7 +67,12 @@ internal class Borrowed(val title: String, val about: String, val shared: Boolea
 /** One line of the list. [toggle] holds the state: the element itself or the only switch inside its row. */
 internal class Listed(val node: UiNode, val label: String, val name: Borrowed?, val toggle: UiNode?,
     /** Inside something that scrolls, where people, chats and files are. */
-    val listed: Boolean = false) {
+    val listed: Boolean = false,
+    /** The item of a list this belongs to. */
+    val item: Item? = null) {
+    /** [nth]: which child of [list]. [position]: its place among all items from 0, or null when Android gives none. */
+    class Item(val list: UiNode, val nth: Int, val position: Int?)
+
     /** False for a line that would only repeat or decorate another one. The element itself stays usable. */
     var shown = true
     /** It has a state of its own, so its row's name says what it changes. A plain button's row only says where it is. */
@@ -99,11 +104,11 @@ internal class ScreenText(private val w: Int, private val h: Int) {
 
     val full get() = rows.size >= MAX
 
-    private fun walk(n: UiNode, covered: Boolean, merged: UiNode?, depth: Int, listed: Boolean) {
+    private fun walk(n: UiNode, covered: Boolean, merged: UiNode?, depth: Int, listed: Boolean, item: Listed.Item? = null) {
         if (full || depth > 60) return
         if (!n.visible) {
             // Android 17's own sliders call themselves invisible, and only the thumb inside is not.
-            if (n.kind.endsWith("SeekBar")) n.children.forEach { walk(it, covered, merged, depth + 1, listed) }
+            if (n.kind.endsWith("SeekBar")) n.children.forEach { walk(it, covered, merged, depth + 1, listed, item) }
             return
         }
         val own = own(n)
@@ -124,13 +129,14 @@ internal class ScreenText(private val w: Int, private val h: Int) {
         if (n != merged && !under && (actionable(n) || n.scrollable || n.percent != null || own.isNotEmpty() && !covered) &&
             box.width > 0 && box.height > 0 && box.x in 0 until w && box.y in 0 until h) {
             val label = label(n, own)
-            rows += Listed(n, label, if (label.isEmpty()) borrowed(n, h) else null, toggle, listed)
+            rows += Listed(n, label, if (label.isEmpty()) borrowed(n, h) else null, toggle, listed, item)
         }
         // Chrome makes a whole page clickable. Only a row's label can hold all the text inside it.
         val inside = toggle.takeIf { it != n } ?: merged
-        for (c in n.children) {
+        val list = (n.scrollable || n.collection) && !n.sideways
+        for ((i, c) in n.children.withIndex()) {
             if (full) break
-            walk(c, covered || row, inside, depth + 1, listed || n.scrollable || n.collection)
+            walk(c, covered || row, inside, depth + 1, listed || n.scrollable || n.collection, if (list) Listed.Item(n, i, c.position) else item)
         }
     }
 
@@ -328,6 +334,11 @@ internal class ScreenText(private val w: Int, private val h: Int) {
             }
             add(n, 0, own)
             return parts.joinToString(" · ")
+        }
+
+        /** Something in [list] turns round and round, so more of it is on its way. */
+        fun loading(list: UiNode, depth: Int = 0): Boolean = list.children.any {
+            it.visible && (it.kind.endsWith("ProgressBar") && it.percent == null || depth < 3 && loading(it, depth + 1))
         }
 
         /** The element or the closest one around it that takes a press itself. Null when only a tap at its place can reach it. */

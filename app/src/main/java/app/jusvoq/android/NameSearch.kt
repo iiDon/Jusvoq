@@ -1,11 +1,25 @@
 package app.jusvoq.android
 
-/** The phone's side of [NameSearch]. Every function may throw [ActionFailed]. */
+import kotlin.math.abs
+
+/** One item of a list. [position]: its place from 0, when the list tells Android. */
+internal class NameRow(val title: String, val position: Int?)
+
+/**
+ * The list on the screen that was just read. [total]: how many items it has now, or 0. [jumps]: it can go straight to a position.
+ * [loading]: it shows that more is on its way. [up]: it can move up from here.
+ */
+internal class NameList(val rows: List<NameRow>, val total: Int = 0, val jumps: Boolean = false, val loading: Boolean = false, val up: Boolean = false)
+
+/** The phone's side of [NameSearch]. Every function may throw [ActionFailed], also because the user stopped or corrected it. */
 internal interface NamePages {
     /** A sideways list can show the same names twice in a row and still go on. */
     val sideways get() = false
+    fun now(): Long
     /** What the things on the screen are called now. */
     suspend fun names(): List<String>
+    /** The list among them, or null. Of the screen [names] just read. */
+    fun list(): NameList? = null
     /** Straight to something the page already holds. False when nothing moved. */
     suspend fun jump() = false
     /** Another way to recognise it on the page that was just read, or -1. Asked only while no name is similar. */
@@ -14,6 +28,12 @@ internal interface NamePages {
     suspend fun next(): Boolean
     /** One page the other way. */
     suspend fun back(): Boolean
+    /** A short wait before the same screen is read again. */
+    suspend fun again() {}
+    /** Straight to this position of [list]. False when it did not get there. */
+    suspend fun goTo(position: Int) = false
+    /** Waits a moment for a list that is still loading. True when it goes on now. */
+    suspend fun more() = false
 }
 
 /**
@@ -21,8 +41,16 @@ internal interface NamePages {
  * offered: "العائلة" can be further down than "العائلة الكبيرة". It never presses anything.
  */
 internal object NameSearch {
-    /** How many pages a search may go down. */
+    /** Screens a search always looks at before it believes that a sorted list has passed the name, and the most it goes back. */
     const val DOWN = 6
+    /** Any number: the time is the limit. */
+    const val ALL = Int.MAX_VALUE
+    /** About as long as somebody watches a list move without asking what is wrong. */
+    const val BUDGET_MS = 8_000L
+    /** Once a sorted list proved that the name is not there, only a similar one is left to find. */
+    const val SIMILAR_MS = 3_000L
+    /** Of a sorted part that a page by page search believes. A block of favourites is shorter. */
+    private const val SORTED = 24
 
     sealed interface Found
     data class Exact(val index: Int) : Found
@@ -34,32 +62,253 @@ internal object NameSearch {
     data class Similar(val titles: List<String>, val index: Int) : Found
     data object None : Found
 
+    enum class Ended {
+        /** Nothing more comes. */
+        END,
+        /** The list is sorted and does not have the name where it would be. */
+        SORTED,
+        /** The list goes on, but [BUDGET_MS] are over. */
+        TIME,
+        /** The caller wanted no more pages. */
+        PAGES,
+    }
+
+    /** What the search did, for the one who asked. [names]: how many different ones it saw. [whole]: it saw the list from its start to its end.
+     * [above]: screens up to the similar name that was not scrolled back to. */
+    class Trip(val ended: Ended, val names: Int, val whole: Boolean, val above: Int = 0) {
+        /** In a few words, for the model. */
+        fun told(): String = searched() + if (above > 0) ". The similar one is about $above screens up" else ""
+
+        private fun searched() = when (ended) {
+            Ended.END -> if (whole) "the whole list, about $names names" else "from here to the end of the list, about $names names. What is above was not searched"
+            Ended.SORTED -> "the list is sorted and has no such name where it would be"
+            Ended.TIME -> "about $names names in ${BUDGET_MS / 1000} seconds, and the list goes on. The same search again continues from here"
+            Ended.PAGES -> "about $names names"
+        }
+    }
+
     /** [exact]: nothing similar counts. [atOnce]: the words describe a look, so a similar name is as good as it gets. */
-    suspend fun run(target: String, most: Int, exact: Boolean, atOnce: Boolean, pages: NamePages): Found {
-        val near = LinkedHashMap<String, Int>()
-        var before: List<String>? = null
-        var names: List<String>
-        var page = 0
-        while (true) {
+    suspend fun run(target: String, most: Int, exact: Boolean, atOnce: Boolean, pages: NamePages, report: (Trip) -> Unit = {}): Found =
+        Search(target, most, exact, atOnce, pages).run { run().also { report(trip()) } }
+
+    /** [step]: screens away from the first one. */
+    private class Near(val rank: Int, val step: Int, val position: Int?)
+
+    private class Search(val target: String, val most: Int, val exact: Boolean, val atOnce: Boolean, val pages: NamePages) {
+        private val near = LinkedHashMap<String, Near>()
+        private val order = NameOrder(target)
+        private val seen = HashSet<String>()
+        private val counted = HashSet<String>()
+        private val covered = HashSet<Int>()
+        private var names = emptyList<String>()
+        private var list: NameList? = null
+        private var total = 0
+        private var grew = false
+        private var step = 0
+        private var moves = 0
+        private var stale = 0 // pages in a row without a new name
+        private var begin = 0L
+        private var ended = Ended.END
+        private var whole = false
+        /** Where the list was when the search began, once it jumped away. */
+        private var origin: Int? = null
+
+        private var above = 0
+        private val titles = HashMap<Int, String>()
+
+        fun trip() = Trip(ended, counted.size, whole, above)
+        private fun spent() = pages.now() - begin
+        private val lasting get() = !pages.sideways && spent() >= BUDGET_MS
+
+        /** Reads the page. Not null when the search is over. */
+        private suspend fun look(above: Boolean = false): Found? {
             names = pages.names()
+            list = pages.list()
+            stale = if (names.count { it.isNotEmpty() && seen.add(it) } > 0) 0 else stale + 1
+            names.filterTo(counted) { it.isNotEmpty() }
+            list?.let { now ->
+                if (now.total > total && total > 0) grew = true
+                total = now.total
+                order.add(now.rows, above)
+                for (row in now.rows) row.position?.let { covered += it; titles[it] = row.title }
+            }
             val i = exactly(target, names, exact) ?: return Several
             if (i >= 0) return Exact(i)
-            if (!exact) for (name in names) rank(target, name)?.let { near.putIfAbsent(name, it) }
-            if (atOnce && near.isNotEmpty()) break
-            val on = if (page == 0 && most > 0 && pages.jump()) true else {
-                if (near.isEmpty()) pages.other(page).let { if (it >= 0) return Other(it) }
-                page < most && (pages.sideways || names != before) && pages.next()
-            }
-            if (!on) break
-            before = names
-            page++
+            if (!exact) for (name in names) rank(target, name)?.let { near.putIfAbsent(name, Near(it, step, position(name))) }
+            return null
         }
-        val best = near.filterValues { it == near.values.max() }.keys
-        val first = best.firstOrNull() ?: return None
-        while (first !in names && page-- > 0 && pages.back()) names = pages.names()
-        val titles = best.map(Titles::of).distinct()
-        return Similar(titles, if (titles.size > 1) -1 else names.indices.singleOrNull { names[it] in best } ?: -1)
+
+        private fun position(name: String) = list?.rows?.let { rows -> rows.find { it.title == Titles.of(name) } ?: rows.firstOrNull() }?.position
+
+        suspend fun run(): Found {
+            look()?.let { return it }
+            whole = list?.up != true
+            if (atOnce && near.isNotEmpty() || most == 0) {
+                if (near.isEmpty()) pages.other(0).let { if (it >= 0) return Other(it) }
+                ended = Ended.PAGES
+                return offer()
+            }
+            begin = pages.now()
+            if (pages.jump()) {
+                moves++
+                step++
+                look()?.let { return it }
+            }
+            // Asking a model takes its own time.
+            if (near.isEmpty()) pages.other(moves).let { if (it >= 0) return Other(it) }
+            if (atOnce && near.isNotEmpty()) return offer()
+            begin = pages.now()
+            val now = list
+            if (!pages.sideways && !atOnce && now != null && now.jumps && now.rows.size >= 3 && now.rows.all { it.position != null } && now.total > now.rows.size + 1) {
+                origin = now.rows.first().position
+                when (val end = straight()) { null -> Unit; None -> return offer(); else -> return end }
+            }
+            return paged() ?: offer()
+        }
+
+        // ---- a list that goes straight to a position ----
+
+        private var lost = 0
+
+        private suspend fun probe(position: Int): Found? {
+            moves++
+            val there = pages.goTo(position)
+            var end = look()
+            var tries = 0
+            while (end == null && there && !around(position) && tries++ < AGAIN) { pages.again(); end = look() }
+            // A row without a name is not asked for again. One that was never on the screen is.
+            if (there && around(position)) covered += position else lost++
+            return end
+        }
+
+        /** Right after a jump Android can still hand out the rows of the old place. */
+        private fun around(position: Int) = list?.rows?.mapNotNull { it.position }.orEmpty().let { it.isNotEmpty() && position in it.min()..it.max() }
+
+        private fun open(range: IntRange) = range.firstOrNull { it !in covered }
+
+        /** [None]: it is over and nothing exact is there. Null: the list does not do what it offers, so go on page by page. */
+        private suspend fun straight(): Found? {
+            var sorted: NameOrder.Place? = null
+            // An unsorted list shows itself on its last page, which has to be seen anyway.
+            var ask = total - 1
+            for (i in 1..PROBES) {
+                if (lost > 0 || lasting) break
+                probe(ask)?.let { return it }
+                val first = list?.rows?.firstOrNull()?.position ?: break
+                val place = order.place()
+                if (place == null) { if (0 in covered) break else { ask = 0; continue } }
+                if (ask > 0 && place.from > first) break
+                val from = (place.before ?: -1) + 1
+                val to = (place.after ?: total) - 1
+                val gap = open(from..to)
+                if (gap == null) { sorted = place.takeIf { it.proven }; break }
+                ask = maxOf(from, (from + to) / 2 - list!!.rows.size / 2).let { if (it in covered) gap else it }
+            }
+            if (sorted != null) {
+                ended = Ended.SORTED
+                if (exact) return None.also { home() }
+            }
+            var cursor = sorted?.let { it.after ?: total } ?: origin!!
+            while (lost < 3) {
+                if (spent() >= if (sorted != null) SIMILAR_MS else BUDGET_MS) {
+                    if (sorted == null) ended = Ended.TIME else if (near.isEmpty()) home()
+                    return None
+                }
+                // What starts with the wanted name stands right after its place, and nothing is more similar.
+                val at = if (sorted != null && near.values.any { it.rank == 3 }) starting(sorted.after ?: total) ?: return None
+                    else open(cursor until total) ?: open(0 until minOf(cursor, total))
+                if (at == null) {
+                    if (sorted == null && (list?.loading == true || grew) && pages.more()) { look()?.let { return it }; if (open(0 until total) != null) continue }
+                    whole = true
+                    if (near.isEmpty()) home()
+                    return None
+                }
+                probe(at)?.let { return it }
+                cursor = at
+            }
+            return null
+        }
+
+        /** The next row after [from] that nobody saw yet, unless the names that start with the wanted one end before it. */
+        private fun starting(from: Int): Int? {
+            for (at in from until total) {
+                if (at !in covered) return at
+                if (titles[at]?.let { rank(target, it) != 3 } == true) return null
+            }
+            return null
+        }
+
+        /** Nothing was found, so the user gets the page back as it was. */
+        private suspend fun home() { origin?.let { at -> if (list?.rows?.firstOrNull()?.position != at) pages.goTo(at) } }
+
+        // ---- page by page ----
+
+        private suspend fun paged(): Found? {
+            var down = true
+            var turned = false
+            val low = !whole // it began somewhere below the start
+            fun turn() {
+                down = false
+                turned = true
+                seen.clear()
+                order.restart()
+                list?.let { order.add(it.rows) }
+            }
+            while (true) {
+                if (moves >= most) { ended = Ended.PAGES; return null }
+                if (lasting) { ended = Ended.TIME; return null }
+                val upwards = low && !pages.sideways && !turned && list?.up == true
+                val place = if (moves >= DOWN) order.place()?.takeIf { it.proven && it.size >= SORTED } else null
+                if (place != null) {
+                    if (if (down) place.after != null && (place.before != null || !upwards) else place.before != null) { ended = Ended.SORTED; return null }
+                    // Every name from here on comes later, so it can only be above.
+                    if (down && place.after != null) turn()
+                }
+                val was = names
+                var grown = false
+                var on = if (down) pages.next() else pages.back()
+                if (!on && down && (list?.loading == true || grew)) { on = pages.more(); grown = on }
+                // The list was at its end already, perhaps from the last search.
+                if (!on && down && moves == 0 && upwards) { turn(); on = pages.back() }
+                if (!on) break
+                moves++
+                if (!grown) step += if (down) 1 else -1
+                look(above = !down)?.let { return it }
+                if (near.isEmpty()) pages.other(moves).let { if (it >= 0) return Other(it) }
+                if (atOnce && near.isNotEmpty()) return null
+                if (!pages.sideways && !grown && (names == was || stale >= 2)) break
+            }
+            ended = Ended.END
+            whole = whole || turned
+            return null
+        }
+
+        // ---- what is similar ----
+
+        private suspend fun offer(): Found {
+            val top = near.values.maxOfOrNull { it.rank } ?: return None
+            val best = near.filterValues { it.rank == top }
+            val (first, at) = best.entries.first()
+            if (first !in names) {
+                val away = step - at.step
+                if (at.position != null && list?.jumps == true && lost == 0) {
+                    if (pages.goTo(at.position)) names = pages.names()
+                    var tries = 0
+                    while (first !in names && tries++ < AGAIN) { pages.again(); names = pages.names() }
+                }
+                else if (abs(away) <= DOWN) {
+                    var left = abs(away)
+                    while (first !in names && left-- > 0 && (if (away > 0) pages.back() else pages.next())) names = pages.names()
+                } else above = maxOf(away, 0)
+            }
+            val titles = best.keys.map(Titles::of).distinct()
+            return Similar(titles, if (titles.size > 1) -1 else names.indices.singleOrNull { names[it] in best } ?: -1)
+        }
     }
+
+    private const val PROBES = 16
+    /** Reads of a screen after a jump until it shows the new place. */
+    private const val AGAIN = 8
 
     /** -1 for none, null for several. A state or count after the name is no other name. */
     private fun exactly(target: String, names: List<String>, exact: Boolean): Int? {
@@ -82,4 +331,28 @@ internal object NameSearch {
             else -> null
         }
     }
+}
+
+/** The search an app has on its own page. The model is told about it, nobody types into it by themselves. */
+internal object PageSearch {
+    /** [name]: its title or the name of the field. [id]: the developer's words for it. [listed]: inside something that scrolls. */
+    class Thing(val name: String, val id: String, val field: Boolean, val pressable: Boolean, val listed: Boolean)
+
+    // Folded spellings, see [Rules.norm].
+    private val word = Regex("(?<![\\p{L}\\p{N}])(?:search|find|(?:ال)?بحث|ابحث|ابحثي)(?![\\p{L}\\p{N}])")
+    private val button = Regex("^(?:search|(?:ال)?بحث|ابحث)(?![\\p{L}\\p{N}])")
+    private val alone = Regex("^(?:search|(?:ال)?بحث|ابحث)[ .…]*$")
+
+    /** Which one of [all] it is, or -1. A field comes before a button. */
+    fun of(all: List<Thing>): Int {
+        val field = all.indexOfFirst { it.field && (word.containsMatchIn(Rules.norm(it.name)) || word.containsMatchIn(it.id)) }
+        if (field >= 0) return field
+        return all.indexOfFirst { t ->
+            val name = Rules.norm(t.name)
+            // A chat can be called "Search party".
+            t.pressable && if (t.listed) alone.matches(name) else name.length <= 40 && button.containsMatchIn(name) || name.isEmpty() && word.containsMatchIn(t.id)
+        }
+    }
+
+    fun told(line: String?) = "This page has its own search" + (line?.let { ": $it" } ?: " at its top") + ". Use it with the name instead of scrolling or searching again."
 }

@@ -1376,19 +1376,98 @@ class PhoneControl : AccessibilityService() {
         return "scrolled to \"${e.label.take(60)}\""
     }
 
+    /** The list a scroll without a name moves, as a search by name sees it. Null when there is none. */
+    internal fun nameList(s: Snapshot): Pair<Element, NameList>? {
+        val (w, h) = screenSize()
+        val front = rootInActiveWindow?.windowId ?: return null
+        fun can(e: Element, dir: String) = NativeActions.scroll(dir, e.node.actionList.map { it.id }) != null
+        val list = s.elements.filter {
+            it.node.isScrollable && it.node.windowId == front && it.box.contains(w / 2, h / 2) && !ScreenReader.sideways(it.node) && (can(it, "down") || can(it, "up"))
+        }.minByOrNull { it.box.width().toLong() * it.box.height() } ?: return null
+        val node = NodeItem(list.node)
+        val rows = s.elements.filter { it.item?.list == node }.groupBy { it.item!!.nth }.values.mapNotNull { row ->
+            row.firstOrNull { it.title.isNotBlank() }?.let { NameRow(Titles.of(it.title), it.item!!.position) }
+        }
+        // A plain ListView also takes a position, but it rolls all the way there.
+        val jumps = ScreenReader.lists(list.node, android.R.id.accessibilityActionScrollToPosition) && !node.kind.endsWith(".ListView")
+        return list to NameList(rows, node.total, jumps, ScreenText.loading(node), can(list, "up"))
+    }
+
+    /**
+     * Straight to one item of a list that offers it. It moves nothing step by step, so this only waits until that item is there with
+     * its neighbours: the rows of the old place can still be known for a moment.
+     */
+    internal suspend fun goTo(list: AccessibilityNodeInfo, position: Int): String {
+        val action = android.R.id.accessibilityActionScrollToPosition
+        if (!list.refresh() || !list.isVisibleToUser || list.packageName == packageName || !ScreenReader.lists(list, action)) throw NotReachable("this list cannot go to a position")
+        val box = Rect().also(list::getBoundsInScreen)
+        beforeAction()
+        val (from, to) = stroke(box, "down", 0.2f)
+        overlay.drag(from.first, from.second, to.first, to.second, SLIDE_MS)
+        val start = SystemClock.uptimeMillis()
+        if (!list.performAction(action, Bundle().apply {
+                putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_ROW_INT, position)
+                putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_COLUMN_INT, 0)
+            })) throw NotReachable("this list did not go to a position")
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            val seen = lastChange
+            val spent = SystemClock.uptimeMillis() - start
+            if (list.refresh()) {
+                val rows = NodeItem(list).children.filter { it.visible }.toList()
+                val at = rows.mapNotNull { it.position }
+                val settled = at.isNotEmpty() && at.max() - at.min() + 1 == at.distinct().size && rows.all { ScreenText.full(it).isNotEmpty() || it.count > 0 }
+                if (position in at && (settled || spent >= SCROLL_QUIET)) return "scrolled"
+            }
+            if (spent >= JUMP_MS) throw NotReachable("the list did not get to that position")
+            awaitChange(seen, 40)
+        }
+    }
+
+    /** Until something changed, or a moment later. */
+    internal suspend fun again() = awaitChange(lastChange, 40)
+
+    /** True when the list goes on now, after it said that it was at its end. */
+    internal suspend fun loadsMore(list: Element, total: Int): Boolean {
+        val end = SystemClock.uptimeMillis() + LOAD_MS
+        while (true) {
+            val seen = lastChange
+            if (list.node.refresh() && (!ScreenReader.atEnd(list.node) || NodeItem(list.node).total > total)) return true
+            if (SystemClock.uptimeMillis() >= end) return false
+            awaitChange(seen, 150)
+        }
+    }
+
+    /** The page's own search, as the model should read about it. [first]: the page before anything moved. Null when it has none. */
+    internal fun pageSearch(now: Snapshot, first: Snapshot?): String? {
+        fun of(s: Snapshot) = PageSearch.of(s.elements.map { it.searching }).let(s.elements::getOrNull)
+        return of(now)?.let { PageSearch.told(it.line) } ?: first?.let(::of)?.let { PageSearch.told(null) }
+    }
+
     /** The same for a list that loads its items while it moves: the exact title through all pages first, then what is similar. */
     private suspend fun searchFor(t: Target.Named): String {
         val name = t.text.take(60)
         lateinit var seen: Snapshot
+        var first: Snapshot? = null
+        var list: Pair<Element, NameList>? = null
         var moved = false
+        var trip: NameSearch.Trip? = null
         val pages = object : NamePages {
             override suspend fun names(): List<String> {
                 currentCoroutineContext()[ChatInputGuard]?.requireCurrent()
+                currentCoroutineContext().ensureActive()
                 seen = reader.read()
                 if (seen.hidden) throw ActionFailed("Screen unavailable")
+                if (first == null) first = seen
+                list = nameList(seen)
                 return ScreenReader.names(seen.elements)
             }
 
+            override fun now() = SystemClock.uptimeMillis()
+            override fun list() = list?.second
+            override suspend fun again() = this@PhoneControl.again()
+            override suspend fun goTo(position: Int) = try { goTo(list!!.first.node, position); moved = true; true } catch (_: NotReachable) { false }
+            override suspend fun more() = list?.let { (element, now) -> loadsMore(element, now.total) } == true
             override suspend fun jump() = try { reveal(t); true } catch (_: NotReachable) { false }.also { if (it) moved = true }
             override suspend fun next() = seen.elements.any { it.node.isScrollable && !ScreenReader.sideways(it.node) && !ScreenReader.atEnd(it.node) } && go("down")
             override suspend fun back() = go("up")
@@ -1397,13 +1476,13 @@ class PhoneControl : AccessibilityService() {
                 false
             }
         }
-        return when (val found = NameSearch.run(t.text, NameSearch.DOWN, exact = false, atOnce = false, pages)) {
+        return when (val found = NameSearch.run(t.text, NameSearch.ALL, exact = false, atOnce = false, pages) { trip = it }) {
             is NameSearch.Exact -> if (moved) "scrolled to \"${seen.elements[found.index].title.take(60)}\"" else "\"$name\" is already on screen"
             NameSearch.Several -> "\"$name\" is on screen more than once"
             is NameSearch.Similar -> throw ActionFailed(Titles.none(t.text, found.titles.map { title ->
                 title to seen.elements.filter { Titles.of(it.title) == title }.singleOrNull()?.let { "#${it.id}" }.orEmpty()
-            }))
-            else -> throw ActionFailed("\"$name\" is not in this page, looked up to ${NameSearch.DOWN} screens down")
+            }) + ". Searched: ${trip!!.told()}." + pageSearch(seen, first)?.let { " $it" }.orEmpty())
+            else -> throw ActionFailed("\"$name\" is not in this list. Searched: ${trip!!.told()}." + pageSearch(seen, first)?.let { " $it" }.orEmpty())
         }
     }
 
@@ -1419,6 +1498,7 @@ class PhoneControl : AccessibilityService() {
 
     /** Moves a list and reports what really happened, so the model never believes in a scroll that did nothing. */
     private suspend fun scroll(c: Command): String {
+        if (c.with == POSITION) return goTo((c.target as? Target.Ref)?.let { reader.element(it.id) }?.node ?: throw NotReachable("that list is gone"), c.ms.toInt())
         if (c.text == "to") return (c.target as? Target.Named)?.takeIf { c.with != LOADED }?.let { searchFor(it) } ?: reveal(c.target!!)
         val dir = c.text
         val flat = dir == "left" || dir == "right"
@@ -1655,6 +1735,12 @@ class PhoneControl : AccessibilityService() {
         private const val RESULTS_MS = 1_800L
         /** A `scroll to` that only uses what the page already holds. No model can write it. */
         internal const val LOADED = "loaded"
+        /** A scroll of the list in its target straight to item [Command.ms]. No model can write it either. */
+        internal const val POSITION = "position"
+        /** How long a list may take to show the item it was sent to. */
+        private const val JUMP_MS = 700L
+        /** How long a list that shows a spinner may take to go on. */
+        private const val LOAD_MS = 1_200L
         internal const val LOCKED = "Ask the user to unlock the phone."
         internal const val CLOCK_REFUSED = "the clock app does not accept this: set it by hand in the Clock app"
         internal const val PROMPT_START = "Permission request pending."
