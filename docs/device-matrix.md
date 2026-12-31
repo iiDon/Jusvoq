@@ -15,7 +15,7 @@ What ran on which device. An emulator result never counts as a phone result. Emp
 | Common switches (`switch`) | | | | |
 | Flashlight | No flash on the emulator | The setting changes, no light to see | | |
 | Wired and Bluetooth audio | | | | |
-| Incoming call during a session | [Stops listening and resumes](https://github.com/iiDon/Jusvoq/pull/307), simulated call | API 30: a Gemini Live session shows that the microphone is busy. A chat session is not told and keeps listening | | |
+| Incoming call during a session | [Stops listening and resumes](https://github.com/iiDon/Jusvoq/pull/307), simulated call | API 30: a Gemini Live session shows that the microphone is busy. A chat session looks at the audio mode itself: it stopped listening within a second of answering, and listened again 1.8 to 2.5 s after hanging up, of which Android took about 1.25 s ([#334](https://github.com/iiDon/Jusvoq/pull/334)) | | |
 | Control, privacy and speech suites | Passed | Passed, split screen on API 33 only | | |
 | Accessibility audit, 100% and 200% text | 0 findings | 0 findings in 48 screen states each | | |
 | Late notification prompt | Hidden from Jusvoq, needs a tap | API 33: Jusvoq can read it and answers it only with the setting on. A touch or a stop prevents it | | |

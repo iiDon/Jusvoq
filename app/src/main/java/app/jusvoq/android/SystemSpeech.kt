@@ -34,6 +34,8 @@ internal class SystemSpeech(
     private val silenceAfter: (String) -> Int,
     /** The same for a reply to these final words, see [Chat.replyAfter]. */
     private val replyAfter: (String) -> Int,
+    /** Looks for a phone call right now where Android does not tell, see [ModeCheck]. May call [hold]. */
+    private val checkPhone: () -> Unit,
     /** The first sound of a reply. */
     private val onHeard: () -> Unit,
     private val onText: (SpeechDraft.Final) -> Unit,
@@ -152,6 +154,7 @@ internal class SystemSpeech(
 
     private val listenAgain: Runnable = Runnable {
         if (gate.talkedOver && !takeInterruption()) return@Runnable
+        checkPhone()
         if (!listenEnabled || !canHear()) return@Runnable
         val own = ownSoundFor()
         if (own == null) closeMic()
@@ -371,6 +374,7 @@ internal class SystemSpeech(
 
     private fun read(text: String, key: Any?) {
         main.post {
+            checkPhone()
             if (closed || held || !Call.active) return@post // during a call the reply is only shown
             if (voiceReady && voiceTries > 0) voice?.let(::chooseVoice)
             noVoice?.let { reason ->
@@ -506,6 +510,7 @@ internal class SystemSpeech(
         }
 
         override fun onResults(results: Bundle?) {
+            checkPhone() // what was said into a phone call is no request
             val text = said.result(first(results))
             if (!route.result(text)) return
             if (text.isNullOrBlank()) interruptions.settle(null)
