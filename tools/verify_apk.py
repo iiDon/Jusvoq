@@ -11,7 +11,8 @@ PERMISSIONS = {
     "android.permission.INTERNET", "com.android.alarm.permission.SET_ALARM",
     "android.permission.RECORD_AUDIO", "android.permission.MODIFY_AUDIO_SETTINGS",
     "android.permission.FOREGROUND_SERVICE", "android.permission.FOREGROUND_SERVICE_MICROPHONE",
-    "android.permission.POST_NOTIFICATIONS", "android.permission.READ_CONTACTS",
+    "android.permission.POST_NOTIFICATIONS", "android.permission.ACCESS_NOTIFICATION_POLICY",
+    "android.permission.READ_CONTACTS",
     PACKAGE + ".DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION",
 }
 # Any app can open the assistant screen. It starts a session only while Jusvoq is the default assistant.
