@@ -1095,9 +1095,17 @@ class PhoneControl : AccessibilityService() {
         return PressReceipt.of(done, before, reader.fingerprint())
     }
 
-    /** The same element on a newer screen. Its summary may have loaded meanwhile, its title may not differ. */
-    private fun refound(old: Element, now: Snapshot): Element? = now.elements.find { it.id == old.id }
-        ?: now.elements.singleOrNull { it.node == old.node && Titles.key(Titles.of(it.title)) == Titles.key(Titles.of(old.title)) }
+    /**
+     * The same element on a newer screen. Its summary may have loaded meanwhile, its title may not differ. A page that settles can build
+     * all of its rows anew, as Android 11's Wi-Fi panel does. Then it is the only one there with the same title, kind and state.
+     */
+    private fun refound(old: Element, now: Snapshot): Element? {
+        val title = Titles.key(Titles.of(old.title))
+        val alike = now.elements.filter { title.isNotEmpty() && Titles.key(Titles.of(it.title)) == title }
+        return now.elements.find { it.id == old.id } ?: alike.singleOrNull { it.node == old.node } ?: alike.singleOrNull {
+            it.node.windowId == old.node.windowId && it.on == old.on && it.control == old.control && it.node.isClickable == old.node.isClickable
+        }
+    }
 
     private fun validPress(item: Element, window: Int?, x: Int, y: Int, confirmed: Boolean): Boolean {
         val node = item.node
