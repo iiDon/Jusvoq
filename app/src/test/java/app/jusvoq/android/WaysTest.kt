@@ -126,6 +126,13 @@ class WaysTest {
         assertEquals("notifications for \"Snapchat\" is off", turn(right, false, Way.NOTIFICATIONS, "Snapchat"))
     }
 
+    /** Android builds the row again while the page settles, so the same switch gets another number. */
+    @Test fun aRowThatIsBuiltAnewIsStillTheSameSwitch() {
+        val phone = object : Phone(true) { override fun parts() = super.parts().map { if (readyCalls >= 2) it.copy(id = it.id + 100) else it } }
+        assertEquals("wifi is off", turn(phone, false))
+        assertEquals(listOf(101), phone.pressed.map { it.id })
+    }
+
     @Test fun aPageThatChangesBeforeThePressIsNotPressed() {
         for (change in listOf<Phone.() -> Unit>({ app = "com.other" }, { on = !on; real = on }, { extra = listOf(Part(9, "Wi-Fi", true)) })) {
             val phone = object : Phone(true) { override suspend fun ready() { super.ready(); if (readyCalls == 2) change() } }

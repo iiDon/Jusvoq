@@ -135,6 +135,7 @@ internal object Ways {
     fun keys(titles: String) = titles.split('|').filter { it.isNotEmpty() }.map(::title).toSet()
 
     private const val LOOK_MS = 120L
+    private const val AGAIN_MS = 600L
     /** A page that shows something and no longer changes will not show the switch either. */
     private const val STILL_MS = 1_000L
     private const val PAGE_MS = 4_000L
@@ -164,6 +165,22 @@ internal object Ways {
         is Slider -> o is Slider && part.id == o.part.id && part.level == o.part.level
         is Door -> o is Door && part.id == o.part.id
         else -> false
+    }
+
+    /**
+     * Android can build a row anew while its page settles. With the same title and state, and still alone, it is the same one.
+     * [find] refuses several. Null when it really is another one now.
+     */
+    private suspend fun again(first: Found, front: String, phone: WayPhone, find: (WayScreen) -> Found): Pair<Found, WayScreen>? {
+        val end = phone.now() + AGAIN_MS
+        while (true) {
+            val s = phone.look()
+            val now = if (s.app == front) find(s) else None
+            if (now.same(first) || first is One && now is One && now.on == first.on && title(now.press.title) == title(first.press.title) ||
+                first is Door && now is Door && title(now.part.title) == title(first.part.title)) return now to s
+            if (phone.now() >= end) return null
+            phone.sleep(LOOK_MS)
+        }
     }
 
     private val states = Ways.keys("On|Off|مفعّل|غير مفعّل|مفعّلة|غير مفعّلة|تشغيل|إيقاف|قيد التشغيل|قيد الإيقاف")
@@ -270,11 +287,11 @@ internal object Ways {
     /** Opens the row [found] on the way. It changes no setting, but it is checked like any other press. */
     private suspend fun enter(what: String, app: String, found: Door, done: String, phone: WayPhone, find: (WayScreen) -> Found) {
         phone.ready()
-        val s = phone.look()
-        if (s.app != app || !found.same(find(s))) throw HandedOver("Requested the page for $what. It changed on the way. $done")
-        refuse(found.part, s, what)
+        val (now, s) = again(found, app, phone, find) ?: throw HandedOver("Requested the page for $what. It changed on the way. $done")
+        val part = (now as Door).part
+        refuse(part, s, what)
         try {
-            phone.press(found.part)
+            phone.press(part)
         } catch (e: PromptStop) {
             throw e
         } catch (e: ActionFailed) {
@@ -353,9 +370,9 @@ internal object Ways {
         if (first.on == on) return receipt(way.key, app, state, already = true, returned = phone.back(steps))
         phone.ready()
         // Time has passed, so this must still be the same switch in the same state.
-        val s = phone.look()
-        val now = (if (s.app == front) find(s) else None) as? One
-        if (now == null || !now.same(first)) throw HandedOver("Opened the page for $what. It changed before the press. ${if (depth == 0) UNTOUCHED else ON_THE_WAY}")
+        val (found, s) = again(first, front, phone, find)
+            ?: throw HandedOver("Opened the page for $what. It changed before the press. ${if (depth == 0) UNTOUCHED else ON_THE_WAY}")
+        val now = found as One
         refuse(now.press, s, what)
         once(what, front, phone, find, { phone.press(now.press) }) {
             val real = phone.state(way)
