@@ -1038,17 +1038,18 @@ class PhoneControl : AccessibilityService() {
     /**
      * [known]: the element and the screen it was just found on, so it needs no second search. Such a caller looks for the result
      * itself, so the press does not wait for a quiet screen first, except while a permission prompt is still possible.
-     * [off]: see [WayPhone.pressOff].
+     * [off]: see [WayPhone.pressOff]. [rebuilt]: the row that took the place of the first one, see [RebuiltRow]. Everything is checked again for it.
      */
-    private suspend fun press(t: Target, confirmRisky: Boolean, long: Boolean, retry: Boolean = true, known: Pair<Element, Snapshot>? = null, off: Boolean = false): String {
-        var found = known ?: if (t is Target.Named) named(t.text) else null
+    private suspend fun press(t: Target, confirmRisky: Boolean, long: Boolean, retry: Boolean = true, known: Pair<Element, Snapshot>? = null, off: Boolean = false,
+        rebuilt: Pair<Element, Snapshot>? = null): String {
+        var found = rebuilt ?: known ?: if (t is Target.Named) named(t.text) else null
         var e = found?.first ?: resolve(t)
         fun spot() = if (e != null) Place(e!!.box, e!!.node) else null
         var p = spot() ?: place(t)
         overlay.point(p.x.toInt(), p.y.toInt())
         // Only a tap at a place has to wait for the page. Every check below must see it as it is after that wait.
         if (e?.node?.let { ScreenText.presses(NodeItem(it), long) } == null && ready(e?.node)) {
-            found = found?.let { (old, _) -> reader.read().let { now -> refound(old, now)?.to(now) } ?: throw ActionFailed("The button changed. Inspect it again.") }
+            found = found?.let { (old, _) -> reader.read().let { now -> refound(old, now)?.to(now) } ?: throw NotSent("The button changed. Inspect it again.") }
             e = found?.first ?: resolve(t)
             p = spot() ?: place(t)
         }
@@ -1066,10 +1067,19 @@ class PhoneControl : AccessibilityService() {
         val title = under?.title.orEmpty()
         val said = local("Press \"${title.take(80)}\"", "الضغط على \"${title.take(80)}\"")
         // The switch as it is now, after any wait above.
-        if (off && (under == null || !Ways.turnsOff(under.title, under.on))) throw ActionFailed("The button changed. Inspect it again.")
+        if (off && (under == null || !Ways.turnsOff(under.title, under.on))) throw NotSent("The button changed. Inspect it again.")
         val names = under?.names ?: listOf("")
         val confirmed = approve(said, if (off) Ways.withoutAllow(names) else names, screen, x, y, confirmRisky)
-        if (under != null && !validPress(under, window, x, y, confirmed)) {
+        val check = if (under == null) PressCheck.VALID else checkPress(under, window, x, y, confirmed)
+        if (under != null && check != PressCheck.VALID) {
+            if (check.mayLookAgain(confirmed, named = known != null || t is Target.Named, again = rebuilt != null)) {
+                ready(under.node, max = 160) // a page that builds one row anew is often still building the others
+                val fresh = reader.read(keep = true)
+                val row = if (fresh.app != screen.app) null else RebuiltRow.pressable(under, fresh.elements, fresh.texts) {
+                    RebuiltRow.Look(it.title, it.on, it.control, it.node.isClickable, it.node.windowId, if (off) Ways.withoutAllow(it.names) else it.names)
+                }
+                if (row != null) return press(t, confirmRisky, long, retry = false, known, off, rebuilt = row to fresh)
+            }
             // A settings subtitle may load between lookup and action. Resolve the unique
             // name once more, in the same window, and repeat every safety check.
             if (!confirmed && retry && t is Target.Named && !Rules.isSend(label) && !Rules.needsConfirm(label, screen.texts) &&
@@ -1086,7 +1096,7 @@ class PhoneControl : AccessibilityService() {
                 }
             }
             if (confirmed) throw ActionFailed("Confirmed target changed. Cancelled. Do not retry.")
-            throw ActionFailed("The button changed. Inspect it again.")
+            throw NotSent("The button changed. Inspect it again.")
         }
 
         val target = e?.node?.let { (ScreenText.presses(NodeItem(it), long) as NodeItem?)?.node }
@@ -1095,7 +1105,7 @@ class PhoneControl : AccessibilityService() {
         val baseline = lastChange
         beforeTouch()
         // The user can have been faster. Another press would turn it on again, so this is the last look before it.
-        if (off && under?.node?.let(::stillOn) != true) throw ActionFailed("The button changed. Inspect it again.")
+        if (off && under?.node?.let(::stillOn) != true) throw NotSent("The button changed. Inspect it again.")
         if (target?.performAction(action) != true) {
             if (confirmed && target != null) throw ActionFailed("Confirmed action failed. Do not retry.")
             if (confirmed && !sameConfirmedWindow(window, rootInActiveWindow?.windowId)) {
@@ -1116,9 +1126,8 @@ class PhoneControl : AccessibilityService() {
     private fun refound(old: Element, now: Snapshot): Element? {
         val title = Titles.key(Titles.of(old.title))
         val alike = now.elements.filter { title.isNotEmpty() && Titles.key(Titles.of(it.title)) == title }
-        return now.elements.find { it.id == old.id } ?: alike.singleOrNull { it.node == old.node } ?: alike.singleOrNull {
-            it.node.windowId == old.node.windowId && it.on == old.on && it.control == old.control && it.node.isClickable == old.node.isClickable
-        }
+        return now.elements.find { it.id == old.id } ?: alike.singleOrNull { it.node == old.node } ?:
+            RebuiltRow.same(old, now.elements) { RebuiltRow.Look(it.title, it.on, it.control, it.node.isClickable, it.node.windowId, it.names) }
     }
 
     /** Asks the app itself for the state of the switch in [row]. What Android remembers of it can be a tenth of a second old. */
@@ -1129,20 +1138,22 @@ class PhoneControl : AccessibilityService() {
         return switch.node.refresh() && switch.checked
     }
 
-    private fun validPress(item: Element, window: Int?, x: Int, y: Int, confirmed: Boolean): Boolean {
+    private fun validPress(item: Element, window: Int?, x: Int, y: Int, confirmed: Boolean) = checkPress(item, window, x, y, confirmed) == PressCheck.VALID
+
+    private fun checkPress(item: Element, window: Int?, x: Int, y: Int, confirmed: Boolean): PressCheck {
         val node = item.node
         val active = if (confirmed) rootInActiveWindow?.windowId else window
         val refreshed = node.refresh()
         val bounds = if (refreshed) Rect().also(node::getBoundsInScreen) else null
         val reason = when {
-            !refreshed -> "refresh"
-            window != node.windowId || (confirmed && !sameConfirmedWindow(window, active)) -> "window"
-            !node.isVisibleToUser -> "hidden"
-            !node.isEnabled -> "disabled"
-            bounds?.contains(x, y) != true -> "moved"
-            confirmed && bounds != item.box -> "resized"
-            !item.same(screenSize().second, strict = confirmed) -> "changed"
-            else -> "valid"
+            !refreshed -> PressCheck.REBUILT
+            window != node.windowId || (confirmed && !sameConfirmedWindow(window, active)) -> PressCheck.WINDOW
+            !node.isVisibleToUser -> PressCheck.HIDDEN
+            !node.isEnabled -> PressCheck.DISABLED
+            bounds?.contains(x, y) != true -> PressCheck.MOVED
+            confirmed && bounds != item.box -> PressCheck.RESIZED
+            !item.same(screenSize().second, strict = confirmed) -> PressCheck.CHANGED
+            else -> PressCheck.VALID
         }
         // Diagnostic metadata only for the inert test application.
         if (BuildConfig.DEBUG && Build.HARDWARE == "ranchu" && confirmed &&
@@ -1150,7 +1161,7 @@ class PhoneControl : AccessibilityService() {
             android.util.Log.d("JusvoqFixture", "window=$window current=${node.windowId} active=$active before=${item.box} " +
                 "after=$bounds refreshed=$refreshed result=$reason")
         }
-        return reason == "valid"
+        return reason
     }
 
     /** The gate, and then proof that the same app is still in front. True when the user explicitly confirmed. */
@@ -1158,7 +1169,7 @@ class PhoneControl : AccessibilityService() {
         val confirmed = gate(what, names, screen, x, y, confirmRisky)
         currentCoroutineContext().ensureActive()
         if (!Call.active || privateScreen() || (rootInActiveWindow?.packageName?.toString().orEmpty() != screen.app && reader.read().app != screen.app)) {
-            throw ActionFailed("The screen changed. Inspect it again.")
+            throw NotSent("The screen changed. Inspect it again.")
         }
         return confirmed
     }
@@ -1278,10 +1289,10 @@ class PhoneControl : AccessibilityService() {
         val names = if (slider) e.names else e.names + listOf(action.label, c.text)
         val confirmed = approve(said, names, screen, x, y, confirmRisky)
         if (!validPress(e, node.windowId, x, y, confirmed)) {
-            throw ActionFailed(if (confirmed) "Confirmed target changed. Cancelled. Do not retry." else "The element changed. Inspect it again.")
+            throw if (confirmed) ActionFailed("Confirmed target changed. Cancelled. Do not retry.") else NotSent("The element changed. Inspect it again.")
         }
         // The check above refreshed the element. What it offers now must still be what was approved.
-        if (actionFor(c, node) != action) throw ActionFailed("The element's actions changed. Inspect it again.")
+        if (actionFor(c, node) != action) throw if (confirmed) ActionFailed("The element's actions changed. Inspect it again.") else NotSent("The element's actions changed. Inspect it again.")
         val range = node.rangeInfo
         val from = range?.current
         val args = if (range == null || !slider) null else Bundle().apply {

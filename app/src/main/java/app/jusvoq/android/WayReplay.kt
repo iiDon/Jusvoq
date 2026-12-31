@@ -91,6 +91,11 @@ internal object WayReplay {
                 phone.press(part)
             } catch (e: ActionFailed) {
                 stopped(e, phone)
+                if (e is NotSent) {
+                    left.pressed--
+                    left.proved = true
+                    throw left.over("The next control changed right before its press, so it was not pressed. Look at the screen. If it is still needed, you may press it.")
+                }
                 throw left.over("The press was interrupted.")
             }
             val beside = s.beside(step.bar)

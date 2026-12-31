@@ -329,8 +329,9 @@ A sleep is replaced only where an event or a cheap read says the same thing soon
 | App content after a launch | 100 ms | next change, at most 100 ms | The prompt windows still count from the content that was seen. |
 | Text field, search results, screen for the model | 100, 150, 120 ms | next change, at most the same | Same limits. |
 | Second try when a row's summary loaded | 160 ms | until the page holds still, at most 160 ms | Every check runs again. |
+| Row that the page built anew between the look and the press | none, left to the model | until the page holds still, at most 160 ms, only then | Nothing was sent, so the only row with the same title, state and kind is checked from the start and pressed once. Android 11's Wi-Fi panel does this. |
 
-Not shortened: the 50 ms after the call island stops taking touches and the 250 ms before a further Back, because no event says when Android applied them, and the prompt guards. A press without a visible result is never repeated: a slow one looks the same, and a second press could undo a switch or open a page twice.
+Not shortened: the 50 ms after the call island stops taking touches and the 250 ms before a further Back, because no event says when Android applied them, and the prompt guards. A press without a visible result is never repeated: a slow one looks the same, and a second press could undo a switch or open a page twice. Only when the last check stopped a press before it was sent does the model hear that nothing was pressed and that it may do it.
 
 Bluetooth passes two pages on Android's own Settings. The first one is opened with `FLAG_ACTIVITY_NO_HISTORY`, so it is gone once the next page is open and one Back less leads to the user's app.
 
