@@ -4,6 +4,8 @@ package app.jusvoq.android
 internal interface ReplayPhone {
     fun now(): Long
     suspend fun sleep(ms: Long)
+    /** Until something changed since the last look, at most [ms]. */
+    suspend fun change(ms: Long) = sleep(ms)
     /** Waits while the user is still talking. Throws when they corrected or stopped the request, or the phone was locked. */
     suspend fun ready()
     /** An `open` or `settings` line. */
@@ -121,14 +123,19 @@ internal object WayReplay {
         val end = phone.now() + PAGE_MS
         var since = phone.now()
         var last: Found = None
+        var held = phone.now()
         var before: Any? = null
+        // After a press the page is the only proof, and a switch can jump and fall back.
+        val hold = if (left.proved) 0 else Ways.HOLD_MS
         while (true) {
             val s = phone.look()
             val here = WayTrail.proof(s) == page
             val found = if (here) find(s) else None
             val shown = Triple(s.app, s.page, s.parts.map { it.title to it.on })
             if (here && !wants && (!calm || shown == before)) return found to s
-            if (found is One && (last as? One)?.part.let { it?.id == found.part.id && it.on == found.part.on }) return found to s
+            val same = found is One && (last as? One)?.part.let { it?.id == found.part.id && it.on == found.part.on }
+            if (!same) held = phone.now()
+            else if (phone.now() - held >= hold) return found to s
             last = found
             if (shown != before) since = phone.now()
             before = shown
@@ -143,7 +150,7 @@ internal object WayReplay {
                     else -> "The next control is not on this page."
                 })
             }
-            phone.sleep(LOOK_MS)
+            if (found == None) phone.change(LOOK_MS) else phone.sleep(LOOK_MS)
         }
     }
 

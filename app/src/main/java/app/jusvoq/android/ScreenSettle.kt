@@ -4,6 +4,43 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 
+/**
+ * What the active window showed at one moment, without its words. [parts]: a number for each named or usable element, in order.
+ * [controls]: which of them can be pressed, typed into or scrolled.
+ */
+internal class Print(val window: Int, val parts: List<Int>, val controls: Set<Int> = emptySet()) {
+    val hash get() = window * 31 + parts.hashCode()
+}
+
+/**
+ * How long the screen has held still. A page can have something that never does, such as the time of a video or moving words. After its
+ * first change such a part no longer counts, but only a few of them on a page that is mostly still, and never a control: a list that moves or loads is not still.
+ */
+internal class Motion {
+    private var last: Print? = null
+    private var since = 0L
+    private val moving = HashSet<Int>()
+
+    /** Milliseconds of stillness up to [at], or -1 while the screen is unreadable. */
+    fun add(now: Print?, at: Long): Long {
+        val before = last
+        last = now
+        if (now == null || before == null || now.window != before.window || now.parts.size != before.parts.size || now.controls != before.controls) {
+            moving.clear()
+            since = at
+            return if (now == null) -1 else 0
+        }
+        val changed = now.parts.indices.filter { now.parts[it] != before.parts[it] }
+        val calm = changed.all { it in moving }
+        moving += changed.filter { it !in now.controls }
+        if (moving.size > FEW || moving.size * 2 > now.parts.size) moving.clear()
+        if (!calm) since = at
+        return at - since
+    }
+
+    private companion object { const val FEW = 3 }
+}
+
 /** All timestamps use Android uptime. A positive result is the time until the next check. */
 internal object ScreenSettle {
     fun nextDelay(
@@ -44,22 +81,59 @@ internal object ScreenSettle {
         return false
     }
 
+    private const val SHORTEST = 40L
+    private const val STEP = 20L
+
+    /**
+     * Instead of a fixed sleep between two looks: ends when something on the screen reports a change after [seen], and at the
+     * latest after [max]. Take [seen] before the look, so a change during it counts. A busy page is not read without a pause.
+     */
+    suspend fun change(now: () -> Long, latest: () -> Long, seen: Long, max: Long) {
+        val end = now() + max
+        delay(minOf(SHORTEST, max))
+        while (now() < end && latest() <= seen) delay(minOf(STEP, end - now()))
+    }
+
+    private const val CALM = 150L
+    private const val HELD = 100L
+    private const val LOOK = 50L
+    const val READY = 600L
+
+    /**
+     * Right before a press. Android accepts one on a page that is just changing, and it can be lost. Costs nothing when nothing
+     * changed for [CALM] ms and the window has the focus. Otherwise it waits until [print] held still for [HELD] ms, at most [max].
+     * It only waits: whether the target is still the right one is checked afterwards. True when it had to wait.
+     */
+    suspend fun ready(now: () -> Long, latest: () -> Long, focused: () -> Boolean, max: Long = READY, print: () -> Print?): Boolean {
+        val end = now() + max
+        val motion = Motion()
+        var waited = false
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            val front = focused()
+            if (front && now() - latest() >= CALM) return waited
+            val still = motion.add(print(), now())
+            if (front && still >= HELD || now() >= end) return waited
+            delay(minOf(LOOK, end - now()))
+            waited = true
+        }
+    }
+
     private const val TREE_FROM = 400L
     private const val POLL = 75L
     private const val STILL = 150L
 
     /**
      * Waits until the screen is quiet. An app that keeps sending events (a video, a spinner) is never quiet, so after
-     * [TREE_FROM] ms the wait also ends once [print], the elements' fingerprint, has held still. A quiet screen has
+     * [TREE_FROM] ms the wait also ends once [print] has held still, see [Motion]. A quiet screen has
      * normally returned by then and pays nothing for it. Nothing extends the wait past [max].
      */
     suspend fun await(
         now: () -> Long, latest: () -> Long, baseline: Long, contentReady: Boolean, quiet: Long, max: Long,
-        print: (suspend () -> Int?)? = null,
+        print: (suspend () -> Print?)? = null,
     ) {
         val start = now()
-        var last: Int? = null
-        var since = start
+        val motion = Motion()
         while (true) {
             currentCoroutineContext().ensureActive()
             val remaining = nextDelay(start, now(), baseline, latest(), contentReady, quiet, max)
@@ -71,11 +145,7 @@ internal object ScreenSettle {
                 continue
             }
             val asked = now()
-            val seen = print()
-            if (seen == null || seen != last) {
-                last = seen
-                since = asked
-            } else if (asked - since >= STILL) return
+            if (motion.add(print(), asked) >= STILL) return
             delay(minOf(POLL, (max - (now() - start)).coerceAtLeast(0)))
         }
     }

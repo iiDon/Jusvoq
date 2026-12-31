@@ -12,7 +12,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -252,10 +251,11 @@ internal class Agent(
         val end = SystemClock.uptimeMillis() + if (afterNavigation) 2400L else 480L
         while (true) {
             if (afterNavigation && (!Call.active || Call.access !== access)) throw ActionFailed("Session ended")
+            val seen = c.changedAt
             val s = c.reader.read(keep = true, afterNavigation = afterNavigation)
             val remaining = end - SystemClock.uptimeMillis()
             if (s.readyForResponse(afterNavigation) || remaining <= 0) return s.describe()
-            delay(minOf(120L, remaining))
+            c.awaitChange(seen, minOf(120L, remaining))
         }
     }
 
