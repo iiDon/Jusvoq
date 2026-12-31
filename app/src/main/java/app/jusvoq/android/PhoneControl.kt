@@ -174,11 +174,23 @@ class PhoneControl : AccessibilityService() {
         return rootInActiveWindow?.takeIf { it.packageName == app }?.let(::shows) == true
     }
 
+    private val ownWindows = HashSet<Int>()
+
+    /** Our pointer and captions are no change of the page. Events about windows name no app, so those are told apart by their window. */
+    private fun ours(event: AccessibilityEvent): Boolean {
+        if (event.packageName == packageName) return true
+        if (event.eventType != AccessibilityEvent.TYPE_WINDOWS_CHANGED) return false
+        if (event.windowId in ownWindows) return true
+        val mine = windows.any { it.id == event.windowId && it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY }
+        if (mine) ownWindows += event.windowId
+        return mine
+    }
+
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
         if (BuildConfig.DEBUG) StepTrace.screenEvent()
         if (quietWindows) return
         epochs.onWindowEvent(event.eventType, event.packageName?.toString(), Call.access.restrictedPackage)
-        if (event.packageName != packageName) lastChange = SystemClock.uptimeMillis()
+        if (!ours(event)) lastChange = SystemClock.uptimeMillis()
         val watch = scrollWatch
         if (watch != null && !watch.moved && event.eventType == AccessibilityEvent.TYPE_VIEW_SCROLLED &&
             NativeActions.moved(watch.direction, event.scrollDeltaX, event.scrollDeltaY) && event.source == watch.node
@@ -219,7 +231,17 @@ class PhoneControl : AccessibilityService() {
         contentReady: Boolean = false,
         watchTree: Boolean = true,
     ) = ScreenSettle.await(SystemClock::uptimeMillis, { lastChange }, baseline, contentReady, quiet, max,
-        if (watchTree) reader::fingerprint else null)
+        if (watchTree) reader::print else null)
+
+    /** Between two looks. [seen]: [lastChange] from before the last one. */
+    internal suspend fun awaitChange(seen: Long, max: Long) = ScreenSettle.change(SystemClock::uptimeMillis, { lastChange }, seen, max)
+    internal val changedAt get() = lastChange
+
+    /** See [ScreenSettle.ready]. A target in another window than the active one, as in split screen, does not get the focus by waiting. */
+    private suspend fun ready(node: AccessibilityNodeInfo?, max: Long = ScreenSettle.READY) = ScreenSettle.ready(SystemClock::uptimeMillis, { lastChange }, {
+        val active = rootInActiveWindow?.windowId
+        node != null && node.windowId != active || windows.any { it.isFocused && it.id == active }
+    }, max, reader::print)
 
     /** Refuses a later step of one model reply when its target may now be something else. */
     internal fun requirePlanned(c: Command, steps: ReplySteps) {
@@ -238,11 +260,13 @@ class PhoneControl : AccessibilityService() {
     /** What the model gets to see. A page that is still opening reads as empty, so give it a moment. */
     suspend fun look(): Snapshot {
         launchWatch.await()
-        repeat(5) {
-            reader.read(keep = true).let { if (it.hidden || it.elements.isNotEmpty()) return it }
-            delay(250)
+        val end = SystemClock.uptimeMillis() + EMPTY_MS
+        while (true) {
+            val seen = lastChange
+            val left = end - SystemClock.uptimeMillis()
+            reader.read(keep = true).let { if (it.hidden || it.elements.isNotEmpty() || left <= 0) return it }
+            awaitChange(seen, minOf(250, left))
         }
-        return reader.read(keep = true)
     }
 
     // A split-screen or recents transition can leave an app visible even if it isn't active.
@@ -633,7 +657,12 @@ class PhoneControl : AccessibilityService() {
         override suspend fun sleep(ms: Long) = delay(ms)
         override suspend fun ready() = readyForStep()
         override suspend fun open(line: String) { perform(Lines.parse(line), confirmRisky) }
-        override suspend fun look() = wayScreen(reader.read().also { seen = it })
+        private var changed = 0L
+        override suspend fun change(ms: Long) = awaitChange(changed, ms)
+        override suspend fun look(): WayScreen {
+            changed = lastChange
+            return wayScreen(reader.read().also { seen = it })
+        }
         override suspend fun press(part: WayScreen.Part) { perform(Command("click", Target.Ref(part.id)), confirmRisky, known(part, seen)) }
         override suspend fun reveal(title: String) { perform(Command("scroll", Target.Named(title), text = "to"), confirmRisky) }
     }
@@ -656,14 +685,21 @@ class PhoneControl : AccessibilityService() {
             // "android" is the system's own chooser, not a page.
             val owner = intent.resolveActivity(packageManager)?.packageName?.takeIf { it != "android" } ?: return null
             // An older page left open there would come up after Back instead of the app the user was in.
-            if (origin != owner) intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK)
+            if (origin != owner) {
+                intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK)
+                if (page.passing) intent.addFlags(Intent.FLAG_ACTIVITY_NO_HISTORY)
+            }
             pulse()
             try { startActivity(intent) } catch (_: RuntimeException) { return null }
             this.page = owner
             return owner
         }
 
+        private var changed = 0L
+        override suspend fun change(ms: Long) = awaitChange(changed, ms)
+
         override suspend fun look(): WayScreen {
+            changed = lastChange
             return wayScreen(reader.read().also { seen = it })
         }
 
@@ -725,6 +761,7 @@ class PhoneControl : AccessibilityService() {
         var firstContent: Long? = null
         while (SystemClock.uptimeMillis() < end) {
             if (benchmark) android.util.Log.d("JusvoqLaunch", "probe ${SystemClock.elapsedRealtimeNanos()}")
+            val seen = lastChange
             val root = rootInActiveWindow
             if (isController(root?.packageName)) break
             if (root?.packageName == target && root.childCount > 0) {
@@ -735,7 +772,7 @@ class PhoneControl : AccessibilityService() {
                     break
                 }
             }
-            delay(100)
+            awaitChange(seen, 100)
         }
         // If a controller appears before app content, preserve its full verification window.
         val window = if (watch && firstContent != null) LaunchWindow(SystemClock.uptimeMillis(), firstContent) else null
@@ -908,11 +945,12 @@ class PhoneControl : AccessibilityService() {
     private suspend fun shows(app: String, words: String): Boolean {
         val end = SystemClock.uptimeMillis() + RESULTS_MS
         while (true) {
+            val seen = lastChange
             val page = reader.read().elements.filter { it.node.packageName == app }.joinToString("\n") { it.label }
             if (AppLinks.shows(words, page)) return true
             if (isController(rootInActiveWindow?.packageName)) throw PromptStop(PROMPT_PENDING)
             if (SystemClock.uptimeMillis() >= end || rootInActiveWindow?.packageName != app) return false
-            delay(150)
+            awaitChange(seen, 150)
         }
     }
 
@@ -973,6 +1011,7 @@ class PhoneControl : AccessibilityService() {
         val start = SystemClock.uptimeMillis()
         while (true) {
             val late = SystemClock.uptimeMillis() - start > EXACT_MS
+            val seen = lastChange
             val screen = reader.read()
             val called = screen.elements.map { it.called }
             val i = ScreenText.meant(target, called, late)
@@ -983,15 +1022,26 @@ class PhoneControl : AccessibilityService() {
                 if (similar.isNotEmpty()) throw ActionFailed(Titles.none(target, similar))
             }
             if (SystemClock.uptimeMillis() - start > 3000) throw ActionFailed("\"$target\" is not on screen")
-            delay(150)
+            awaitChange(seen, 150)
         }
     }
 
-    /** [known]: the element and the screen it was just found on, so it needs no second search. */
+    /**
+     * [known]: the element and the screen it was just found on, so it needs no second search. Such a caller looks for the result
+     * itself, so the press does not wait for a quiet screen first, except while a permission prompt is still possible.
+     */
     private suspend fun press(t: Target, confirmRisky: Boolean, long: Boolean, retry: Boolean = true, known: Pair<Element, Snapshot>? = null): String {
-        val found = known ?: if (t is Target.Named) named(t.text) else null
-        val e = found?.first ?: resolve(t)
-        val p = if (e != null) Place(e.box, e.node) else place(t)
+        var found = known ?: if (t is Target.Named) named(t.text) else null
+        var e = found?.first ?: resolve(t)
+        fun spot() = if (e != null) Place(e!!.box, e!!.node) else null
+        var p = spot() ?: place(t)
+        overlay.point(p.x.toInt(), p.y.toInt())
+        // Every check below must see the page as it is after the wait, never the one before it.
+        if (ready(e?.node)) {
+            found = found?.let { (old, _) -> reader.read().let { now -> refound(old, now)?.to(now) } ?: throw ActionFailed("The button changed. Inspect it again.") }
+            e = found?.first ?: resolve(t)
+            p = spot() ?: place(t)
+        }
         val x = p.x.toInt()
         val y = p.y.toInt()
         // Before reading and checking the screen: the user sees at once what is about to be pressed, and the
@@ -1011,7 +1061,7 @@ class PhoneControl : AccessibilityService() {
             // name once more, in the same window, and repeat every safety check.
             if (!confirmed && retry && t is Target.Named && !Rules.isSend(label) && !Rules.needsConfirm(label, screen.texts) &&
                 Rules.norm(label.substringBefore(" · ")) == Rules.norm(t.text)) {
-                delay(160)
+                ready(under.node, max = 160)
                 val fresh = reader.read(keep = true)
                 val item = fresh.elements.singleOrNull {
                     it.node.windowId == under.node.windowId && it.node.isClickable && it.node.isEnabled &&
@@ -1039,8 +1089,22 @@ class PhoneControl : AccessibilityService() {
             }
             gesture(x, y, x, y, if (long) 650 else 60)
         }
+        val done = if (title.isEmpty()) "pressed" else "pressed \"${title.take(60)}\""
+        if (known != null && touchCheck == null) return done
         settle(baseline = baseline)
-        return PressReceipt.of(if (title.isEmpty()) "pressed" else "pressed \"${title.take(60)}\"", before, reader.fingerprint())
+        return PressReceipt.of(done, before, reader.fingerprint())
+    }
+
+    /**
+     * The same element on a newer screen. Its summary may have loaded meanwhile, its title may not differ. A page that settles can build
+     * all of its rows anew, as Android 11's Wi-Fi panel does. Then it is the only one there with the same title, kind and state.
+     */
+    private fun refound(old: Element, now: Snapshot): Element? {
+        val title = Titles.key(Titles.of(old.title))
+        val alike = now.elements.filter { title.isNotEmpty() && Titles.key(Titles.of(it.title)) == title }
+        return now.elements.find { it.id == old.id } ?: alike.singleOrNull { it.node == old.node } ?: alike.singleOrNull {
+            it.node.windowId == old.node.windowId && it.on == old.on && it.control == old.control && it.node.isClickable == old.node.isClickable
+        }
     }
 
     private fun validPress(item: Element, window: Int?, x: Int, y: Int, confirmed: Boolean): Boolean {
@@ -1115,9 +1179,11 @@ class PhoneControl : AccessibilityService() {
 
     /** A search page can take a moment to open its field. */
     private suspend fun focusedField(): AccessibilityNodeInfo? {
-        repeat(15) {
+        val end = SystemClock.uptimeMillis() + 1_500
+        while (SystemClock.uptimeMillis() < end) {
+            val seen = lastChange
             findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.takeIf { it.isEditable }?.let { return it }
-            delay(100)
+            awaitChange(seen, 100)
         }
         return reader.read().elements.singleOrNull { it.node.isEditable }?.node
     }
@@ -1174,7 +1240,7 @@ class PhoneControl : AccessibilityService() {
 
     /** The app's own list of actions decides, so the name and the element are both checked like a press. */
     private suspend fun own(c: Command, confirmRisky: Boolean, known: Pair<Element, Snapshot>? = null): String {
-        val (e, screen) = known ?: target(c)
+        val (e, screen) = known ?: target(c).let { if (ready(it.first.node)) target(c) else it }
         val node = e.node
         val full = e.title
         val name = full.take(60)
@@ -1541,6 +1607,8 @@ class PhoneControl : AccessibilityService() {
         /** Shapes that mark an element, as opposed to free drawing. */
         private val POINTING = setOf("box", "ellipse", "circle", "arrow", "step", "label")
         private const val SLIDE_MS = 260L
+        /** How long a page that reads as empty may take to show something. */
+        private const val EMPTY_MS = 1_250L
         /** How long an exact name may take to appear before a similar one is reported. */
         private const val EXACT_MS = 1_500L
         // Lists report a movement about every 100 ms, so a shorter silence already means that they stopped.

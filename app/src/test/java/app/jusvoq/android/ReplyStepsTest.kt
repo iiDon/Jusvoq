@@ -175,7 +175,7 @@ class ReplyStepsTest {
         time.run(1000)
         var end = -1L
         CoroutineScope(SupervisorJob() + time).launch {
-            ScreenSettle.await({ time.now }, { latest(time.now) }, 900, false, 250, 1800, tree?.let { read -> { read(time.now) } })
+            ScreenSettle.await({ time.now }, { latest(time.now) }, 900, false, 250, 1800, tree?.let { read -> { read(time.now)?.let { Print(1, listOf(it)) } } })
             end = time.now
         }
         time.run()

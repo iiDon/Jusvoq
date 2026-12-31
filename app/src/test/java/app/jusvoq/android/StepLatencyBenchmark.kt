@@ -65,7 +65,7 @@ class StepLatencyBenchmark {
             delay(TAP)
             ran += time.now
             actedAt = time.now
-            ScreenSettle.await({ time.now }, ::latest, time.now - 1, false, 250, 1800) { delay(PRINT); ran.size }
+            ScreenSettle.await({ time.now }, ::latest, time.now - 1, false, 250, 1800) { delay(PRINT); Print(1, listOf(ran.size)) }
         }
         override suspend fun run(call: ToolCall): JSONObject {
             val steps = currentCoroutineContext()[ReplySteps]

@@ -1,6 +1,7 @@
 package app.jusvoq.android
 
 import app.jusvoq.android.WayScreen.Part
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
@@ -193,6 +194,72 @@ class WaysTest {
         assertTrue(fails(older, true, Way.AIRPLANE, sdk = 36).startsWith(HandedOver.START))
     }
 
+    // ---- how long it takes ----
+
+    /** Android 17's way to Bluetooth. A page needs [LOAD] ms, slides for as long again and reports changes meanwhile. */
+    private inner class Slow(val time: VirtualTime, val settles: Boolean, val real: Boolean = true) : WayPhone {
+        val pages = listOf("Connected devices" to "Connection preferences", "Connection preferences" to "Bluetooth", "Bluetooth" to "Use Bluetooth")
+        var on = false
+        var at = -1
+        var since = 0L
+        val pressed = mutableListOf<String>()
+        var lied = 0
+        private fun go() { since = time.now }
+        private fun shown() = if (time.now - since >= LOAD) at else at - 1
+        private val changed get() = minOf(time.now, since + 2 * LOAD)
+        override fun now() = time.now
+        override suspend fun sleep(ms: Long) = kotlinx.coroutines.delay(ms)
+        override suspend fun ready() {}
+        override suspend fun open(page: WayPage): String { assertTrue(page.passing); at = 0; go(); return settings }
+        override suspend fun look(): WayScreen {
+            sleep(10)
+            val i = shown()
+            if (i < 0) return WayScreen("com.user", listOf(Part(9, "x")))
+            val row = Part(i, pages[i].second, if (i == 2) on else null)
+            return WayScreen(settings, listOf(row), listOf(pages[i].first))
+        }
+        override fun state(way: Way) = on.takeIf { real }
+        override fun light(): Int? = null
+        override suspend fun press(part: Part) {
+            pressed += part.title
+            if (part.on == null) { at++; go() } else { on = true; if (lied > 0) { val until = time.now + 100; time.later(100) { on = false; lied = 0; assertTrue(time.now >= until) } }; since = time.now - LOAD }
+            if (settles) ScreenSettle.await({ time.now }, { changed }, time.now - 1, contentReady = false, quiet = 250, max = 1_800)
+        }
+        override suspend fun set(part: Part, percent: Int) = error("none")
+        override suspend fun more() = false
+        override suspend fun back(times: Int) = true
+    }
+
+    private fun slow(settles: Boolean, real: Boolean = true, lied: Int = 0): Triple<Long, String?, Slow> {
+        val time = VirtualTime()
+        val phone = Slow(time, settles, real).also { it.lied = lied }
+        var said: String? = null
+        var end = 0L
+        kotlinx.coroutines.CoroutineScope(time).launch {
+            said = try { Ways.turn(Way.BLUETOOTH, true, "", 37, phone) } catch (e: ActionFailed) { e.message }
+            end = time.now
+        }
+        time.run()
+        return Triple(end, said, phone)
+    }
+
+    @Test fun threePressesDoNotWaitForAQuietScreenEach() {
+        val (before, _, _) = slow(settles = true)
+        val (after, said, phone) = slow(settles = false)
+        println("Bluetooth until the proof, simulated: $before -> $after ms")
+        assertEquals("bluetooth is on", said)
+        assertEquals("each once", listOf("Connection preferences", "Bluetooth", "Use Bluetooth"), phone.pressed)
+        assertTrue("$before $after", before - after >= 900)
+    }
+
+    @Test fun withoutAndroidsOwnStateTheSwitchMustStayOn() {
+        val (_, said, _) = slow(settles = false, real = false)
+        assertEquals("bluetooth is on", said)
+        val (_, fell, phone) = slow(settles = false, real = false, lied = 1)
+        assertEquals("a switch that falls back is no success", Ways.KEPT, fell)
+        assertEquals(3, phone.pressed.size)
+    }
+
     // ---- pages without a plain switch ----
 
     @Test fun twoButtonsThatTakeTurnsWorkLikeASwitch() {
@@ -313,6 +380,8 @@ class WaysTest {
         assertEquals(DeviceActions.RINGER_KEPT, assertThrows(ActionFailed::class.java) { ask("ring", Ring("silent", allowed = true, works = false)) }.message)
         assertTrue("Do Not Disturb access" in LocalReply.failed("switch ringer silent", "switch ringer silent: ${DeviceActions.RINGER_ACCESS}", true)!!)
     }
+
+    private companion object { const val LOAD = 200L }
 
     // ---- the general press ----
 

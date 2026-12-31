@@ -364,6 +364,16 @@ class OwnWaysTest {
         differs("no proof that it worked", 1) { ignores = true }
     }
 
+    @Test fun aSwitchThatFallsBackIsNoSuccess() {
+        val rig = taught()
+        var fell = false
+        rig.onLook = { if (rig.pressed.size == 2 && !fell) { fell = true; rig.time.later(150) { rig.pages["settings"] = pages().getValue("settings") } } }
+        rig.ask(ASK)
+        assertEquals("pressed once and left to the model", listOf("Secret settings", "Secret night"), rig.pressed)
+        assertTrue("no proof that it worked" in rig.requests.single())
+        assertEquals(listOf("from the model"), rig.said)
+    }
+
     @Test fun aSwitchThatIsAlreadyRightIsNotPressed() {
         val rig = taught()
         rig.pages["settings"] = Page("Secret options", listOf(Part(5, "Secret night", on = true)))

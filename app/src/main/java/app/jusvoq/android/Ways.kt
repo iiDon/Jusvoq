@@ -4,7 +4,9 @@ import android.annotation.SuppressLint
 import android.provider.Settings
 
 /** One documented page. [since]: the first Android version that has it. */
-internal class WayPage(val action: String, val since: Int = 30, val forApp: Boolean = false)
+internal class WayPage(val action: String, val since: Int = 30, val forApp: Boolean = false,
+    /** It only leads to the next page, so it need not stay behind it. That saves one Back at the end. */
+    val passing: Boolean = false)
 
 /**
  * A row that leads to the switch, on a page with one of the names in [page]. Both are exact titles. The next page must have
@@ -36,7 +38,7 @@ internal enum class Way(
     WIFI("Wi-Fi", "الواي فاي", listOf(WayPage(Settings.Panel.ACTION_WIFI), WayPage(Settings.ACTION_WIFI_SETTINGS)),
         "Wi-Fi|Use Wi-Fi|استخدام Wi-Fi", "WLAN|Use WLAN|واي فاي|الواي فاي|شبكة Wi-Fi", hiddenOn = "Internet|الإنترنت"),
     // https://developer.android.com/reference/android/provider/Settings#ACTION_BLUETOOTH_SETTINGS
-    BLUETOOTH("Bluetooth", "البلوتوث", listOf(WayPage(Settings.ACTION_BLUETOOTH_SETTINGS)),
+    BLUETOOTH("Bluetooth", "البلوتوث", listOf(WayPage(Settings.ACTION_BLUETOOTH_SETTINGS, passing = true)),
         "Bluetooth|Use Bluetooth|بلوتوث|استخدام البلوتوث", "البلوتوث",
         // Android's own page lists the devices. Makers with the switch on that page never get here.
         doors = listOf(WayDoor("Connected devices|الأجهزة المتّصلة", "Connection preferences|إعدادات الاتصال المفضّلة"),
@@ -104,6 +106,8 @@ internal class WayScreen(val app: String, val parts: List<Part>, words: List<Str
 internal interface WayPhone {
     fun now(): Long
     suspend fun sleep(ms: Long)
+    /** Until something changed since the last look, at most [ms]. */
+    suspend fun change(ms: Long) = sleep(ms)
     /** Waits while the user is still talking. Throws when they corrected or stopped the request, or the phone was locked. */
     suspend fun ready()
     /** Requests the page and returns the app that shows it. Null when this phone has no such page, and then nothing happened. */
@@ -135,6 +139,10 @@ internal object Ways {
     fun keys(titles: String) = titles.split('|').filter { it.isNotEmpty() }.map(::title).toSet()
 
     private const val LOOK_MS = 120L
+    /** Between two looks at the state after the press. */
+    private const val CHECK_MS = 60L
+    /** A switch can jump and fall back. Where only the page tells, it must stay this long. */
+    const val HOLD_MS = 250L
     private const val AGAIN_MS = 600L
     /** A page that shows something and no longer changes will not show the switch either. */
     private const val STILL_MS = 1_000L
@@ -275,7 +283,8 @@ internal object Ways {
                     else -> NO_SWITCH
                 } + " $done")
             }
-            phone.sleep(LOOK_MS)
+            // The first sign may come any moment. The second look must be a while after the first.
+            if (found == None) phone.change(LOOK_MS) else phone.sleep(LOOK_MS)
         }
     }
 
@@ -321,7 +330,7 @@ internal object Ways {
             // A question instead of a change will not go away by waiting.
             asked = if (phone.look().asks(front, find)) asked ?: phone.now() else null
             if (phone.now() >= end || asked != null && phone.now() - asked >= STILL_MS) break
-            phone.sleep(LOOK_MS)
+            phone.sleep(CHECK_MS)
         }
         val asks = asked != null
         if (!failed && !asks) throw ActionFailed(KEPT)
@@ -374,9 +383,14 @@ internal object Ways {
             ?: throw HandedOver("Opened the page for $what. It changed before the press. ${if (depth == 0) UNTOUCHED else ON_THE_WAY}")
         val now = found as One
         refuse(now.press, s, what)
+        var held: Long? = null
         once(what, front, phone, find, { phone.press(now.press) }) {
             val real = phone.state(way)
-            val done = if (real != null) real == on else phone.look().let { it.app == front && (find(it) as? One)?.on == on }
+            val done = if (real != null) real == on else {
+                val shows = phone.look().let { it.app == front && (find(it) as? One)?.on == on }
+                held = if (shows) held ?: phone.now() else null
+                held?.let { phone.now() - it >= HOLD_MS } == true
+            }
             Unit.takeIf { done }
         }
         // It is done. Android may still explain what that means, and the user should read it.

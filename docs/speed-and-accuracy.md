@@ -312,3 +312,24 @@ When a page really is slow, the step now takes as long as the page. With the emu
 - [#75](https://github.com/iiDon/Jusvoq/issues/75) Repeat the visible delay on a real phone with **Speed of the last request**, check that real pauses in Arabic are not cut off, and measure cold starts separately.
 - [#6](https://github.com/iiDon/Jusvoq/issues/6) Replay equivalent Arabic and English goals with identical starting screens for each model. Include an explicit request, a correction, a duplicate label, a missing target and an interruption. Score the final state, unnecessary tool calls and unwanted actions separately.
 - [#10](https://github.com/iiDon/Jusvoq/issues/10) Compare adapters using the same scenarios. Record provider, model and transport. Keep untested combinations explicit. Store aggregate timings only, with no screen contents, audio, credentials or contact names.
+
+## Waits inside one step
+
+A sleep is replaced only where an event or a cheap read says the same thing sooner. The upper limits did not change. These values come from the code and from tests with a virtual clock, not from a phone.
+
+| Wait | Before | After | Why it is safe |
+| --- | --- | --- | --- |
+| Press of a shipped or learned way, before its runner looks | 250 to 1800 ms quiet screen | none | The runner itself waits for the next page or the new state. It stays while a permission prompt is still possible. |
+| Proof of a switch that only the page shows | one look after the quiet screen | the new state for 250 ms | A switch that jumps and falls back is no success. |
+| State after the press | every 120 ms | every 60 ms | Still Android's own state. |
+| Page with a constantly moving part | up to 1800 ms | about 625 ms | At most three moving texts on a page that is mostly still. A control that moves, a list or a loading page still waits. |
+| Before a press | none | 0 ms when nothing changed for 150 ms and the window has the focus, else until the page held still for 100 ms, at most 600 ms | It adds time only on a page that is changing. After a wait the target is looked up and checked again. |
+| Empty page, `look()` | 250 ms, five times | next change, at most 250 ms, 1250 ms in all | Same limit. |
+| Name not there yet, `named()` | 150 ms | next change, at most 150 ms | Same limits for the exact and the similar name. |
+| App content after a launch | 100 ms | next change, at most 100 ms | The prompt windows still count from the content that was seen. |
+| Text field, search results, screen for the model | 100, 150, 120 ms | next change, at most the same | Same limits. |
+| Second try when a row's summary loaded | 160 ms | the wait before a press, at most 160 ms | Every check runs again. |
+
+Not shortened: the 50 ms after the call island stops taking touches and the 250 ms before a further Back, because no event says when Android applied them, and the prompt guards. A lost press is never repeated: a slow one looks the same, and a second press could undo a switch or open a page twice.
+
+Bluetooth passes two pages on Android's own Settings. The first one is opened with `FLAG_ACTIVITY_NO_HISTORY`, so it is gone once the next page is open and one Back less leads to the user's app.
