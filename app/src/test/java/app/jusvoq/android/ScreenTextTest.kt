@@ -62,6 +62,21 @@ class ScreenTextTest {
     private fun plain(vararg roots: FakeNode) = plain(read(*roots))
     private fun names(row: Listed) = Element.names(row.label, row.name?.title.orEmpty(), row.name?.about.orEmpty(), row.control, "")
 
+    /** Only what takes no press itself needs a tap at its place, and only that waits for the page. */
+    @Test fun aPressGoesToTheElementWhereverItIs() {
+        val label = text("Wi-Fi", 0, 0)
+        val row = node(0, 0, w, 100, label) { clickable = true }
+        assertSame(row, ScreenText.presses(row))
+        assertSame("the words in a row", row, ScreenText.presses(label))
+        assertNull("not for a long press", ScreenText.presses(label, long = true))
+        assertNull("drawn by the app itself", ScreenText.presses(node(0, 0, 100, 100, text("Play", 0, 0)).child(0)))
+        var deep = text("far inside", 0, 0)
+        val inner = deep
+        repeat(6) { deep = node(0, 0, w, 100, deep) }
+        node(0, 0, w, 100, deep) { clickable = true }
+        assertNull("a page around it is another target", ScreenText.presses(inner))
+    }
+
     /** A Settings row with two targets: the text opens a page, the switch changes the setting. [rtl]: the switch is on the left. */
     private fun twoTargets(top: Int, title: String, summary: String, on: Boolean, rtl: Boolean = false, at: Int = 0): FakeNode {
         val x = if (rtl) 200 else 0

@@ -100,9 +100,11 @@ internal object ScreenSettle {
     const val READY = 600L
 
     /**
-     * Right before a press. Android accepts one on a page that is just changing, and it can be lost. Costs nothing when nothing
-     * changed for [CALM] ms and the window has the focus. Otherwise it waits until [print] held still for [HELD] ms, at most [max].
-     * It only waits: whether the target is still the right one is checked afterwards. True when it had to wait.
+     * Before a tap at a place on the screen. Such a tap hits whatever is there when it lands: on a page that moves that can be
+     * something else, and while one window replaces another Android drops it. A press on an element needs none of this, because it goes
+     * to that element wherever it is. Costs nothing when nothing changed for [CALM] ms and the window has the focus. Otherwise it waits
+     * until [print] held still for [HELD] ms, at most [max]. It only waits: whether the target is still the right one is checked
+     * afterwards. True when it had to wait.
      */
     suspend fun ready(now: () -> Long, latest: () -> Long, focused: () -> Boolean, max: Long = READY, print: () -> Print?): Boolean {
         val end = now() + max

@@ -353,6 +353,7 @@ internal object Ways {
             throw e
         } catch (e: ActionFailed) {
             if (e.message.orEmpty().startsWith("the user")) throw e
+            if (e is NotSent) throw HandedOver("Requested the page for $what. A row that leads there changed right before the press. $done")
             throw HandedOver("Requested the page for $what. A row that leads there could not be opened. The setting was not changed.")
         }
         return true
@@ -360,9 +361,11 @@ internal object Ways {
 
     /**
      * The one touch, and then only the state counts: Android can accept a press from an app like this one and ignore it.
-     * [check] gives the proof. Without it nothing is tried again, neither here nor by a model.
+     * [check] gives the proof. Without it nothing is tried again, neither here nor by a model. Only when nothing was sent at all the
+     * model may press it. [done]: what was pressed on the way here.
      */
-    private suspend fun <T : Any> once(what: String, front: String, phone: WayPhone, find: (WayScreen) -> Found, touch: suspend () -> Unit, check: suspend () -> T?): T {
+    private suspend fun <T : Any> once(what: String, front: String, phone: WayPhone, done: String, find: (WayScreen) -> Found, touch: suspend () -> Unit, check: suspend () -> T?): T {
+        var sent = true
         val failed = try {
             touch()
             false
@@ -370,9 +373,11 @@ internal object Ways {
             throw e
         } catch (e: ActionFailed) {
             if (e.message.orEmpty().startsWith("the user")) throw e
+            sent = e !is NotSent
             true
         }
-        val end = phone.now() + CHANGE_MS
+        // Without a press only the user can have changed it meanwhile.
+        val end = phone.now() + if (sent) CHANGE_MS else AGAIN_MS
         var asked: Long? = null
         while (true) {
             check()?.let { return it }
@@ -383,6 +388,8 @@ internal object Ways {
         }
         val asks = asked != null
         if (!failed && !asks) throw ActionFailed(KEPT)
+        if (!sent) throw HandedOver("Opened the page for $what. Its control changed right before the press. $done " +
+            if (asks) "Another window is in front now, it may ask something. Leave it to the user." else "Look at the screen. If the setting is still not as asked, you may press it once.")
         throw HandedOver("Opened the page for $what and tried its control once, without proof that it worked. " +
             (if (asks) "Another window is in front now, it may ask something. Answer it only if it asks for exactly this, else leave it to the user. " else "") + "Check the state first and do not repeat the press.")
     }
@@ -432,21 +439,22 @@ internal object Ways {
         val steps = depth + 1
         if (first.on == on) return receipt(way.key, app, state, already = true, returned = phone.back(steps))
         phone.ready()
+        val done = if (depth == 0) UNTOUCHED else ON_THE_WAY
         // Time has passed, so this must still be the same switch in the same state.
         val (found, s) = again(first, front, phone, find)
-            ?: throw HandedOver("Opened the page for $what. It changed before the press. ${if (depth == 0) UNTOUCHED else ON_THE_WAY}")
+            ?: throw HandedOver("Opened the page for $what. It changed before the press. $done")
         val now = found as One
         val off = way == Way.NOTIFICATIONS && !on && phone.asked && turnsOff(now.press.title, now.press.on) && way.proof(app).all { it in s.titles }
         refuse(now.press, s, what, off)
         var held: Long? = null
-        once(what, front, phone, find, { if (off) phone.pressOff(now.press) else phone.press(now.press) }) {
+        once(what, front, phone, done, find, { if (off) phone.pressOff(now.press) else phone.press(now.press) }) {
             val real = phone.state(way)
-            val done = if (real != null) real == on else {
+            val changed = if (real != null) real == on else {
                 val shows = phone.look().let { it.app == front && (find(it) as? One)?.on == on }
                 held = if (shows) held ?: phone.now() else null
                 held?.let { phone.now() - it >= HOLD_MS } == true
             }
-            Unit.takeIf { done }
+            Unit.takeIf { changed }
         }
         // It is done. Android may still explain what that means, and the user should read it.
         if (way == Way.LOCATION && !on && noticed(front, find, phone)) return receipt(way.key, app, state) + NOTICE
@@ -493,7 +501,7 @@ internal object Ways {
             ?: throw HandedOver("Opened the page for $what. It changed before the slider was moved. Nothing was changed.")
         refuse(now, s, what)
         val light = phone.light()
-        val got = once(what, s.app, phone, ::slider, { phone.set(now, to) }) {
+        val got = once(what, s.app, phone, if (inside) ON_THE_WAY else UNTOUCHED, ::slider, { phone.set(now, to) }) {
             // Some sliders only have a few steps. Android's own number must move as well, unless it follows the room.
             (slider(phone.look()) as? Slider)?.part?.level?.takeIf { it != from && kotlin.math.abs(it - to) <= NEAR && (light == null || phone.light() != light) }
         }

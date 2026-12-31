@@ -49,6 +49,8 @@ class OwnWaysTest {
         var dialog = false
         var front: String? = null
         var ignores = false
+        /** Fails the press of this title, before or after it was sent. */
+        var fails: Pair<String, ActionFailed>? = null
         var texts = ""
         var confirms = false
         var opens = 0
@@ -89,7 +91,12 @@ class OwnWaysTest {
                 }
                 override suspend fun open(line: String) { delay(300); assertEquals("open \"$NOTES\"", line); open() }
                 override suspend fun look(): WayScreen { delay(20); onLook(); return shown() }
-                override suspend fun press(part: Part) { delay(50); press(part.title, part.on) }
+                override suspend fun press(part: Part) {
+                    delay(50)
+                    val failure = fails?.takeIf { it.first == part.title }?.second
+                    if (failure !is NotSent) press(part.title, part.on)
+                    failure?.let { throw it }
+                }
                 override suspend fun reveal(title: String) { if (page!!.more.none { it.title == title }) throw ActionFailed("no exact match"); scrolled = true }
             })
         }
@@ -363,6 +370,21 @@ class OwnWaysTest {
         differs("after the press", 1) { ignores = true }
         differs("after the press", 1) { page("settings") { Page("Sign in", it.parts, it.to, it.more) } }
         differs("no proof that it worked", 1) { ignores = true }
+    }
+
+    @Test fun aPressThatWasNeverSentDoesNotCountAsPressed() {
+        for ((title, before) in listOf("Secret settings" to 0, "Secret night" to 1)) {
+            val rig = taught().apply { fails = title to NotSent("The button changed. Inspect it again.") }
+            rig.ask(ASK)
+            val sent = rig.requests.single()
+            assertEquals(before, rig.pressed.size)
+            assertTrue(sent, (if (before == 0) "pressed nothing" else "pressed 1 control once") in sent && "it was not pressed" in sent && "you may press it" in sent)
+            assertFalse(sent, "no proof that it worked" in sent || "do not repeat" in sent)
+            val doubt = taught().apply { fails = title to ActionFailed("The button changed. Inspect it again.") }
+            doubt.ask(ASK)
+            assertEquals(before + 1, doubt.pressed.size)
+            assertTrue("The press was interrupted" in doubt.requests.single() && "do not repeat it" in doubt.requests.single())
+        }
     }
 
     @Test fun aSwitchThatFallsBackIsNoSuccess() {
