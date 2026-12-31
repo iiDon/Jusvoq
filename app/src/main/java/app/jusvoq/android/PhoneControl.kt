@@ -681,6 +681,7 @@ class PhoneControl : AccessibilityService() {
         override suspend fun ready() = readyForStep()
 
         override suspend fun open(page: WayPage): String? {
+            if (page.samsung && !Build.MANUFACTURER.equals("samsung", ignoreCase = true)) return null
             val intent = settingsIntent(page.action, if (page.forApp) app else "")
             // "android" is the system's own chooser, not a page.
             val owner = intent.resolveActivity(packageManager)?.packageName?.takeIf { it != "android" } ?: return null

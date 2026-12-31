@@ -6,7 +6,9 @@ import android.provider.Settings
 /** One documented page. [since]: the first Android version that has it. */
 internal class WayPage(val action: String, val since: Int = 30, val forApp: Boolean = false,
     /** It only leads to the next page, so it need not stay behind it. That saves one Back at the end. */
-    val passing: Boolean = false)
+    val passing: Boolean = false,
+    /** Only a Samsung phone is known to have the switch there. */
+    val samsung: Boolean = false)
 
 /**
  * A row that leads to the switch, on a page with one of the names in [page]. Both are exact titles. The next page must have
@@ -17,7 +19,7 @@ internal class WayDoor(val page: String, val row: String)
 /**
  * A setting people change often: its documented Settings pages, the best first, and the exact titles its one switch can have.
  * [stock]: from Android's own Settings strings and as read on Android 11, 13 and 17, in English and Arabic. [maker]: what phone makers write. Those are not
- * verified on a device. A wrong title only means that the model takes over, because nothing else is ever pressed.
+ * verified on a device. Samsung's are from its manuals for Android 13 to 17 and its support pages, listed in docs/samsung-settings.md. A wrong title only means that the model takes over, because nothing else is ever pressed.
  */
 @SuppressLint("InlinedApi") // [WayPage.since] keeps a page away from versions without it.
 internal enum class Way(
@@ -45,6 +47,7 @@ internal enum class Way(
             WayDoor("Connection preferences|إعدادات الاتصال المفضّلة", "Bluetooth|بلوتوث"))),
     // https://developer.android.com/reference/android/provider/Settings#ACTION_DATA_USAGE_SETTINGS
     MOBILE_DATA("Mobile data", "بيانات الجوال", listOf(WayPage(Settings.ACTION_DATA_USAGE_SETTINGS)),
+        // Samsung: Data usage → "Mobile data" / "بيانات الهاتف المحمول".
         "Mobile data|بيانات الجوّال", "Cellular data|بيانات الهاتف المحمول|بيانات الهاتف"),
     // https://developer.android.com/reference/android/provider/Settings#ACTION_DISPLAY_SETTINGS
     DARK_MODE("Dark mode", "الوضع الداكن", listOf(WayPage(Settings.ACTION_DISPLAY_SETTINGS)),
@@ -52,32 +55,43 @@ internal enum class Way(
     // https://developer.android.com/reference/android/provider/Settings#ACTION_ZEN_MODE_PRIORITY_SETTINGS
     DND("Do Not Disturb", "عدم الإزعاج", listOf(WayPage(Settings.ACTION_ZEN_MODE_PRIORITY_SETTINGS)),
         "Do Not Disturb|وضع عدم الإزعاج", "Use Do Not Disturb|عدم الإزعاج", buttons = "Turn on now|التفعيل الآن" to "Turn off now|الإيقاف الآن",
-        doors = listOf(WayDoor("Modes|الأوضاع|Priority Modes|الأوضاع ذات الأولوية", "Do Not Disturb|عدم الإزعاج|وضع عدم الإزعاج")),
+        // Samsung has the row on its Notifications page.
+        doors = listOf(WayDoor("Modes|الأوضاع|Priority Modes|الأوضاع ذات الأولوية|Notifications|الإشعارات", "Do Not Disturb|عدم الإزعاج|وضع عدم الإزعاج")),
         hiddenOn = "Do Not Disturb|عدم الإزعاج"),
     // https://developer.android.com/reference/android/provider/Settings#ACTION_BATTERY_SAVER_SETTINGS
     BATTERY_SAVER("Battery saver", "توفير البطارية", listOf(WayPage(Settings.ACTION_BATTERY_SAVER_SETTINGS)),
         "Use Battery Saver|استخدام ميزة توفير شحن البطارية|استخدام الوضع توفير شحن البطارية",
         "Battery Saver|توفير شحن البطارية|Power saving|Power saving mode|توفير الطاقة|وضع توفير الطاقة",
-        buttons = "Turn on now|التفعيل الآن" to "Turn off now|إيقاف الميزة الآن|الإيقاف الآن"),
+        buttons = "Turn on now|التفعيل الآن" to "Turn off now|إيقاف الميزة الآن|الإيقاف الآن",
+        // Samsung: Battery → Power saving.
+        doors = listOf(WayDoor("Battery|البطارية", "Power saving|توفير الطاقة"))),
     // https://developer.android.com/reference/android/provider/Settings#ACTION_AIRPLANE_MODE_SETTINGS
     AIRPLANE("Airplane mode", "وضع الطيران", listOf(WayPage(Settings.ACTION_AIRPLANE_MODE_SETTINGS)),
-        "Airplane mode|وضع الطيران|وضع الطائرة", "Aeroplane mode|Flight mode|نمط الطيران", scrolls = true, hiddenOn = "Network & internet|الشبكة والإنترنت"),
+        "Airplane mode|وضع الطيران|وضع الطائرة", "Aeroplane mode|Flight mode|نمط الطيران", scrolls = true,
+        // Samsung: Connections, with the switch in its row. Older ones have it one page further.
+        doors = listOf(WayDoor("Connections|الاتصالات", "Airplane mode|Flight mode|وضع الطيران")), hiddenOn = "Network & internet|الشبكة والإنترنت"),
     // https://developer.android.com/reference/android/provider/Settings#ACTION_AUTO_ROTATE_SETTINGS
     AUTO_ROTATE("Auto-rotate", "التدوير التلقائي", listOf(WayPage(Settings.ACTION_AUTO_ROTATE_SETTINGS, since = 31), WayPage(Settings.ACTION_DISPLAY_SETTINGS)),
         "Use auto-rotate|Auto-rotate screen|استخدام التدوير التلقائي|التدوير التلقائي للشاشة|تدوير الشاشة تلقائيًا", "Auto-rotate|Auto rotate|التدوير التلقائي", scrolls = true),
     // https://developer.android.com/reference/android/provider/Settings#ACTION_NIGHT_DISPLAY_SETTINGS
-    NIGHT_LIGHT("Night light", "الإضاءة الليلية", listOf(WayPage(Settings.ACTION_NIGHT_DISPLAY_SETTINGS)),
-        "Use Night Light|استخدام ميزة الإضاءة الليلية", "Night Light|الإضاءة الليلية|Eye comfort shield|واقي راحة العين",
-        buttons = "Turn on now|التفعيل الآن" to "Turn off now|الإيقاف الآن"),
+    NIGHT_LIGHT("Night light", "الإضاءة الليلية",
+        // Samsung's own is on the Display page. Android's page could be another feature there, so it comes second.
+        listOf(WayPage(Settings.ACTION_DISPLAY_SETTINGS, samsung = true), WayPage(Settings.ACTION_NIGHT_DISPLAY_SETTINGS)),
+        "Use Night Light|استخدام ميزة الإضاءة الليلية", "Night Light|الإضاءة الليلية|Eye comfort shield|درع لراحة العينين",
+        buttons = "Turn on now|التفعيل الآن" to "Turn off now|الإيقاف الآن", scrolls = true,
+        doors = listOf(WayDoor("Display|الشاشة", "Eye comfort shield|درع لراحة العينين"))),
     // https://developer.android.com/reference/android/provider/Settings#ACTION_LOCATION_SOURCE_SETTINGS
     LOCATION("Location", "الموقع", listOf(WayPage(Settings.ACTION_LOCATION_SOURCE_SETTINGS)),
-        "Use location|استخدام الموقع الجغرافي", "Location|Location services|الموقع|الموقع الجغرافي"),
+        "Use location|استخدام الموقع الجغرافي", "Location|الموقع|الموقع الجغرافي"), // "Location services" is a row of its own there, for Wi-Fi and Bluetooth scanning.
     // https://developer.android.com/reference/android/provider/Settings#ACTION_APP_NOTIFICATION_SETTINGS
     NOTIFICATIONS("Notifications", "الإشعارات", listOf(WayPage(Settings.ACTION_APP_NOTIFICATION_SETTINGS, forApp = true)),
         "All %s notifications|جميع إشعارات %s", "Allow notifications|Show notifications|السماح بالإشعارات|عرض الإشعارات");
 
     val key = name.lowercase()
     private val all = Ways.keys(stock) + Ways.keys(maker)
+
+    /** [name] is one of the titles of this setting. */
+    fun calls(name: String) = Ways.title(name) in all
 
     /** The titles that count for [app], the label of the one app meant. */
     fun titles(app: String) = if (this == NOTIFICATIONS) all.map { it.replace("%s", Ways.title(app)) }.toSet() else all
@@ -191,7 +205,7 @@ internal object Ways {
         }
     }
 
-    private val states = Ways.keys("On|Off|مفعّل|غير مفعّل|مفعّلة|غير مفعّلة|تشغيل|إيقاف|قيد التشغيل|قيد الإيقاف")
+    private val states = Ways.keys("On|Off|مفعّل|غير مفعّل|مفعّلة|غير مفعّلة|تشغيل|إيقاف|قيد التشغيل|قيد الإيقاف|إيقاف التشغيل")
 
     private fun find(way: Way, app: String, s: WayScreen): Found {
         val front = found(way, app, s, s.parts.filter { it.front })
@@ -212,7 +226,8 @@ internal object Ways {
             if (a.size > 1 || b.size > 1) return Several
             if (a.size == 1 && b.size == 1 && a[0].on != b[0].on) return One(a[0].on!!, if (a[0].on!!) b[0] else a[0])
         }
-        if (!here) return None
+        // "On" and "Turn on now" belong to whatever the page is about.
+        if (!here || s.page.isNotEmpty() && !way.calls(s.page) && Way.entries.any { it.calls(s.page) }) return None
         way.buttons?.let { (on, off) ->
             val a = among(on).filter { it.on == null }
             val b = among(off).filter { it.on == null }
@@ -293,10 +308,14 @@ internal object Ways {
         if (Rules.ask(part.names, s.texts) != Rules.Ask.NOTHING) throw HandedOver("Opened the page for $what. This one needs the user's confirmation. Nothing was pressed.")
     }
 
-    /** Opens the row [found] on the way. It changes no setting, but it is checked like any other press. */
-    private suspend fun enter(what: String, app: String, found: Door, done: String, phone: WayPhone, find: (WayScreen) -> Found) {
+    /** Opens the row [found] on the way. It changes no setting, but it is checked like any other press. False when the switch itself is there now. */
+    private suspend fun enter(what: String, app: String, found: Door, done: String, phone: WayPhone, find: (WayScreen) -> Found): Boolean {
         phone.ready()
-        val (now, s) = again(found, app, phone, find) ?: throw HandedOver("Requested the page for $what. It changed on the way. $done")
+        val (now, s) = again(found, app, phone, find) ?: run {
+            // While the page was still loading, only the row was there. Its own switch is better.
+            if (phone.look().let { it.app == app && find(it) is One }) return false
+            throw HandedOver("Requested the page for $what. It changed on the way. $done")
+        }
         val part = (now as Door).part
         refuse(part, s, what)
         try {
@@ -307,6 +326,7 @@ internal object Ways {
             if (e.message.orEmpty().startsWith("the user")) throw e
             throw HandedOver("Requested the page for $what. A row that leads there could not be opened. The setting was not changed.")
         }
+        return true
     }
 
     /**
@@ -355,22 +375,27 @@ internal object Ways {
         val hides = sdk >= HIDES && way.hiddenOn.isNotEmpty()
         var depth = 0
         var first: One? = null
+        // What the page behind the last door was called. Only that name says that it is still there: the next page may have a row
+        // with one of its other names.
+        var behind = emptySet<String>()
         while (first == null) {
             val door = way.doors.getOrNull(depth)
-            val left = way.doors.getOrNull(depth - 1)
             val done = if (depth == 0) UNTOUCHED else ON_THE_WAY
             val step = { s: WayScreen ->
-                if (left != null && s.shows(left.page)) None else find(s).let { if (it == None && door != null) door(door, s) else it }
+                if (behind.any { it in s.titles }) None else find(s).let { if (it == None && door != null) door(door, s) else it }
             }
             when (val found = await(what, setOf(front), way.scrolls && !hides, phone, done, step)) {
                 is One -> first = found
                 is Door -> {
-                    enter(what, front, found, done, phone, step)
-                    depth++
+                    val names = phone.look().let { s -> keys(door!!.page).filterTo(HashSet()) { it in s.titles } }
+                    if (enter(what, front, found, done, phone, step)) {
+                        behind = names
+                        depth++
+                    }
                 }
                 else -> {
                     val s = phone.look()
-                    if (hides && s.app == front && s.shows(way.hiddenOn) && (left == null || !s.shows(left.page))) throw ActionFailed(KEPT)
+                    if (hides && s.app == front && s.shows(way.hiddenOn) && behind.none { it in s.titles }) throw ActionFailed(KEPT)
                     throw HandedOver("Opened the page for $what. $NO_SWITCH $done")
                 }
             }
