@@ -25,6 +25,12 @@ object Rules {
         return match
     }
 
+    /** Like [exactLabel], but the title of a row is enough. A chat row also holds its last message. */
+    internal fun exactRow(wanted: String, labels: List<String>): Int? {
+        val whole = exactLabel(wanted, labels)
+        return if (whole == null || whole >= 0) whole else exactLabel(wanted, labels.map(Titles::of))
+    }
+
     private fun words(vararg w: String) =
         Regex("(?<![\\p{L}\\p{N}])(?:ال)?(?:${w.joinToString("|") { Regex.escape(norm(it)) }})(?![\\p{L}\\p{N}])")
 

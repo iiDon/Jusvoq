@@ -18,4 +18,13 @@ class ExactLabelTest {
         assertNull(Rules.exactLabel("إعدادات", listOf("اعدادات", "إعدادات")))
         assertEquals(1, Rules.exactLabel("إعْدادات اللغة", listOf("اللغة", "اعدادات  اللغة")))
     }
+
+    @Test fun theTitleOfARowIsEnoughButNothingSimilarIs() {
+        for ((small, big) in listOf("العائلة" to "العائلة الكبيرة", "Mom" to "Mom Work")) {
+            assertEquals(1, Rules.exactRow(small, listOf("$big · hi", "$small · hi")))
+            assertEquals(-1, Rules.exactRow(small, listOf("$big · hi", "Ali · $small", small + "x")))
+            assertNull(Rules.exactRow(small, listOf("$small · one", "$small · two")))
+            assertEquals("The whole row comes first", 1, Rules.exactRow("$small · two", listOf("$small · one", "$small · two")))
+        }
+    }
 }

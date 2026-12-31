@@ -319,8 +319,7 @@ internal class Agent(
                 e.label.ifEmpty { e.called.name.takeIf { name -> candidates.none { titled(it, name) } }.orEmpty() }
             }
             // Looking for something may be loose, pressing never is. An exact title still comes before a longer one.
-            val i = if (exact) Rules.exactLabel(target, labelsOnPage)
-                else Rules.exactLabel(target, labelsOnPage.map(Titles::of))?.takeIf { it >= 0 } ?: Rules.pick(target, labelsOnPage)
+            val i = Rules.exactRow(target, labelsOnPage).let { if (exact || it != null && it >= 0) it else Rules.pick(target, labelsOnPage) }
             val e = when {
                 i == null -> return failed("Several items match. Use a fresh #N or ask which item.")
                     .put("screen", shown.describe())
