@@ -323,14 +323,14 @@ A sleep is replaced only where an event or a cheap read says the same thing soon
 | Proof of a switch that only the page shows | one look after the quiet screen | the new state for 250 ms | A switch that jumps and falls back is no success. |
 | State after the press | every 120 ms | every 60 ms | Still Android's own state. |
 | Page with a constantly moving part | up to 1800 ms | about 625 ms | At most three moving texts on a page that is mostly still. A control that moves, a list or a loading page still waits. |
-| Before a press | none | 0 ms when nothing changed for 150 ms and the window has the focus, else until the page held still for 100 ms, at most 600 ms | It adds time only on a page that is changing. After a wait the target is looked up and checked again. |
+| Before a tap at a place on the screen | none | 0 ms when nothing changed for 150 ms and the window has the focus, else until the page held still for 100 ms, at most 600 ms | Such a tap hits whatever is there when it lands. A press on an element goes to that element and does not wait. |
 | Empty page, `look()` | 250 ms, five times | next change, at most 250 ms, 1250 ms in all | Same limit. |
 | Name not there yet, `named()` | 150 ms | next change, at most 150 ms | Same limits for the exact and the similar name. |
 | App content after a launch | 100 ms | next change, at most 100 ms | The prompt windows still count from the content that was seen. |
 | Text field, search results, screen for the model | 100, 150, 120 ms | next change, at most the same | Same limits. |
-| Second try when a row's summary loaded | 160 ms | the wait before a press, at most 160 ms | Every check runs again. |
+| Second try when a row's summary loaded | 160 ms | until the page holds still, at most 160 ms | Every check runs again. |
 
-Not shortened: the 50 ms after the call island stops taking touches and the 250 ms before a further Back, because no event says when Android applied them, and the prompt guards. A lost press is never repeated: a slow one looks the same, and a second press could undo a switch or open a page twice.
+Not shortened: the 50 ms after the call island stops taking touches and the 250 ms before a further Back, because no event says when Android applied them, and the prompt guards. A press without a visible result is never repeated: a slow one looks the same, and a second press could undo a switch or open a page twice.
 
 Bluetooth passes two pages on Android's own Settings. The first one is opened with `FLAG_ACTIVITY_NO_HISTORY`, so it is gone once the next page is open and one Back less leads to the user's app.
 
@@ -365,3 +365,22 @@ A press is learned only when the screen shows that it opened something. The firs
 - Names of pages, layouts and selected tabs are kept only as fingerprints. The exact name of what was pressed is still kept, encrypted on the phone.
 
 Debug builds write to the log tag `JusvoqWays` why a run taught nothing, such as `not learned: NO_PROOF after 3 steps, last CLICK`. These are codes, never words of the user or the screen.
+
+## A touch of the user that Android drops
+
+A touch by the user stops a running task. In device runs on Android 17, 7 of 48 touches at a page change did not. These were the user's touches, never presses by Jusvoq, as an earlier version of this page assumed.
+
+**Why.** Jusvoq learns of a touch from `ACTION_OUTSIDE` on the call island. While one page replaces another, there can be a moment without any window under the finger. Android's [input dispatcher](https://android.googlesource.com/platform/frameworks/native/+/refs/heads/main/services/inputflinger/dispatcher/InputDispatcher.cpp) then drops the touch ("no touchable window"), and it tells no other window either: in the current source the search for outside windows gives nothing without a touched one, and Android 11 and 16 stop before they send it. No app gets this touch, so no click, scroll or new page follows from it.
+
+**What was looked at:**
+
+| Signal | Why not |
+| --- | --- |
+| `ACTION_OUTSIDE` on another window | The same dispatcher drops it |
+| Clicks, scrolls or pages that Jusvoq did not cause | A dropped touch causes none |
+| `TYPE_TOUCH_INTERACTION_START`, touch controllers | Only with touch exploration, which changes how every touch works |
+| `setMotionEventSources` | Takes the touches away from the apps |
+| `setObservedMotionEventSources` | A hidden test API |
+| A window over the whole screen | Takes the user's touches |
+
+So nothing was changed. A second touch, once the new page is there, stops the task. So does saying "stop", and three quick presses of volume down end the session.

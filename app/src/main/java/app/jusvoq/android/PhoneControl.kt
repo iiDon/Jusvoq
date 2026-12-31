@@ -1046,8 +1046,8 @@ class PhoneControl : AccessibilityService() {
         fun spot() = if (e != null) Place(e!!.box, e!!.node) else null
         var p = spot() ?: place(t)
         overlay.point(p.x.toInt(), p.y.toInt())
-        // Every check below must see the page as it is after the wait, never the one before it.
-        if (ready(e?.node)) {
+        // Only a tap at a place has to wait for the page. Every check below must see it as it is after that wait.
+        if (e?.node?.let { ScreenText.presses(NodeItem(it), long) } == null && ready(e?.node)) {
             found = found?.let { (old, _) -> reader.read().let { now -> refound(old, now)?.to(now) } ?: throw ActionFailed("The button changed. Inspect it again.") }
             e = found?.first ?: resolve(t)
             p = spot() ?: place(t)
@@ -1074,6 +1074,7 @@ class PhoneControl : AccessibilityService() {
             // name once more, in the same window, and repeat every safety check.
             if (!confirmed && retry && t is Target.Named && !Rules.isSend(label) && !Rules.needsConfirm(label, screen.texts) &&
                 Rules.norm(label.substringBefore(" · ")) == Rules.norm(t.text)) {
+                // Until the text has loaded.
                 ready(under.node, max = 160)
                 val fresh = reader.read(keep = true)
                 val item = fresh.elements.singleOrNull {
@@ -1090,9 +1091,7 @@ class PhoneControl : AccessibilityService() {
 
         // The user can have been faster. Another press would turn it on again.
         if (off && under?.node?.let(::NodeItem)?.let { if (it.checkable) it else ScreenText.inner(it) }?.checked != true) throw ActionFailed("The button changed. Inspect it again.")
-        val target = e?.node?.let { n ->
-            generateSequence(n) { it.parent }.take(6).firstOrNull { if (long) it.isLongClickable else it.isClickable }
-        }
+        val target = e?.node?.let { (ScreenText.presses(NodeItem(it), long) as NodeItem?)?.node }
         val action = if (long) AccessibilityNodeInfo.ACTION_LONG_CLICK else AccessibilityNodeInfo.ACTION_CLICK
         val before = reader.fingerprint()
         val baseline = lastChange
@@ -1255,7 +1254,7 @@ class PhoneControl : AccessibilityService() {
 
     /** The app's own list of actions decides, so the name and the element are both checked like a press. */
     private suspend fun own(c: Command, confirmRisky: Boolean, known: Pair<Element, Snapshot>? = null): String {
-        val (e, screen) = known ?: target(c).let { if (ready(it.first.node)) target(c) else it }
+        val (e, screen) = known ?: target(c)
         val node = e.node
         val full = e.title
         val name = full.take(60)

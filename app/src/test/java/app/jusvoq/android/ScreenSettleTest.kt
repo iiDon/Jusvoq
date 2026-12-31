@@ -63,7 +63,7 @@ class ScreenSettleTest {
         assertEquals("a new page and then only its clock", 775L, settled { t -> if (t < 520) page(*IntArray(8) { it }) else page(t.toInt(), *IntArray(7) { 50 + it }) })
     }
 
-    // ---- the moment before a press ----
+    // ---- the moment before a tap at a place ----
 
     private fun ready(event: (Long) -> Long, focus: (Long) -> Boolean = { true }, max: Long = ScreenSettle.READY, print: (Long) -> Print? = { page(1, 2) }): Triple<Boolean, Long, Int> {
         val time = VirtualTime()
@@ -78,11 +78,11 @@ class ScreenSettleTest {
         return result
     }
 
-    @Test fun aStillPageIsPressedAtOnceWithoutReadingIt() {
+    @Test fun aStillPageIsTappedAtOnceWithoutReadingIt() {
         assertEquals(Triple(false, 0L, 0), ready(event = { 850 }))
     }
 
-    @Test fun aPageThatJustChangedIsPressedWhenItHoldsStill() {
+    @Test fun aPageThatJustChangedIsTappedWhenItHoldsStill() {
         assertEquals("its last change was a moment ago", Triple(true, 50L, 1), ready(event = { 900 }))
         assertEquals("events go on, but nothing moves", Triple(true, 100L, 3), ready(event = { it }))
         assertEquals("it slides in until 1200", Triple(true, 300L, 7), ready(event = { it }) { page(minOf(it, 1_200).toInt(), 2, controls = setOf(0)) })
@@ -90,7 +90,7 @@ class ScreenSettleTest {
         assertEquals("a video plays beside the button", 150L, ready(event = { it }) { page(1, it.toInt(), controls = setOf(0)) }.second)
     }
 
-    @Test fun theWaitBeforeAPressHasAnEnd() {
+    @Test fun theWaitBeforeATapHasAnEnd() {
         for (never in listOf(ready(event = { it }) { page(it.toInt(), controls = setOf(0)) }, ready(event = { it }) { null }, ready(event = { 0 }, focus = { false })))
             assertEquals(ScreenSettle.READY, never.second)
         assertEquals(160L, ready(event = { it }, max = 160) { null }.second)
