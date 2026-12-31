@@ -174,11 +174,23 @@ class PhoneControl : AccessibilityService() {
         return rootInActiveWindow?.takeIf { it.packageName == app }?.let(::shows) == true
     }
 
+    private val ownWindows = HashSet<Int>()
+
+    /** Our pointer and captions are no change of the page. Events about windows name no app, so those are told apart by their window. */
+    private fun ours(event: AccessibilityEvent): Boolean {
+        if (event.packageName == packageName) return true
+        if (event.eventType != AccessibilityEvent.TYPE_WINDOWS_CHANGED) return false
+        if (event.windowId in ownWindows) return true
+        val mine = windows.any { it.id == event.windowId && it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY }
+        if (mine) ownWindows += event.windowId
+        return mine
+    }
+
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
         if (BuildConfig.DEBUG) StepTrace.screenEvent()
         if (quietWindows) return
         epochs.onWindowEvent(event.eventType, event.packageName?.toString(), Call.access.restrictedPackage)
-        if (event.packageName != packageName) lastChange = SystemClock.uptimeMillis()
+        if (!ours(event)) lastChange = SystemClock.uptimeMillis()
         val watch = scrollWatch
         if (watch != null && !watch.moved && event.eventType == AccessibilityEvent.TYPE_VIEW_SCROLLED &&
             NativeActions.moved(watch.direction, event.scrollDeltaX, event.scrollDeltaY) && event.source == watch.node
@@ -1084,9 +1096,17 @@ class PhoneControl : AccessibilityService() {
         return PressReceipt.of(done, before, reader.fingerprint())
     }
 
-    /** The same element on a newer screen. Its summary may have loaded meanwhile, its title may not differ. */
-    private fun refound(old: Element, now: Snapshot): Element? = now.elements.find { it.id == old.id }
-        ?: now.elements.singleOrNull { it.node == old.node && Titles.key(Titles.of(it.title)) == Titles.key(Titles.of(old.title)) }
+    /**
+     * The same element on a newer screen. Its summary may have loaded meanwhile, its title may not differ. A page that settles can build
+     * all of its rows anew, as Android 11's Wi-Fi panel does. Then it is the only one there with the same title, kind and state.
+     */
+    private fun refound(old: Element, now: Snapshot): Element? {
+        val title = Titles.key(Titles.of(old.title))
+        val alike = now.elements.filter { title.isNotEmpty() && Titles.key(Titles.of(it.title)) == title }
+        return now.elements.find { it.id == old.id } ?: alike.singleOrNull { it.node == old.node } ?: alike.singleOrNull {
+            it.node.windowId == old.node.windowId && it.on == old.on && it.control == old.control && it.node.isClickable == old.node.isClickable
+        }
+    }
 
     private fun validPress(item: Element, window: Int?, x: Int, y: Int, confirmed: Boolean): Boolean {
         val node = item.node

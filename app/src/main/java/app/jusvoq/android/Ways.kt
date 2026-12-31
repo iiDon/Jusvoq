@@ -319,10 +319,14 @@ internal object Ways {
         if (Rules.ask(part.names, s.texts) != Rules.Ask.NOTHING) throw HandedOver("Opened the page for $what. This one needs the user's confirmation. Nothing was pressed.")
     }
 
-    /** Opens the row [found] on the way. It changes no setting, but it is checked like any other press. */
-    private suspend fun enter(what: String, app: String, found: Door, done: String, phone: WayPhone, find: (WayScreen) -> Found) {
+    /** Opens the row [found] on the way. It changes no setting, but it is checked like any other press. False when the switch itself is there now. */
+    private suspend fun enter(what: String, app: String, found: Door, done: String, phone: WayPhone, find: (WayScreen) -> Found): Boolean {
         phone.ready()
-        val (now, s) = again(found, app, phone, find) ?: throw HandedOver("Requested the page for $what. It changed on the way. $done")
+        val (now, s) = again(found, app, phone, find) ?: run {
+            // While the page was still loading, only the row was there. Its own switch is better.
+            if (phone.look().let { it.app == app && find(it) is One }) return false
+            throw HandedOver("Requested the page for $what. It changed on the way. $done")
+        }
         val part = (now as Door).part
         refuse(part, s, what)
         try {
@@ -333,6 +337,7 @@ internal object Ways {
             if (e.message.orEmpty().startsWith("the user")) throw e
             throw HandedOver("Requested the page for $what. A row that leads there could not be opened. The setting was not changed.")
         }
+        return true
     }
 
     /**
@@ -394,9 +399,10 @@ internal object Ways {
                 is One -> first = found
                 is Door -> {
                     val names = phone.look().let { s -> keys(door!!.page).filterTo(HashSet()) { it in s.titles } }
-                    enter(what, front, found, done, phone, step)
-                    behind = names
-                    depth++
+                    if (enter(what, front, found, done, phone, step)) {
+                        behind = names
+                        depth++
+                    }
                 }
                 else -> {
                     val s = phone.look()
