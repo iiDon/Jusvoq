@@ -66,6 +66,7 @@ class CallService : Service() {
     private val unsent = ArrayDeque<String>()
     private var replay: SpeechReplay? = null
     private val phoneWatch = AudioCleanup()
+    private var modeCheck: ModeCheck? = null // only on Android 11
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -128,7 +129,7 @@ class CallService : Service() {
             speech = SystemSpeech(this, prefs.english, prefs.replyVoice, onEarly = { cycle, words, talking -> chat?.prepare(cycle, words, talking) },
                 onEarlyDrop = { chat?.dropEarly() }, onCut = { chat?.cutShort(it) },
                 silenceAfter = { chat?.silenceAfter(it) ?: SentenceEnd.OPEN },
-                replyAfter = { chat?.replyAfter(it) ?: SentenceEnd.OPEN }, onHeard = { chat?.replyHeard() }) { chat?.ask(it) }
+                replyAfter = { chat?.replyAfter(it) ?: SentenceEnd.OPEN }, checkPhone = { modeCheck?.now() }, onHeard = { chat?.replyHeard() }) { chat?.ask(it) }
             chat = Chat(scope, brain, agent, ChatMemory(memory::add), prefs.chatSettings(), { speech?.speak(it) }, ::trace, pendingEnd,
                 SystemClock::elapsedRealtime, checkNotNull(speech).listening, parts = speech) {
                 deferEnd(it, null)
@@ -148,15 +149,27 @@ class CallService : Service() {
         return START_NOT_STICKY
     }
 
-    /** Before Android 12 there is no such notice, and the session goes on as before. */
+    /** Before Android 12 there is no such notice, so [ModeCheck] looks. */
     private fun watchPhone(ownCommunication: Boolean) {
-        if (android.os.Build.VERSION.SDK_INT < 31) return
         val manager = getSystemService(android.media.AudioManager::class.java)
-        val listener = android.media.AudioManager.OnModeChangedListener { mode ->
+        fun changed(mode: Int) {
             val busy = onPhone(mode, ownCommunication)
             Call.update { it.withPhone(busy) }
             speech?.hold(busy)
         }
+        if (android.os.Build.VERSION.SDK_INT < 31) {
+            val check = ModeCheck(manager::getMode, { ms, run ->
+                val task = Runnable(run)
+                main.postDelayed(task, ms)
+                val cancel: () -> Unit = { main.removeCallbacks(task) }
+                cancel
+            }, { Call.state.value.let { it.onPhone || !it.muted } || speech?.speaking == true }, ::changed)
+            modeCheck = check
+            phoneWatch.add(check::close)
+            main.post(check::now)
+            return
+        }
+        val listener = android.media.AudioManager.OnModeChangedListener(::changed)
         manager.addOnModeChangedListener(mainExecutor, listener)
         phoneWatch.add { manager.removeOnModeChangedListener(listener) }
         // A session can also start during a call.
@@ -278,6 +291,7 @@ class CallService : Service() {
     @Synchronized
     private fun startAudio(): Boolean = try {
         check(!stopped)
+        main.post { modeCheck?.now() }
         var ears = chat?.let { Ears(it::hear) }
         var generation = Call.state.value.micGeneration
         val session = CallAudio(this, silent = Call.state.value.written, onMic = { pcm, state ->
@@ -645,6 +659,7 @@ class CallService : Service() {
         fun mute(value: Boolean = !Call.state.value.muted) {
             val service = running ?: return
             Call.update { it.withMute(value) }
+            if (!value) service.modeCheck?.now() // before anything listens
             service.speech?.mute(value)
             if (BuildConfig.DEBUG && value) service.replay?.interrupt()
         }
