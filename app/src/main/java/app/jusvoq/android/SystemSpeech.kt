@@ -35,7 +35,7 @@ internal class SystemSpeech(
     /** The first sound of a reply. */
     private val onHeard: () -> Unit,
     private val onText: (SpeechDraft.Final) -> Unit,
-) {
+) : PartVoice {
     private val main = Handler(Looper.getMainLooper())
     private val language = replyLanguage(english)
     private var listenEnabled = false
@@ -90,8 +90,6 @@ internal class SystemSpeech(
 
     /** Where a reply is heard. A change makes it louder or quieter in the microphone, so what was learned is wrong then. */
     private data class Place(val devices: Set<Int>, val volume: Int, val private: Boolean)
-    /** One reply being read. */
-    private class Reading(val id: String, val text: String, val sound: ReplySound)
 
     private val audio = context.getSystemService(AudioManager::class.java)
     private val interruptions = Interruptions()
@@ -124,15 +122,16 @@ internal class SystemSpeech(
                 }
             }.apply {
                 setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                    private fun sound(id: String) = reading?.takeIf { it.id == id }?.sound
+                    /** Of the reply this belongs to, with the number of its part. */
+                    private inline fun sound(id: String, use: ReplySound.(Int) -> Unit) { reading?.let { r -> r.part(id)?.let { r.sound.use(it) } } }
                     override fun onBeginSynthesis(id: String, rate: Int, format: Int, channels: Int) {
-                        if (format == AudioFormat.ENCODING_PCM_16BIT) sound(id)?.format(rate, channels)
+                        if (format == AudioFormat.ENCODING_PCM_16BIT) sound(id) { format(rate, channels, it) }
                     }
-                    override fun onAudioAvailable(id: String, audio: ByteArray) { sound(id)?.add(audio) }
+                    override fun onAudioAvailable(id: String, audio: ByteArray) { sound(id) { add(audio) } }
                     override fun onStart(id: String) {
-                        sound(id)?.run { reached(0); onHeard() }
+                        sound(id) { part -> reached(0, part); if (part == 0) onHeard() }
                     }
-                    override fun onRangeStart(id: String, start: Int, end: Int, frame: Int) { sound(id)?.reached(frame) }
+                    override fun onRangeStart(id: String, start: Int, end: Int, frame: Int) { sound(id) { reached(frame, it) } }
                     override fun onDone(id: String) = complete(id)
                     @Deprecated("Legacy callback")
                     override fun onError(id: String) = complete(id)
@@ -234,14 +233,15 @@ internal class SystemSpeech(
         return true
     }
 
-    private fun stopReading() {
+    /** [byUser]: false when the reply itself went wrong. */
+    private fun stopReading(byUser: Boolean = true) {
         val playing = reading ?: return
         reading = null
         place = null
         if (!speaking) return // it had just ended by itself
         speaking = false
         voice?.stop()
-        onCut(playing.text)
+        if (byUser) onCut(playing.text)
     }
 
     /** True when a reply was being read. Muted stays muted. */
@@ -300,6 +300,8 @@ internal class SystemSpeech(
     fun mute(value: Boolean) {
         if (muted == value || closed) return
         muted = value
+        // A reply that is still being written stops here. A complete one is read to its end.
+        if (value && reading?.open == true) stopReading()
         // Unmuting is also how the user asks for another try after speech input stopped.
         if (value) { pauseInput(); closeMic() } else { micLost = false; ladder.reset(); if (speaking) listenOver() else restart() }
     }
@@ -315,7 +317,33 @@ internal class SystemSpeech(
         } else restart()
     }
 
-    fun speak(text: String) {
+    fun speak(text: String) = read(text, null)
+
+    override fun begin(key: Any, text: String) = read(text, key)
+
+    override fun add(key: Any, text: String) {
+        main.post { reading?.takeIf { it.key === key && speaking }?.let { say(it, text) } }
+    }
+
+    override fun end(key: Any, rest: String) {
+        main.post {
+            val playing = reading?.takeIf { it.key === key && speaking } ?: return@post
+            if (rest.isNotEmpty()) say(playing, rest)
+            playing.end()
+            if (playing.over) finished()
+        }
+    }
+
+    override fun stop(key: Any) {
+        main.post {
+            if (closed || !speaking || reading?.key !== key) return@post
+            pauseInput()
+            stopReading(byUser = false)
+            restart(0)
+        }
+    }
+
+    private fun read(text: String, key: Any?) {
         main.post {
             if (closed || held || !Call.active) return@post // during a call the reply is only shown
             if (voiceReady && voiceTries > 0) voice?.let(::chooseVoice)
@@ -323,28 +351,39 @@ internal class SystemSpeech(
                 Call.update { it.copy(error = reason) }
                 return@post
             }
+            // Another reply takes the place of one that was still being written.
+            if (reading?.open == true) stopReading()
             speaking = true
             pauseInput()
-            val id = (++generation).toString()
-            reading = Reading(id, text, ReplySound(android.os.SystemClock::elapsedRealtime))
+            val playing = Reading((++generation).toString(), ReplySound(android.os.SystemClock::elapsedRealtime), key)
+            reading = playing
             listenOver()
-            val result = voice?.speak(text.take(TextToSpeech.getMaxSpeechInputLength()), TextToSpeech.QUEUE_FLUSH, null, id)
-            if (result != TextToSpeech.SUCCESS) complete(id)
-            else main.postDelayed({ if (speaking && generation.toString() == id) { voice?.stop(); complete(id) } }, ReplyVoices.limit(rate))
+            say(playing, text, TextToSpeech.QUEUE_FLUSH)
+            main.postDelayed({ if (speaking && reading === playing) { voice?.stop(); finished() } }, ReplyVoices.limit(rate))
         }
     }
 
+    private fun say(playing: Reading, text: String, queue: Int = TextToSpeech.QUEUE_ADD) {
+        val id = playing.next(text)
+        if (voice?.speak(text.take(TextToSpeech.getMaxSpeechInputLength()), queue, null, id) != TextToSpeech.SUCCESS) complete(id)
+    }
+
+    /** One part was read. While more of the reply is on its way this only waits. */
     private fun complete(id: String) {
         main.post {
-            if (!closed && speaking && id == generation.toString()) {
-                speaking = false
-                val private = place?.private == true
-                // Words that began just before the end are kept, except on a speaker, where they may be the reply's.
-                if (private) gate.replyOver() else if (!gate.talkedOver) gate.pause()
-                if (!gate.talkedOver) { reading = null; place = null }
-                restart(if (private || gate.talkedOver) 0 else 350)
-            }
+            val playing = reading?.takeIf { !closed && speaking && it.part(id) != null } ?: return@post
+            playing.read(id)
+            if (playing.over) finished()
         }
+    }
+
+    private fun finished() {
+        speaking = false
+        val private = place?.private == true
+        // Words that began just before the end are kept, except on a speaker, where they may be the reply's.
+        if (private) gate.replyOver() else if (!gate.talkedOver) gate.pause()
+        if (!gate.talkedOver) { reading = null; place = null }
+        restart(if (private || gate.talkedOver) 0 else 350)
     }
 
     fun close() {

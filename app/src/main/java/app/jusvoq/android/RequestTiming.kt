@@ -159,7 +159,9 @@ internal object RequestTimesText {
         return joined(
             part("Hearing you", "سماع كلامك", n.lastSound ?: n.soundEnd, n.finalWords, english),
             part("Preparing", "التجهيز", n.finalWords, asked, english).takeIf { asked != null && asked - n.finalWords >= 50 },
-            part(model ?: "Model", model ?: "النموذج", asked, n.answered?.let { maxOf(it, n.finalWords) }, english),
+            part(model ?: "Model", model ?: "النموذج", asked, 
+                // A reply that is read while it arrives ends the wait before its last word is there.
+                n.answered?.let { maxOf(minOf(it, n.replyStart ?: it), n.finalWords) }, english),
             part("Action", "التنفيذ", n.actionStart, n.actionDone, english),
             part("Starting the voice", "بدء الصوت", n.replyStart, n.replyHeard, english),
             transport(n),

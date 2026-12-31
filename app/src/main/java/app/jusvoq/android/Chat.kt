@@ -7,6 +7,7 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -45,6 +46,8 @@ internal class Chat(
     private val clock: () -> Long = { System.nanoTime() / 1_000_000 },
     private val listening: Listening = Listening.NONE,
     private val times: RequestTimes = RequestTimes.shared,
+    /** Reads a reply while it is still being written. Without it every reply is read when it is complete. */
+    private val parts: PartVoice? = null,
     private val hangUp: (PendingEnd.Ticket) -> Unit,
 ) {
     private class Said(
@@ -84,6 +87,8 @@ internal class Chat(
     @Volatile private var inputs = 0 // everything the user said, typed or stopped
     /** The last thing done was this one, so "that's wrong" means it. */
     @Volatile private var repeated: OwnWay? = null
+    /** The reply that is being written or was written last. */
+    @Volatile private var live: LiveReply? = null
     @Volatile private var reading: RequestTiming? = null // the request whose reply is about to be heard
 
     val busy get() = work?.isActive == true
@@ -302,6 +307,7 @@ internal class Chat(
     @Synchronized
     private fun add(s: Said) {
         waiting.addLast(s)
+        live?.replaced() // a complete one is not affected
         if (!busy) work = scope.launch { answer() }
     }
 
@@ -318,6 +324,7 @@ internal class Chat(
     @Synchronized
     fun stop() {
         inputs++ // a reply that still waits to be read is not wanted any more
+        live?.withdraw()
         pendingEnd.invalidate()
         LaunchWatch.cancelCurrent()
         scrolls.clear()
@@ -336,11 +343,14 @@ internal class Chat(
             val done = ArrayList<String>()
             val sources = ArrayList<Source>()
             val guard = agent.readOnlyGuard()
+            // What was already read of replies that then broke off.
+            val broken = ArrayList<String>()
             var reply = ""
             var dropped = false
+            live = null
             try {
                 phase(Phase.Listening, Phase.Acting)
-                reply = turn(heard, done, guard, sources)
+                reply = turn(heard, done, guard, sources, broken)
             } catch (e: CancellationException) {
                 done += "stopped by the user before it was finished"
                 throw e
@@ -351,7 +361,7 @@ internal class Chat(
             } finally {
                 heard.forEach { it.early?.cancel() }
                 phase(Phase.Acting, Phase.Listening)
-                withContext(NonCancellable) { dropped = !keep(heard, done, reply, guard, sources) }
+                withContext(NonCancellable) { dropped = !keep(heard, done, reply, guard, sources, broken) }
             }
             if (dropped) heard.lastOrNull()?.let { tellDropped(it, currentCoroutineContext().job) }
         } while (!rest())
@@ -359,7 +369,7 @@ internal class Chat(
 
     /** One request from start to end: think, act, look, until the model writes its answer. [sources] gets what the answer cites. */
     private suspend fun turn(
-        heard: MutableList<Said>, done: MutableList<String>, guard: ReadOnlyTurn?, sources: MutableList<Source>,
+        heard: MutableList<Said>, done: MutableList<String>, guard: ReadOnlyTurn?, sources: MutableList<Source>, broken: MutableList<String>,
     ): String {
         fun dispatch() {
             if (BuildConfig.DEBUG) heard.lastOrNull()?.speech?.firstDispatch { ms, reused ->
@@ -499,6 +509,13 @@ internal class Chat(
             // A private session never shares a picture, whatever the hands would offer.
             val early = if (step == 1) reply else null
             val request = if (early != null) ready!!.asked else ModelClock(clock)
+            // An early answer is never read before its end: it was asked before the words were final.
+            val live = parts?.takeIf { early == null && guard == null && !readOnly && !prefs.quiet && !prefs.silent }?.let { voice ->
+                val timing = heard.lastOrNull()?.timing
+                val before = inputs // no lock here: the one who corrects holds it already
+                LiveReply(voice, SILENT, { Call.active && inputs == before && !listening.mayGoOn }) { reading = timing?.also { it.replying() } }
+            }
+            this.live = live
             val out = try { early?.await()?.getOrThrow() ?: run {
                 val jpeg = if (readOnly || !wanted) null else picture ?: shot.takeIf { step == 1 } ?: agent.picture()
                 picture = null
@@ -506,15 +523,34 @@ internal class Chat(
                 now[now.lastIndex] = now.last().pictured(jpeg != null)
                 request.sent()
                 try {
-                    withContext(request) { brain.chat(system, before + now, tools, jpeg, guard) }.also { request.answered() }
-                } catch (e: CancellationException) { throw e } catch (e: Exception) {
+                    if (live == null) withContext(request) { brain.chat(system, before + now, tools, jpeg, guard) }.also { request.answered() }
+                    else coroutineScope {
+                        val asking = async(request + live) { brain.chat(system, before + now, tools, jpeg, null) }
+                        live.giveUp = { asking.cancel() }
+                        asking.await().also { request.answered() }
+                    }
+                } catch (e: CancellationException) {
+                    if (live?.started == true) broken += live.spoken + CUT
+                    currentCoroutineContext().ensureActive()
+                    // Only the new words ended it, and they are answered next.
+                    if (live?.gaveUp != true) throw e
+                    null
+                } catch (e: Exception) {
+                    live?.withdraw()
+                    if (live?.started == true) broken += live.spoken + if (live.cut) CUT else BROKE
                     return cut ?: throw e
                 }
             } } finally { heard.lastOrNull()?.timing?.model(request, early != null, brain.onPlan) }
             awaitRest()
             guard?.requireCurrent()
             // A correction during inference supersedes every pending tool, including hang-up.
-            if (corrected()) {
+            if (out == null || corrected()) {
+                live?.withdraw()
+                if (live?.started == true) {
+                    if (out != null) broken += live.spoken + CUT
+                    // The model must know what the user already heard.
+                    now += Turn(JSONObject().put("role", "model").put("parts", JSONArray().put(words(live.spoken + CUT))), null)
+                }
                 trail?.spoil()
                 cited = emptyList()
                 val updated = JSONArray()
@@ -533,6 +569,10 @@ internal class Chat(
             val all = (0 until parts.length()).map(parts::getJSONObject)
             val calls = all.mapNotNull { it.optJSONObject("functionCall") }
             val text = all.filter { !it.optBoolean("thought") }.joinToString("") { it.optString("text") }.trim()
+            if (calls.isNotEmpty() && live != null) {
+                live.withdraw()
+                if (live.started) broken += live.spoken + if (live.cut) CUT else BROKE
+            }
             val back = JSONArray()
             val accepted = toolScope.accepts(calls)
             if (accepted && calls.singleOrNull()?.optString("name") == "end_call") {
@@ -651,8 +691,11 @@ internal class Chat(
 
     /** The user stopped [spoken] before its end, so the model must not take all of it as heard. A private session keeps no log. */
     fun cutShort(spoken: String): Unit = synchronized(log) {
+        val live = live
+        live?.stoppedByUser()
         val last = log.lastOrNull() ?: return
-        if (!last.fromUser && Call.plain(last.text).endsWith(spoken)) log[log.lastIndex] = last.copy(text = last.text + CUT)
+        val text = Call.plain(last.text)
+        if (!last.fromUser && !last.text.endsWith(CUT) && (text.endsWith(spoken) || live?.started == true && live.spoken.startsWith(spoken) && text.endsWith(live.spoken))) log[log.lastIndex] = last.copy(text = last.text + CUT)
     }
 
     private fun history(): List<Turn> = synchronized(log) {
@@ -680,21 +723,33 @@ internal class Chat(
     }
 
     /** False when the guard dropped the request, so nothing was kept or shown. */
-    private suspend fun keep(heard: List<Said>, done: List<String>, reply: String, guard: ReadOnlyTurn?, sources: List<Source>): Boolean {
+    private suspend fun keep(heard: List<Said>, done: List<String>, reply: String, guard: ReadOnlyTurn?, sources: List<Source>,
+        broken: List<String>): Boolean {
         // Same check as below, before anything is said.
         if (guard?.valid() == false) return false
         val silent = reply.isBlank() || SILENT in reply
         val aloud = !silent && !prefs.quiet && !prefs.silent && Call.active
         // Speak first: a transcription can take seconds, and saving encrypts and writes a file.
-        if (aloud) aloud(Call.plain(reply), heard.lastOrNull()?.timing, guard)
+        val live = live
+        if (!aloud) live?.withdraw()
+        else if (live?.finish(Call.plain(reply)) != true) aloud(Call.plain(reply), heard.lastOrNull()?.timing, guard)
         val said = heard.mapNotNull { s -> runCatching { withTimeoutOrNull(4000) { s.text.await() } }.getOrNull() }
             .filter { it.isNotBlank() }.joinToString(" ")
         // Waiting for a transcription can outlive the protected window.
         if (guard?.valid() == false) return aloud // what was already said was not dropped
-        if (silent && (said.isEmpty() || done.isEmpty())) return true
+        if (silent && broken.isEmpty() && (said.isEmpty() || done.isEmpty())) return true
         val did = if (done.isEmpty()) "" else "(what you did: " + done.takeLast(12).joinToString("; ") + ") "
-        val mine = if (silent) "" else reply
-        if (!readOnly) synchronized(log) { log += listOf(Line(true, said.ifEmpty { "(not clear)" }), Line(false, did + mine)) }
+        val mine = (broken + if (silent) "" else reply).filter { it.isNotEmpty() }.joinToString("\n")
+        // Under the same lock as [cutShort], so a reply stopped just now is marked in one of the two places.
+        if (!readOnly) synchronized(log) {
+            log += listOf(Line(true, said.ifEmpty { "(not clear)" }), Line(false, did + mine + if (live?.cut == true && !silent) CUT else ""))
+        }
+        // The user heard these words, so they also stay readable.
+        if (broken.isNotEmpty() && !prefs.silent && Call.active) for (part in broken) {
+            Call.endLine()
+            Call.transcript(false, part.removeSuffix(CUT).removeSuffix(BROKE) + " …")
+            Call.endLine()
+        }
         val shown = !silent && (readOnly || !prefs.silent) && Call.active
         if (shown) {
             trace("said: $reply")
@@ -716,6 +771,7 @@ internal class Chat(
         /** The only tools a learned task may have used. */
         private val LEARNED = ACTIONS + setOf("find", "screen")
         const val CUT = " (the user stopped this reply before its end)"
+        const val BROKE = " (this reply broke off here, the user heard only this much)"
         const val DROPPED_EN = "The screen changed, so I dropped that request. Ask again."
         const val DROPPED_AR = "تغيّرت الشاشة، فتركت طلبك. اطلبه مرة ثانية."
     }

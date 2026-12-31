@@ -178,7 +178,7 @@ internal class PlanSocket(
         val from = before?.follows(body)
         link.chain = null
         val sent = event(body, before?.id, from)
-        val reader = ResponsesReader(tools, search) { context.ensureActive(); onText(it) }
+        val reader = ResponsesReader(tools, search, context[LiveReply]) { context.ensureActive(); onText(it) }
         val until = clock() + LONGEST
         var begun = false
         var over = false

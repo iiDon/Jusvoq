@@ -333,3 +333,16 @@ A sleep is replaced only where an event or a cheap read says the same thing soon
 Not shortened: the 50 ms after the call island stops taking touches and the 250 ms before a further Back, because no event says when Android applied them, and the prompt guards. A lost press is never repeated: a slow one looks the same, and a second press could undo a switch or open a page twice.
 
 Bluetooth passes two pages on Android's own Settings. The first one is opened with `FLAG_ACTIVITY_NO_HISTORY`, so it is gone once the next page is open and one Back less leads to the user's app.
+
+## Reading a reply from its first sentence
+
+A chat reply used to be read when all of it had arrived. On the Responses routes (HTTP and WebSocket) the voice now starts with the first complete sentence.
+
+**What allows it.** Text before a tool call could claim something that has not happened. So only a message whose first event, [`response.output_item.added`](https://developers.openai.com/api/reference/resources/responses/streaming-events), already has `phase: "final_answer"` is read early. OpenAI documents `commentary` for notes before tool calls and `final_answer` for [the completed answer](https://developers.openai.com/api/docs/guides/reasoning#phase-parameter). The field is optional and OpenAI's example of that event does not show it. Without it the reply is read at its end, as before. The documentation does not say in words that no tool call can follow a final answer. If one does, the voice stops at once and the history says that the reply broke off.
+
+- Not for a request made before the final words, a private session, quiet or silent replies, or while the user may still be talking.
+- A correction, a stop, a touch, a mute, a phone call, a failed stream or `[silent]` later in the text stops the voice. Nothing more of that reply is read. New words also end the request, so the user does not wait for the rest. The history keeps only what was heard, marked as cut short. If the stream had finished, it keeps the whole reply with that mark.
+- All parts are one reading. A late part is waited for in silence with the microphone closed, and the check for the app's own voice knows every word given to the engine so far.
+- A part ends at `.`, `!`, `?`, `؟` or a new line when something follows it. Numbers, abbreviations, links, list numbers and open brackets do not end one. Citation marks and links are cleaned over the whole text so far. Once a list of sources may have begun, the rest waits for the end.
+
+Simulated with a virtual clock at 60 tokens a second, four characters each, the first word comes earlier by 0 ms for one sentence, about 0.5 s for three and about 1.1 s for six. **No live model or phone was measured.**

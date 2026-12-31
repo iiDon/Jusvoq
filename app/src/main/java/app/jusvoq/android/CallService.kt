@@ -129,7 +129,7 @@ class CallService : Service() {
                 onEarlyDrop = { chat?.dropEarly() }, onCut = { chat?.cutShort(it) },
                 silenceAfter = { chat?.silenceAfter(it) ?: SentenceEnd.OPEN }, onHeard = { chat?.replyHeard() }) { chat?.ask(it) }
             chat = Chat(scope, brain, agent, ChatMemory(memory::add), prefs.chatSettings(), { speech?.speak(it) }, ::trace, pendingEnd,
-                SystemClock::elapsedRealtime, checkNotNull(speech).listening) {
+                SystemClock::elapsedRealtime, checkNotNull(speech).listening, parts = speech) {
                 deferEnd(it, null)
             }
             if (!access.readOnly) {
