@@ -40,6 +40,10 @@ internal class PromptStop(message: String) : ActionFailed(message)
 /** Something is not in this page's tree, or the app cannot bring it on screen. Paging can still find it. */
 internal class NotReachable(message: String) : ActionFailed(message)
 
+/** The command is a complete sentence of the user that the phone understood itself. Only [Agent.shortcut] adds it, never a tool call. */
+internal object OwnWords : kotlin.coroutines.AbstractCoroutineContextElement(OwnWordsKey)
+internal object OwnWordsKey : kotlin.coroutines.CoroutineContext.Key<OwnWords>
+
 /** The hands and eyes: reads the screen, takes pictures of it, taps and types. Idle outside a call. */
 class PhoneControl : AccessibilityService() {
     private val prefs by lazy { Prefs(this) }
@@ -430,7 +434,7 @@ class PhoneControl : AccessibilityService() {
                 else -> {
                     val (app, label) = if (c.app.isEmpty()) "" to "" else exactApp(c.app)
                     if (app == packageName) throw ActionFailed("Jusvoq does not change its own settings. The user can do it in Settings")
-                    Ways.turn(Way.of(c.with)!!, c.text == "on", label, Build.VERSION.SDK_INT, WayHands(app, confirmRisky))
+                    Ways.turn(Way.of(c.with)!!, c.text == "on", label, Build.VERSION.SDK_INT, WayHands(app, confirmRisky, asked = currentCoroutineContext()[OwnWordsKey] != null))
                 }
             }
             "open" -> openApp(c.text)
@@ -668,7 +672,7 @@ class PhoneControl : AccessibilityService() {
     }
 
     /** [app]: the package whose page is meant. It remembers the last look, so a press lands on what was just checked. */
-    private inner class WayHands(private val app: String, private val confirmRisky: Boolean) : WayPhone {
+    private inner class WayHands(private val app: String, private val confirmRisky: Boolean, override val asked: Boolean = false) : WayPhone {
         private val origin = rootInActiveWindow?.packageName?.toString()
         private var page = ""
         private var seen: Snapshot? = null
@@ -708,6 +712,10 @@ class PhoneControl : AccessibilityService() {
 
         override suspend fun press(part: WayScreen.Part) {
             press(Target.Ref(part.id), confirmRisky, long = false, retry = false, known = known(part))
+        }
+
+        override suspend fun pressOff(part: WayScreen.Part) {
+            press(Target.Ref(part.id), confirmRisky, long = false, retry = false, known = known(part), off = true)
         }
 
         override suspend fun set(part: WayScreen.Part, percent: Int) {
@@ -1030,8 +1038,9 @@ class PhoneControl : AccessibilityService() {
     /**
      * [known]: the element and the screen it was just found on, so it needs no second search. Such a caller looks for the result
      * itself, so the press does not wait for a quiet screen first, except while a permission prompt is still possible.
+     * [off]: see [WayPhone.pressOff].
      */
-    private suspend fun press(t: Target, confirmRisky: Boolean, long: Boolean, retry: Boolean = true, known: Pair<Element, Snapshot>? = null): String {
+    private suspend fun press(t: Target, confirmRisky: Boolean, long: Boolean, retry: Boolean = true, known: Pair<Element, Snapshot>? = null, off: Boolean = false): String {
         var found = known ?: if (t is Target.Named) named(t.text) else null
         var e = found?.first ?: resolve(t)
         fun spot() = if (e != null) Place(e!!.box, e!!.node) else null
@@ -1056,7 +1065,10 @@ class PhoneControl : AccessibilityService() {
         val window = under?.node?.windowId ?: rootInActiveWindow?.windowId
         val title = under?.title.orEmpty()
         val said = local("Press \"${title.take(80)}\"", "الضغط على \"${title.take(80)}\"")
-        val confirmed = approve(said, under?.names ?: listOf(""), screen, x, y, confirmRisky)
+        // The switch as it is now, after any wait above.
+        if (off && (under == null || !Ways.turnsOff(under.title, under.on))) throw ActionFailed("The button changed. Inspect it again.")
+        val names = under?.names ?: listOf("")
+        val confirmed = approve(said, if (off) Ways.withoutAllow(names) else names, screen, x, y, confirmRisky)
         if (under != null && !validPress(under, window, x, y, confirmed)) {
             // A settings subtitle may load between lookup and action. Resolve the unique
             // name once more, in the same window, and repeat every safety check.
@@ -1076,6 +1088,8 @@ class PhoneControl : AccessibilityService() {
             throw ActionFailed("The button changed. Inspect it again.")
         }
 
+        // The user can have been faster. Another press would turn it on again.
+        if (off && under?.node?.let(::NodeItem)?.let { if (it.checkable) it else ScreenText.inner(it) }?.checked != true) throw ActionFailed("The button changed. Inspect it again.")
         val target = e?.node?.let { n ->
             generateSequence(n) { it.parent }.take(6).firstOrNull { if (long) it.isLongClickable else it.isClickable }
         }

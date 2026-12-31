@@ -144,6 +144,7 @@ class OwnWaysTest {
         }
         override suspend fun shortcut(attempt: ScrollContext.Attempt, beforeDispatch: () -> Unit): JSONObject = error("no shortcut expected")
         override suspend fun write(answer: String) {}
+        override fun answer(question: PhoneQuestion, english: Boolean) = "It is five."
         override fun stop() {}
         override suspend fun transcribe(wav: String) = ""
         override suspend fun chat(system: String, turns: List<Turn>, tools: JSONArray, jpeg: String?, guard: ReadOnlyTurn?): Turn {
@@ -446,6 +447,13 @@ class OwnWaysTest {
             assertEquals("$text: only the model decides what comes next", pressed, rig.pressed)
             assertEquals(1, rig.requests.size)
         }
+        // The phone answered something itself in between, which did nothing.
+        val asked = taught()
+        asked.ask(ASK)
+        asked.ask("what time is it")
+        assertEquals("It is five.", asked.said.last())
+        asked.ask("wrong")
+        assertFalse(asked.known())
         for (text in listOf("open my photos page", "wrongful termination law page", "notes about that")) {
             val rig = taught()
             rig.ask(ASK)

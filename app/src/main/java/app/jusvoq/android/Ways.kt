@@ -142,7 +142,11 @@ internal interface WayPhone {
     fun state(way: Way): Boolean?
     /** Android's own number for the brightness, or null when it changes by itself. */
     fun light(): Int?
+    /** The user asked for exactly this in a complete sentence of their own. False for everything a model chose. */
+    val asked: Boolean get() = false
     suspend fun press(part: WayScreen.Part)
+    /** Presses the switch [part] of an app's notifications only while it is still on. See [Ways.turnsOff]. */
+    suspend fun pressOff(part: WayScreen.Part) = press(part)
     suspend fun set(part: WayScreen.Part, percent: Int)
     /** One page further down. False when there is no more. */
     suspend fun more(): Boolean
@@ -314,9 +318,23 @@ internal object Ways {
         }
     }
 
-    private fun refuse(part: WayScreen.Part, s: WayScreen, what: String) {
+    private val allows = keys("Allow notifications|السماح بالإشعارات")
+
+    /**
+     * "Allow" makes a press sensitive, but switching off "Allow notifications" allows nothing. So for this one switch, while it is on,
+     * its title alone does not count. Every other word of its row does, and so does "allow" on anything else. The callers make sure
+     * that the user said it themselves and that the page is about the app they named.
+     */
+    fun turnsOff(title: String, on: Boolean?) = on == true && title(title) in allows
+
+    /** [names] as the safety check reads them for such a switch. */
+    fun withoutAllow(names: List<String>) = names.map { name ->
+        name.split(" · ").joinToString(" · ") { if (title(it) in allows) "Notifications" else it }
+    }
+
+    private fun refuse(part: WayScreen.Part, s: WayScreen, what: String, off: Boolean = false) {
         if (!part.enabled) throw HandedOver("Opened the page for $what. The control is there but cannot be used now. Nothing was pressed.")
-        if (Rules.ask(part.names, s.texts) != Rules.Ask.NOTHING) throw HandedOver("Opened the page for $what. This one needs the user's confirmation. Nothing was pressed.")
+        if (Rules.ask(if (off) withoutAllow(part.names) else part.names, s.texts) != Rules.Ask.NOTHING) throw HandedOver("Opened the page for $what. This one needs the user's confirmation. Nothing was pressed.")
     }
 
     /** Opens the row [found] on the way. It changes no setting, but it is checked like any other press. False when the switch itself is there now. */
@@ -418,9 +436,10 @@ internal object Ways {
         val (found, s) = again(first, front, phone, find)
             ?: throw HandedOver("Opened the page for $what. It changed before the press. ${if (depth == 0) UNTOUCHED else ON_THE_WAY}")
         val now = found as One
-        refuse(now.press, s, what)
+        val off = way == Way.NOTIFICATIONS && !on && phone.asked && turnsOff(now.press.title, now.press.on) && way.proof(app).all { it in s.titles }
+        refuse(now.press, s, what, off)
         var held: Long? = null
-        once(what, front, phone, find, { phone.press(now.press) }) {
+        once(what, front, phone, find, { if (off) phone.pressOff(now.press) else phone.press(now.press) }) {
             val real = phone.state(way)
             val done = if (real != null) real == on else {
                 val shows = phone.look().let { it.app == front && (find(it) as? One)?.on == on }

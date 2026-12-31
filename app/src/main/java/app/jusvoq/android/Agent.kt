@@ -129,7 +129,7 @@ internal class Agent(
     /** Local navigation consumes only a receipt. Models always get fresh screen evidence. */
     override suspend fun shortcut(attempt: ScrollContext.Attempt, beforeDispatch: () -> Unit): JSONObject =
         timed({ it.optBoolean("ok") }) {
-            actionBatch(listOf(attempt.line), screen = null) { execute(it, beforeDispatch) }
+            kotlinx.coroutines.withContext(OwnWords) { actionBatch(listOf(attempt.line), screen = null) { execute(it, beforeDispatch) } }
         }
 
     private val phoneBook = DevicePhoneBook(context)
