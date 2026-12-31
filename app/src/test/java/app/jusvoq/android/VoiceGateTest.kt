@@ -53,6 +53,38 @@ class VoiceGateTest {
         assertEquals(1, asked)
     }
 
+    /** Someone goes on in just the moment in which a reply starts. A piece is always being recorded then. */
+    @Test fun aWordThatBeginsWhileTheReplyStartsKeepsItsFirstSound() {
+        for (sameMicrophone in listOf(true, false)) {
+            gate.open()
+            gate.arm()
+            hear(20, 30)
+            val soft = hear(140, 1) // too soft to count as a voice yet
+            val running = gate.epoch
+            val before = gate.moment()
+            assertEquals(VoiceGate.BEFORE, before.size)
+            gate.pause()
+            gate.open(goingOn = sameMicrophone)
+            gate.guard(ReplyEar(null), before)
+            val recorded = hear(3000, 1, epoch = running)
+            val words = hear(3000, 8)
+            assertTrue(gate.talkedOver)
+            val pipe = Pipe()
+            gate.attach(pipe)
+            hear(3000, 1)
+            val expected = soft + (if (sameMicrophone) recorded else emptyList()) + words
+            val at = pipe.got.indexOfFirst { it === soft.single() }
+            assertTrue(at >= 0)
+            expected.forEachIndexed { i, piece -> assertSame("$sameMicrophone $i", piece, pipe.got[at + i]) }
+            gate.pause()
+        }
+        gate.open()
+        gate.arm()
+        hear(20, 5)
+        gate.pause()
+        assertEquals("nothing is kept once listening stopped", 0, gate.moment().size)
+    }
+
     @Test fun aShortClickIsNotAVoice() {
         gate.open()
         gate.arm()
@@ -332,6 +364,44 @@ class VoiceGateTest {
     @Test fun aSentenceThatEndedAfterTheLongWaitLeavesNoGap() {
         quietUntilTheEnd(say(null), 3)
         assertFalse(gate.mayGoOn)
+    }
+
+    @Test fun finalWordsThatSoundCompleteLetAReplyStartSooner() {
+        quietUntilTheEnd(say(SentenceEnd.COMPLETE), 3)
+        gate.judged(SentenceEnd.SETTLED)
+        gate.end(words = true)
+        hear(20, 6)
+        assertTrue(gate.tooSoon)
+        hear(20, 1)
+        assertFalse(gate.tooSoon)
+        assertTrue("hanging up still waits longer", gate.mayGoOn)
+        hear(3000, 1); hear(20, SentenceEnd.SETTLED)
+        assertTrue("any sound after the sentence takes that back", gate.tooSoon)
+        hear(20, VoiceGate.SENTENCE_END)
+        assertFalse(gate.tooSoon)
+    }
+
+    @Test fun theJudgementOfOneSentenceDoesNotShortenTheNext() {
+        quietUntilTheEnd(say(SentenceEnd.COMPLETE), 3)
+        gate.judged(SentenceEnd.SETTLED)
+        gate.end(words = true)
+        hear(20, 40)
+        gate.attach(Pipe())
+        hear(3000, 20); hear(20, 25)
+        gate.finish()
+        assertTrue(gate.tooSoon)
+    }
+
+    @Test fun theRecognizerHasHeardAllOnlyInSilenceAndWhenItReadEverything() {
+        assertNull("its own microphone", gate.heardOut())
+        val pipe = say(null, late = VoiceGate.HEARD_OUT - 1)
+        assertEquals(false, gate.heardOut())
+        hear(20, 1)
+        assertEquals(true, gate.heardOut())
+        pipe.reads = false
+        assertEquals(false, gate.heardOut())
+        gate.finish()
+        assertEquals(true, gate.heardOut())
     }
 
     @Test fun pauseForgetsSomeoneWhoGoesOn() {

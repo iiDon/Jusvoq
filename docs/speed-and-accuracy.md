@@ -194,10 +194,39 @@ The wait starts at the last spoken word, not at the final transcript. With our o
 - 0.48 s is longer than the usual gaps between words of one breath, and leaves time for the last partial result plus those 350 ms. Partial results that come late make the wait longer, up to the old limit. The values are a starting point: only real speech can confirm them.
 - These are upper limits. A recognizer that notices the end by itself was faster before too, so the real saving is at most 1.04 s and 0.76 s.
 - **Nothing runs before the final words.** When someone goes on within 1.52 s of their last word, the gate keeps all of that sound for the next recognizer. A phone action or a model step that has not started waits for those words, at most 8 seconds, and the model gets both parts. An action that had already run stays, and the next words reach the model with it in the conversation.
-- Reading a reply closes the microphone in most cases, so it does not start before those 1.52 s have passed. **A spoken answer to “what time is it” is therefore shown sooner but not heard sooner.**
+- A reply read aloud closes the microphone or, on a speaker, covers the user's voice. See the next section for when it may start.
 - Recognizers that open the microphone themselves are unchanged. Android's silence extras are not set, because their documentation says they may have no effect, and services treat them differently.
 
 `SentenceEndTest`, `VoiceGateTest` and `ContinuationTest` check this in Arabic and English with a synthetic clock and synthetic sound. They prove the rules, not how a real recognizer behaves.
+
+## When the voice may start
+
+No reply used to be read before 1.52 s of silence. Now the **final** words are judged by the same `SentenceEnd`: words that sound complete need 0.76 s, all others still 1.52 s. The long wait also stays
+
+- after any sound that follows the sentence, and while someone really goes on,
+- for words that may be the reply's own, and in private sessions,
+- when the user could not be heard over the reply: the microphone is closed then, the recognizer is not known to take our sound, the reply before on this speaker taught no echo yet, or the user's voice is not at least twice as loud as the echo would need.
+
+On a speaker `ReplyEar` used to be deaf for the first second of a reply, while it learned the echo. Now it remembers the echo of the reply before, for the same devices and volume. Until 2 s after the user's last word it listens from the start, and a voice counts when it is four times louder than that echo for 0.2 s. The first reply on a speaker, or after a volume change, therefore still waits 1.52 s.
+
+**Early requests.** Once the microphone was silent for 0.48 s and the recognizer read everything, partial words need to stay the same for only 120 ms instead of 350 ms. The measured last change came 0.08 to 0.50 s after the last sound. In a simulation of these late changes (spread by 30 and 80 ms, with other changes before them) this asked 229 ms before the final words on average, and 6 % of the requests had incomplete words. The old rule gave 89 ms and 26 %. 0.40 s of silence gave 234 ms and 11 %, 0.52 s gave 185 ms and 1 %. While the user may still be talking only one early request is made, and the second is kept for the silence. A recognizer with its own microphone keeps the old times.
+
+`QuickStartTest` runs the real gate, early requests, chat and ear on one clock, with recognizer times measured on an emulator with computer voices. Seconds from the last sound to the first sound of the reply, for a model that answers in:
+
+| Request, before → after | 0.3 s | 0.6 s | 1.2 s |
+| --- | ---: | ---: | ---: |
+| English, short | 1.62 → 0.95 | 1.64 → 1.25 | 1.96 → 1.85 |
+| English, with a pause | 1.63 → 0.87 | 1.65 → 1.37 | 1.97 → 1.97 |
+| English, open (“write a poem…”) | 1.64 → 1.64 | 1.62 → 1.62 | 1.98 → 1.86 |
+| Arabic, short | 1.69 → 1.07 | 1.71 → 1.32 | 2.15 → 1.92 |
+| Arabic, with a pause | 1.67 → 1.28 | 1.67 → 1.60 | 2.19 → 2.20 |
+| Arabic, open | 1.68 → 1.66 | 1.74 → 1.67 | 2.34 → 1.95 |
+
+These are the times when the short wait is allowed. When it is not, only the earlier request helps, mostly with the slower model.
+
+**Words that follow a pause.** The same test lets the user go on for one second after a complete question, with pauses from 0.68 to 1.6 s (120 runs for each model). With a headset nothing is lost, before and after. On a speaker with a known echo 15, 15 and 0 were lost before (0.3, 0.6 and 1.2 s), and none now. What changes is how they arrive: with the 0.3 s model 100 of the 120 stop a reply that has just begun and become the next request, instead of joining the first one (15 before with a headset). On a speaker the microphone opens again for the reply, assumed to take 0.16 s. The first moment of the words can be missing then, and a word of a quarter second can fall into it completely. That is not more often than before, but at other pauses.
+
+**Not done:** the second half of a question gets no early request while the first half is being answered. That request would have to contain what the running step ends with, its answer or what was already read of it, and this is not known before it ends.
 
 ## Where the time goes on a real phone
 

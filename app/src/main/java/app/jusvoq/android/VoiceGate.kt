@@ -68,11 +68,16 @@ internal class VoiceGate(
     private var more = 0
     private var next = false // someone goes on, and no recognizer listens to it yet
     private var going = false // the running cycle has the rest of the sentence before it
+    private var judged = SENTENCE_END // silence after which a reply to the final words may be read
+    private var spoken = 0.0 // loudness of this sentence, summed over its loud pieces
+    private var loudPieces = 0
 
     /** True from the first sound of such a continuation until its words are known, or known to be none. */
     @get:Synchronized override val goesOn get() = next || going
     /** Also true while it is too early to say. */
     @get:Synchronized override val mayGoOn get() = next || going || gap
+    /** Any sound after the sentence takes the judgement back. */
+    @get:Synchronized override val tooSoon get() = next || going || gap && (more > 0 || quiet < judged)
 
     /** Someone talked while a reply was read. True until a recognizer gets the words. */
     @get:Synchronized var talkedOver = false
@@ -81,11 +86,12 @@ internal class VoiceGate(
     /** True while a recognizer cycle runs on our sound. */
     @get:Synchronized val attached get() = sink != null
 
+    /** [goingOn]: the same microphone only changes from a sentence to the reply, so the piece it is recording right now still counts. */
     @Synchronized
-    fun open() {
+    fun open(goingOn: Boolean = false) {
         if (open) return
         open = true
-        epoch++
+        if (!goingOn) epoch++
     }
 
     /** Stops at once and forgets everything heard so far. */
@@ -106,9 +112,13 @@ internal class VoiceGate(
         detach()
     }
 
-    /** A reply is read now. Until [ear] hears a person in it, sound is only remembered for a moment. */
+    /** The last moment of sound, for a reply that starts now. Someone who goes on in just this moment would lose their first word. */
     @Synchronized
-    fun guard(ear: ReplyEar) {
+    fun moment(): List<ByteArray> = if (open && ear == null) waiting.takeLast(BEFORE) else emptyList()
+
+    /** A reply is read now. Until [ear] hears a person in it, sound is only remembered for a moment. [before]: see [moment]. */
+    @Synchronized
+    fun guard(ear: ReplyEar, before: List<ByteArray> = emptyList()) {
         if (!open) return
         this.ear = ear
         armed = false
@@ -116,6 +126,7 @@ internal class VoiceGate(
         loud = 0
         talkedOver = false
         waiting.clear()
+        waiting.addAll(before)
     }
 
     /** The reply is over. A voice that started during it is not lost. */
@@ -148,9 +159,37 @@ internal class VoiceGate(
         enough = SENTENCE_END
         changedAt = null
         sound = null
+        judged = SENTENCE_END
+        spoken = 0.0
+        loudPieces = 0
         going = next
         forgetBack()
         next = false
+    }
+
+    /** The running cycle's recognizer really reads our sound. */
+    @get:Synchronized val read get() = sink != null && taken
+
+    /** The words are final. A reply to them may be read after [silence] pieces, see [Listening.tooSoon]. */
+    @Synchronized
+    fun judged(silence: Int) { if (sink != null) judged = silence }
+
+    /** Until then someone may still go on, so a reply must listen from its first moment. Null when no voice was heard. */
+    @Synchronized
+    fun goOnUntil(): Long? = voiceAt?.plus(MAY_GO_ON_MS)
+
+    /** This sentence was so loud that the same voice would clearly be heard over a sound of [level]. */
+    @Synchronized
+    fun louderThan(level: Double) = loudPieces > 0 && spoken / loudPieces >= 2 * maxOf(ReplyEar.room(floor), level)
+
+    /**
+     * The user has been silent for [HEARD_OUT] and the recognizer has read all of it, so hardly any new words will come.
+     * Null when this is not known because the recognizer uses its own microphone.
+     */
+    @Synchronized
+    fun heardOut(): Boolean? {
+        val from = sink ?: return null
+        return !feeding || voiced && quiet >= HEARD_OUT && waiting.isEmpty() && from.unread() <= PIECE
     }
 
     /** The partial words of this sentence changed. [silence] pieces are enough to end it while they stay the same. */
@@ -254,6 +293,7 @@ internal class VoiceGate(
         }
         quiet = if (voice) 0 else quiet + 1
         if (voice) voiceAt = now()
+        if (voice && feeding) { spoken += level; loudPieces++ }
         if (gap) {
             if (voice) more++
             if (more >= GOES_ON && talking) {
@@ -320,8 +360,11 @@ internal class VoiceGate(
         const val PAUSE = 10 // silence after which a recognizer may already have ended the sentence
         const val BACK = 25 // a recognizer that still listens after this did not end in the pause
         const val GOES_ON = 5 // loud pieces after a sentence that count as more of it, not as a knock
+        const val HEARD_OUT = 12 // 0.48 s: the last partial words came at most 0.5 s after the voice, see docs/speed-and-accuracy.md
         const val SILENCE = 200
         const val LONGEST = 1500
+        /** Longer than [SENTENCE_END], because opening the microphone for a reply on a speaker can miss a very short word. */
+        const val MAY_GO_ON_MS = 2000L
         const val IGNORED_MS = 2000L
         const val STUCK_MS = 3000L
         /** Someone spoke this long after the words last changed, so words are still missing. */
@@ -336,6 +379,8 @@ internal interface Listening {
     val goesOn: Boolean get() = false
     /** The user goes on, or paused so briefly that they still might. */
     val mayGoOn: Boolean get() = false
+    /** A reply read aloud must not start yet. Shorter than [mayGoOn] when the final words sound complete. */
+    val tooSoon: Boolean get() = mayGoOn
 
     companion object { val NONE = object : Listening {} }
 }

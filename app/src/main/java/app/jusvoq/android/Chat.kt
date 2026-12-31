@@ -99,9 +99,10 @@ internal class Chat(
     /**
      * [words] stopped changing but are not final. Look and ask the model now, so its answer may be ready in time.
      * Nothing here touches the phone. A private session never does this, and an utterance does it at most twice.
+     * [talking]: the user may still be speaking, so these words are often not all. The last request is kept for later.
      */
     @Synchronized
-    fun prepare(cycle: Any, words: String) {
+    fun prepare(cycle: Any, words: String, talking: Boolean = false) {
         if (readOnly || !Call.active || busy || waiting.isNotEmpty()) return
         val key = EarlyCue.key(words)
         val request = SpeechDraft.Prepared(words).withApps(agent.appNames)
@@ -112,7 +113,8 @@ internal class Chat(
         if (!prefs.guide && ContactRequest.expected(words)) return
         if (agent.ways?.find(words) != null) return
         if (cycle !== this.cycle) { this.cycle = cycle; asked = 0 }
-        if (asked >= MAX_EARLY) return
+        if (early?.key == key) return // offered again, now that the user is silent
+        if (asked >= if (talking) MAX_EARLY - 1 else MAX_EARLY) return
         asked++
         dropEarly()
         val before = history()
@@ -157,6 +159,9 @@ internal class Chat(
         return if (wait == SentenceEnd.SETTLED && !readOnly && agent.ways?.find(words) != null) SentenceEnd.COMPLETE else wait
     }
 
+    /** The same for a reply to these final words that is read aloud: never sooner than [SentenceEnd.SETTLED]. */
+    fun replyAfter(words: String): Int = if (readOnly) SentenceEnd.OPEN else maxOf(SentenceEnd.SETTLED, silenceAfter(EarlyCue.key(words)))
+
     /** The first sound of the latest reply. */
     fun replyHeard() {
         reading?.heard()
@@ -181,10 +186,11 @@ internal class Chat(
             reading = timing?.also { it.replying() }
             speak(text)
         }
-        if (!listening.mayGoOn) return start()
+        if (!listening.tooSoon) return start()
         val before = inputs
         scope.launch {
-            awaitRest(quiet = true)
+            val until = clock() + LONGEST_REST
+            while (listening.tooSoon && clock() < until) delay(40)
             if (inputs == before && Call.active && guard?.valid() != false) start()
         }
     }
@@ -519,7 +525,7 @@ internal class Chat(
                 (if (early != null) ready!!.live else LiveReply(SILENT)).also { reply ->
                     this.live = reply
                     if (early != null) reply.giveUp = { early.cancel() }
-                    reply.adopt(voice, { Call.active && inputs == before && !listening.mayGoOn }) { reading = timing?.also { it.replying() } }
+                    reply.adopt(voice, { Call.active && inputs == before && !listening.tooSoon }) { reading = timing?.also { it.replying() } }
                 }
             }
             this.live = live

@@ -13,7 +13,7 @@ internal class SpeechReplay(private val chat: Chat) {
         main.postDelayed(task, ms)
         val cancel: () -> Unit = { main.removeCallbacks(task) }
         cancel
-    }, { cycle, words ->
+    }, { cycle, words, _ ->
         StepTrace.mark("offered")
         chat.prepare(cycle, words)
     }, chat::dropEarly)

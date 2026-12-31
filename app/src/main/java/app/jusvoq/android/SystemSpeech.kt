@@ -26,12 +26,14 @@ internal class SystemSpeech(
     private val context: Context,
     private val english: Boolean,
     private val replyVoice: ReplyVoice,
-    onEarly: (cycle: Any, words: String) -> Unit,
+    onEarly: (cycle: Any, words: String, talking: Boolean) -> Unit,
     onEarlyDrop: () -> Unit,
     /** The user stopped this reply before its end. */
     private val onCut: (String) -> Unit,
     /** How much silence ends a sentence with these partial words, see [SentenceEnd]. */
     private val silenceAfter: (String) -> Int,
+    /** The same for a reply to these final words, see [Chat.replyAfter]. */
+    private val replyAfter: (String) -> Int,
     /** The first sound of a reply. */
     private val onHeard: () -> Unit,
     private val onText: (SpeechDraft.Final) -> Unit,
@@ -44,7 +46,7 @@ internal class SystemSpeech(
         main.postDelayed(task, ms)
         val cancel: () -> Unit = { main.removeCallbacks(task) }
         cancel
-    }, onEarly, onEarlyDrop)
+    }, onEarly, onEarlyDrop) { gate.heardOut() }
 
     /** [offline] asks for offline recognition only, which fails when the phone has no offline data for the language. */
     private class Recognizer(val name: String, val offline: Boolean, val create: () -> SpeechRecognizer)
@@ -95,6 +97,8 @@ internal class SystemSpeech(
     private val interruptions = Interruptions()
     private var canceller = AcousticEchoCanceler.isAvailable()
     private var place: Place? = null // set while a voice can stop the reply
+    private var ear: Pair<Place, ReplyEar>? = null // of the latest reply on a speaker
+    private var echo: Pair<Place, ReplyEar.Echo>? = null
     @Volatile private var reading: Reading? = null
     private var voice: TextToSpeech? = null
     private var closed = false
@@ -190,9 +194,10 @@ internal class SystemSpeech(
      * Keeps our microphone open while a reply is read, so a voice can stop it. No recognizer starts until then.
      * Does nothing where that is not safe. The user can still tap the island.
      */
-    private fun listenOver() {
+    private fun listenOver(until: Long = 0, before: List<ByteArray> = emptyList()) {
         gate.pause()
         place = null
+        learnEcho()
         val playing = reading ?: return
         if (Build.VERSION.SDK_INT < 33 || closed || held || !listenEnabled) return
         val proven = ownSoundFor()?.let(sound::proven) == true
@@ -200,9 +205,30 @@ internal class SystemSpeech(
         if (!interruptions.allowed(muted || Call.state.value.muted, proven, here.private, canceller)) return
         if (mic?.cancelEcho == here.private) closeMic()
         place = here
-        gate.open()
-        gate.guard(ReplyEar(playing.sound.takeUnless { here.private }))
+        gate.open(goingOn = before.isNotEmpty() && mic != null)
+        val own = ReplyEar(playing.sound.takeUnless { here.private }, echo?.takeIf { it.first == here }?.second, until)
+        ear = if (here.private) null else here to own
+        gate.guard(own, before)
         openMic(cancelEcho = !here.private)
+    }
+
+    private fun learnEcho() {
+        ear?.let { (where, own) -> own.learnedEcho?.let { echo = where to it } }
+        ear = null
+    }
+
+    /**
+     * True when someone who goes on just after a reply began would be heard. Otherwise their words would be lost, because
+     * reading closes the microphone or, on a speaker, drowns them.
+     */
+    private fun hearsOverReply(): Boolean {
+        if (Build.VERSION.SDK_INT < 33 || closed || held || !listenEnabled || !gate.attached) return false
+        val proven = ownSoundFor()?.let { gate.read || sound.proven(it) } == true
+        val here = place()
+        if (!interruptions.allowed(muted || Call.state.value.muted, proven, here.private, canceller)) return false
+        if (here.private) return true
+        learnEcho()
+        return echo?.takeIf { it.first == here }?.let { gate.louderThan(it.second.level) } == true
     }
 
     /** Android cannot tell Bluetooth headphones from a Bluetooth speaker, so [PRIVATE] has only the newer kind. */
@@ -354,10 +380,12 @@ internal class SystemSpeech(
             // Another reply takes the place of one that was still being written.
             if (reading?.open == true) stopReading()
             speaking = true
+            val until = if (Call.access.readOnly) 0 else gate.goOnUntil() ?: 0 // a private session works as before
+            val before = if (until > 0) gate.moment() else emptyList()
             pauseInput()
             val playing = Reading((++generation).toString(), ReplySound(android.os.SystemClock::elapsedRealtime), key)
             reading = playing
-            listenOver()
+            listenOver(until, before)
             say(playing, text, TextToSpeech.QUEUE_FLUSH)
             main.postDelayed({ if (speaking && reading === playing) { voice?.stop(); finished() } }, ReplyVoices.limit(rate))
         }
@@ -452,7 +480,12 @@ internal class SystemSpeech(
     private inner class Listener(private val cycle: SpeechDraft) : RecognitionListener {
         private val route = SpeechRoute(cycles, cycle, ::canHear) {
             it.sound = gate.sound() ?: ended?.let { at -> VoiceGate.Sound(null, at) }
-            if (interruptions.settle(it.request)) onText(it)
+            // Words that may be the reply's own, or someone who could not be heard over the next one, get the long wait.
+            val doubtful = interruptions.doubtful
+            if (interruptions.settle(it.request)) {
+                gate.judged(if (doubtful || !hearsOverReply()) SentenceEnd.OPEN else replyAfter(it.request.text))
+                onText(it)
+            }
         }
         private val said = HeardWords()
         private var words = false
