@@ -174,11 +174,23 @@ class PhoneControl : AccessibilityService() {
         return rootInActiveWindow?.takeIf { it.packageName == app }?.let(::shows) == true
     }
 
+    private val ownWindows = HashSet<Int>()
+
+    /** Our pointer and captions are no change of the page. Events about windows name no app, so those are told apart by their window. */
+    private fun ours(event: AccessibilityEvent): Boolean {
+        if (event.packageName == packageName) return true
+        if (event.eventType != AccessibilityEvent.TYPE_WINDOWS_CHANGED) return false
+        if (event.windowId in ownWindows) return true
+        val mine = windows.any { it.id == event.windowId && it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY }
+        if (mine) ownWindows += event.windowId
+        return mine
+    }
+
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
         if (BuildConfig.DEBUG) StepTrace.screenEvent()
         if (quietWindows) return
         epochs.onWindowEvent(event.eventType, event.packageName?.toString(), Call.access.restrictedPackage)
-        if (event.packageName != packageName) lastChange = SystemClock.uptimeMillis()
+        if (!ours(event)) lastChange = SystemClock.uptimeMillis()
         val watch = scrollWatch
         if (watch != null && !watch.moved && event.eventType == AccessibilityEvent.TYPE_VIEW_SCROLLED &&
             NativeActions.moved(watch.direction, event.scrollDeltaX, event.scrollDeltaY) && event.source == watch.node
