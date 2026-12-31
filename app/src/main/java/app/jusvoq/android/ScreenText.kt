@@ -341,6 +341,10 @@ internal class ScreenText(private val w: Int, private val h: Int) {
             it.visible && (it.kind.endsWith("ProgressBar") && it.percent == null || depth < 3 && loading(it, depth + 1))
         }
 
+        /** The element or the closest one around it that takes a press itself. Null when only a tap at its place can reach it. */
+        fun presses(n: UiNode, long: Boolean = false): UiNode? =
+            generateSequence(n) { it.parent }.take(6).firstOrNull { if (long) it.longClickable else it.clickable }
+
         private fun actionable(n: UiNode) = n.clickable || n.editable || n.checkable || n.longClickable
         private fun plain(n: UiNode) = !actionable(n) && !n.scrollable && n.percent == null
 

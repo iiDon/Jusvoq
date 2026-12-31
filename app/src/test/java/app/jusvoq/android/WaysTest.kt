@@ -183,6 +183,28 @@ class WaysTest {
         assertTrue(fails(refused, false).startsWith("the user refused"))
     }
 
+    @Test fun aPressThatWasNeverSentMayBeDoneByTheModel() {
+        class Rebuilt(on: Boolean, real: Boolean?, val meanwhile: Rebuilt.() -> Unit = {}) : Phone(on, real = real) {
+            var tries = 0
+            override suspend fun press(part: Part) { tries++; meanwhile(); throw NotSent("The button changed. Inspect it again.") }
+        }
+        for (real in listOf(true, null)) {
+            val phone = Rebuilt(true, real)
+            val why = handed(phone, false)
+            assertTrue(why, "Nothing was pressed" in why && "you may press it" in why)
+            assertFalse(why, "do not repeat" in why || "tried its control" in why)
+            assertEquals("not tried again here", 1, phone.tries)
+            assertTrue("no long wait for a press that never was", phone.clock < 2_000)
+        }
+        val user = Rebuilt(true, true) { on = false; real = false }
+        assertEquals("the user was faster", "wifi is off", turn(user, false))
+        val asks = Rebuilt(true, null) { app = "com.android.systemui" }
+        handed(asks, false).let { assertTrue(it, "Leave it to the user" in it && "you may press it" !in it) }
+        // Any doubt after the press was sent stays a warning.
+        val sent = object : Phone(true) { override suspend fun press(part: Part) { super.press(part); throw ActionFailed("The button changed. Inspect it again.") } }.apply { works = false }
+        assertTrue("do not repeat the press" in handed(sent, false, presses = 1))
+    }
+
     @Test fun aSwitchThatAndroidHidesIsLeftToTheUser() {
         val hidden = object : Phone(false, "Airplane mode") { override fun parts() = listOf(Part(3, "SIMs"), Part(4, "Data Saver", false)) }.apply { words = listOf("Network & internet") }
         assertEquals(Ways.KEPT, fails(hidden, true, Way.AIRPLANE, sdk = 37))
