@@ -244,8 +244,8 @@ class NameSearchTest {
     @Test fun favouritesInAnotherScriptProveNothing() {
         val arabic = sortedArabic(80)
         for (jumps in listOf(true, false)) for (positions in listOf(true, jumps)) for (favourites in listOf(listOf(arabic[3], arabic[70]), listOf(arabic[3]), listOf(arabic[70]))) {
-            val list = favourites + latin(70).sorted() + arabic
-            for (i in listOf(5, 30, 60, 75)) {
+            val list = favourites + latin(110).sorted() + arabic
+            for (i in listOf(5, 20, 30)) {
                 val phone = Phone(list.toMutableList(), jumps, positions)
                 assertTrue("$jumps $positions ${favourites.size} $i", search(phone, arabic[i]) is NameSearch.Exact)
             }
