@@ -25,10 +25,14 @@ internal class NameOrder(target: String) {
 
     fun restart() { rows.clear(); titles.clear() }
 
-    /** The rows of one screen. Without positions they are put after the last ones, or before the first ones with [above]. */
-    fun add(page: List<NameRow>, above: Boolean = false) {
+    /**
+     * The rows of one screen. Without positions they are put after the last ones, or before the first ones with [above]. Where the list
+     * gives positions, a row without one is no item but the letter above a group.
+     */
+    fun add(all: List<NameRow>, above: Boolean = false) {
+        val page = all.filter { it.position != null }.ifEmpty { all }
         if (broken || page.isEmpty()) return
-        if (page.all { it.position != null }) {
+        if (page[0].position != null) {
             // Two columns share a position, and nobody knows in which direction they are sorted.
             if (page.distinctBy { it.position }.size != page.size) { broken = true; return }
             for (row in page) put(row.position!!, row.title)
@@ -57,6 +61,7 @@ internal class NameOrder(target: String) {
         if (wanted == null || broken) return null
         val run = ArrayList<Pair<Int, Key>>()
         val blocks = ArrayList<Script>() // from the end of the list
+        // Only names in the script of the wanted one say where it would be. Favourites above another alphabet can be in order by chance.
         var rising = 0
         for ((at, key) in rows.descendingMap()) {
             if (key == null) continue
@@ -67,7 +72,7 @@ internal class NameOrder(target: String) {
             } else {
                 val order = compare(key, later)
                 if (order == 1) break
-                if (order == -1) rising++
+                if (order == -1 && key.script == wanted.script) rising++
             }
             run += at to key
         }

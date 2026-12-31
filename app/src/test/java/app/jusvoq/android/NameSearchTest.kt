@@ -219,6 +219,39 @@ class NameSearchTest {
         assertTrue(search(Phone(numbers, jumps = true), "Item 100") is NameSearch.Exact)
     }
 
+    /** Google Contacts: a letter above each group without a position, and the letter of the first row stays on the screen and is read last. */
+    @Test fun theLettersAboveTheGroupsAreNotNames() {
+        val list = latin(300).sorted()
+        fun lettered(phone: Phone) = object : NamePages by phone {
+            override fun list(): NameList {
+                val now = phone.list()
+                var letter = now.rows.first().title.take(1)
+                val rows = now.rows.flatMap { row -> (if (row.title.take(1) == letter) emptyList() else listOf(NameRow(row.title.take(1), null))).plus(row).also { letter = row.title.take(1) } }
+                return NameList(rows + NameRow(now.rows.first().title.take(1), null), now.total, now.jumps, now.loading, now.up)
+            }
+        }
+        val phone = Phone(list.toMutableList(), positions = true)
+        assertEquals(NameSearch.None, runBlocking { NameSearch.run("Hhhfamily", NameSearch.ALL, true, false, lettered(phone)) { trip = it } })
+        assertEquals(NameSearch.Ended.SORTED, trip!!.ended)
+        assertTrue("${phone.clock}", phone.clock < 6_000)
+        for (i in list.indices step 9) if (i < 150) {
+            val other = Phone(list.toMutableList(), positions = true)
+            assertTrue(list[i], runBlocking { NameSearch.run(list[i], NameSearch.ALL, false, false, lettered(other)) } is NameSearch.Exact)
+        }
+    }
+
+    /** Two Arabic favourites that happen to be in order prove nothing about the Arabic names after the Latin ones. */
+    @Test fun favouritesInAnotherScriptProveNothing() {
+        val arabic = sortedArabic(80)
+        for (jumps in listOf(true, false)) for (positions in listOf(true, jumps)) for (favourites in listOf(listOf(arabic[3], arabic[70]), listOf(arabic[3]), listOf(arabic[70]))) {
+            val list = favourites + latin(70).sorted() + arabic
+            for (i in listOf(5, 30, 60, 75)) {
+                val phone = Phone(list.toMutableList(), jumps, positions)
+                assertTrue("$jumps $positions ${favourites.size} $i", search(phone, arabic[i]) is NameSearch.Exact)
+            }
+        }
+    }
+
     @Test fun arabicAndLatinNamesInOneList() {
         val latin = latin(200).sorted()
         val arabic = sortedArabic(200)
