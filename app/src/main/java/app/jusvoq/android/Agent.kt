@@ -144,6 +144,24 @@ internal class Agent(
         true
     }
 
+    override val ways = if (readOnly) null else OwnWays(WayBook.of(context), { prefs.rememberWays && !guide && PhoneControl.instance?.isLocked() == false }, ::place,
+        look = { PhoneControl.instance?.wayScreen() }) { beforeDispatch, run ->
+        timed({ true }) {
+            hands.withCurrentInput {
+                if (guide) throw ActionFailed("Guide mode cannot act.")
+                if (!Call.active || Call.access !== access) throw ActionFailed("Session ended")
+                beforeDispatch()
+                run(control().replayPhone(prefs.confirmRisky))
+            }
+        }
+    }
+
+    /** Null when the app is gone, so its ways do not fit any more. */
+    private fun place(app: String): WayPlace? = try {
+        WayPlace(context.packageManager.getPackageInfo(app, 0).longVersionCode, android.os.Build.FINGERPRINT,
+            android.content.res.Resources.getSystem().configuration.locales.toLanguageTags() + if (prefs.english) "|en" else "|ar")
+    } catch (_: android.content.pm.PackageManager.NameNotFoundException) { null }
+
     private suspend fun <T> timed(success: (T) -> Boolean, block: suspend () -> T): T {
         val window = timings ?: return block()
         StepTrace.mark("tool")
@@ -268,7 +286,10 @@ internal class Agent(
                 else -> {
                     val clean = if (prefs.silent && c.ink != null) c.copy(ink = c.ink.copy(text = "")) else c
                     currentCoroutineContext()[ReplySteps]?.let { control().requirePlanned(clean, it) }
-                    control().perform(clean, prefs.confirmRisky)
+                    val c = control()
+                    val trail = currentCoroutineContext()[WayTrail]
+                    trail?.before(clean, clean.target?.let { if (it is Target.Ref) c.reader.element(it.id)?.title else (it as? Target.Named)?.text }, c::wayScreen)
+                    c.perform(clean, prefs.confirmRisky).also { trail?.after(c::wayScreen) }
                 }
             }.also { timing?.returned() }
         }
@@ -442,6 +463,7 @@ internal class Agent(
     fun warm() {
         if (readOnly || guide) return
         try { apps() } catch (_: RuntimeException) { /* The first request reads them again. */ }
+        ways?.load()
     }
 
     /** The gate's question to the fast model, in screen pixels. */

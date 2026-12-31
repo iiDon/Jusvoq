@@ -214,6 +214,10 @@ class ScreenTextTest {
     @Test fun thePageTitleIsSaidWhenNoLineHasIt() {
         assertEquals("Network", read(node(0, 0, w, h, text("Wi-Fi", 0, 0)) { pane = "Network" }).finish())
         assertEquals("", read(node(0, 0, w, h, text("Network", 0, 0)) { pane = "Network" }).finish())
+        // What a learned task compares: the page's own name, a heading near the top, the window.
+        assertEquals("Network", read(node(0, 0, w, h, text("Network", 0, 0)) { pane = "Network" }).name("App"))
+        assertEquals("الشبكة", read(node(0, 0, w, h, text("x", 0, 0), text("الشبكة", 0, 100) { heading = true })).name("App"))
+        assertEquals("App", read(node(0, 0, w, h, text("Today", 0, 900) { heading = true })).name("App"))
     }
 
     /** A name from the row must not get past the question that the row itself would raise. */

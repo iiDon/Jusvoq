@@ -133,6 +133,10 @@ class Prefs(context: Context) {
     var remember: Boolean
         get() = p.getBoolean("remember", false)
         set(v) = p.edit { putBoolean("remember", v) }
+    /** Keep how the user's own tasks were done and repeat them without a model. */
+    var rememberWays: Boolean
+        get() = p.getBoolean("rememberWays", false)
+        set(v) = p.edit { putBoolean("rememberWays", v) }
     var vision: Boolean
         get() = p.getBoolean("vision", true)
         set(v) = p.edit { putBoolean("vision", v) }

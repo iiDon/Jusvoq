@@ -296,8 +296,8 @@ class PhoneControl : AccessibilityService() {
     /** The gate's questions that need a model. Set during a call. */
     @Volatile var judgeRisk: (suspend (x: Int, y: Int) -> Boolean)? = null
 
-    /** Runs one command through the gate and returns a short description of what happened. */
-    suspend fun perform(c: Command, confirmRisky: Boolean): String {
+    /** Runs one command through the gate and returns a short description of what happened. [known]: see [press]. */
+    suspend fun perform(c: Command, confirmRisky: Boolean, known: Pair<Element, Snapshot>? = null): String {
         currentCoroutineContext().ensureActive()
         // Never act while a late-prompt watch could still answer a prompt.
         val promptLeft = launchWatch.await(consume = true)
@@ -317,7 +317,7 @@ class PhoneControl : AccessibilityService() {
         val awaiting = launchedPrompt?.takeIf { notificationPending(it.target) }
         if (awaiting == null) {
             launchedPrompt = null
-            return act(c, confirmRisky, promptLeft, null)
+            return act(c, confirmRisky, promptLeft, null, known)
         }
         val probe = FocusProbe(awaiting.target)
         // The window list trails the screen, so wait until a prompt that was on the screen by the
@@ -334,17 +334,17 @@ class PhoneControl : AccessibilityService() {
             replaced = { launchedPrompt !== awaiting },
         ) {
             if (awaiting.traced) android.util.Log.d("JusvoqLaunch", "held ${SystemClock.elapsedRealtimeNanos()}")
-            act(c, confirmRisky, promptLeft, probe)
+            act(c, confirmRisky, promptLeft, probe, known)
         }
     }
 
-    private suspend fun act(c: Command, confirmRisky: Boolean, promptLeft: Boolean, probe: FocusProbe?): String {
+    private suspend fun act(c: Command, confirmRisky: Boolean, promptLeft: Boolean, probe: FocusProbe?, known: Pair<Element, Snapshot>?): String {
         currentCoroutineContext().ensureActive()
         if (!Call.active) throw ActionFailed("Call ended")
         if (promptStillInFront(promptLeft, isController(rootInActiveWindow?.packageName), false)) throw PromptStop(PROMPT_PENDING)
         touchCheck = probe
         try {
-            return runVerb(c, confirmRisky)
+            return runVerb(c, confirmRisky, known)
         } finally {
             touchCheck = null
         }
@@ -397,7 +397,7 @@ class PhoneControl : AccessibilityService() {
         }
     }
 
-    private suspend fun runVerb(c: Command, confirmRisky: Boolean): String {
+    private suspend fun runVerb(c: Command, confirmRisky: Boolean, known: Pair<Element, Snapshot>?): String {
         return when (c.verb) {
             "settings" -> openSettings(c.text, c.app)
             "switch" -> when (c.with) {
@@ -417,7 +417,7 @@ class PhoneControl : AccessibilityService() {
             "dial" -> handOver(Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", c.text, null)),
                 getSystemService(TelecomManager::class.java)?.defaultDialerPackage, "the dialer")
             "chat" -> handOver(Intent(Intent.ACTION_VIEW, "whatsapp://send?phone=${c.text}".toUri()), DevicePhoneBook.WHATSAPP, "the chat")
-            "click" -> press(c.target!!, confirmRisky, long = false)
+            "click" -> press(c.target!!, confirmRisky, long = false, retry = known == null, known = known)
             "hold" -> press(c.target!!, confirmRisky, long = true)
             "type" -> type(c, confirmRisky)
             "scroll" -> scroll(c)
@@ -608,6 +608,36 @@ class PhoneControl : AccessibilityService() {
 
     private val states by lazy { PhoneStates(this) }
 
+    /** One look for a way. The same for the shipped ways and the user's own ones, while they are learned and when they run. */
+    internal fun wayScreen(s: Snapshot = reader.read()): WayScreen {
+        val front = rootInActiveWindow?.windowId
+        return WayScreen(s.app, s.elements.filter { it.on != null || it.level != null || it.node.isClickable }.map {
+            WayScreen.Part(it.id, it.title, it.on, it.level, it.node.isClickable, it.node.isEnabled, it.node.windowId == front, it.names)
+        }, s.elements.map { it.title } + s.page, s.texts, s.proof)
+    }
+
+    private fun known(part: WayScreen.Part, seen: Snapshot?): Pair<Element, Snapshot> =
+        seen?.elements?.find { it.id == part.id }?.let { it to seen } ?: throw ActionFailed("The screen changed. Inspect it again.")
+
+    private suspend fun readyForStep() {
+        currentCoroutineContext()[ChatInputGuard]?.awaitCurrent()
+        currentCoroutineContext().ensureActive()
+        if (!Call.active || Call.access.readOnly || prefs.guide) throw ActionFailed("Action cancelled")
+        if (isLocked()) throw ActionFailed(LOCKED)
+    }
+
+    /** Every step goes through [perform], so it is checked like a step a model chose. A press lands on what was just looked at. */
+    internal fun replayPhone(confirmRisky: Boolean) = object : ReplayPhone {
+        private var seen: Snapshot? = null
+        override fun now() = SystemClock.uptimeMillis()
+        override suspend fun sleep(ms: Long) = delay(ms)
+        override suspend fun ready() = readyForStep()
+        override suspend fun open(line: String) { perform(Lines.parse(line), confirmRisky) }
+        override suspend fun look() = wayScreen(reader.read().also { seen = it })
+        override suspend fun press(part: WayScreen.Part) { perform(Command("click", Target.Ref(part.id)), confirmRisky, known(part, seen)) }
+        override suspend fun reveal(title: String) { perform(Command("scroll", Target.Named(title), text = "to"), confirmRisky) }
+    }
+
     /** [app]: the package whose page is meant. It remembers the last look, so a press lands on what was just checked. */
     private inner class WayHands(private val app: String, private val confirmRisky: Boolean) : WayPhone {
         private val origin = rootInActiveWindow?.packageName?.toString()
@@ -619,12 +649,7 @@ class PhoneControl : AccessibilityService() {
         override fun state(way: Way) = states.of(way)
         override fun light() = states.light
 
-        override suspend fun ready() {
-            currentCoroutineContext()[ChatInputGuard]?.awaitCurrent()
-            currentCoroutineContext().ensureActive()
-            if (!Call.active || Call.access.readOnly || prefs.guide) throw ActionFailed("Action cancelled")
-            if (isLocked()) throw ActionFailed(LOCKED)
-        }
+        override suspend fun ready() = readyForStep()
 
         override suspend fun open(page: WayPage): String? {
             val intent = settingsIntent(page.action, if (page.forApp) app else "")
@@ -639,17 +664,10 @@ class PhoneControl : AccessibilityService() {
         }
 
         override suspend fun look(): WayScreen {
-            val s = reader.read().also { seen = it }
-            val front = rootInActiveWindow?.windowId
-            return WayScreen(s.app, s.elements.filter { it.on != null || it.level != null || it.node.isClickable }.map {
-                WayScreen.Part(it.id, it.title, it.on, it.level, it.node.isClickable, it.node.isEnabled, it.node.windowId == front, it.names)
-            }, s.elements.map { it.title } + s.page, s.texts)
+            return wayScreen(reader.read().also { seen = it })
         }
 
-        private fun known(part: WayScreen.Part): Pair<Element, Snapshot> {
-            val s = seen ?: throw ActionFailed("The screen changed. Inspect it again.")
-            return (s.elements.find { it.id == part.id } ?: throw ActionFailed("The screen changed. Inspect it again.")) to s
-        }
+        private fun known(part: WayScreen.Part) = known(part, seen)
 
         override suspend fun press(part: WayScreen.Part) {
             press(Target.Ref(part.id), confirmRisky, long = false, retry = false, known = known(part))
@@ -1062,6 +1080,8 @@ class PhoneControl : AccessibilityService() {
     /** [names]: the element's label, then the action's own name if it has one. Any of them can make it sensitive. */
     private suspend fun gate(what: String, names: List<String>, screen: Snapshot, x: Int, y: Int, confirmRisky: Boolean): Boolean {
         val asks = Rules.ask(names, screen.texts)
+        // A sensitive step is never learned, whatever the user answers.
+        if (asks != Rules.Ask.NOTHING) currentCoroutineContext()[WayTrail]?.spoil()
         when {
             isController(rootInActiveWindow?.packageName) -> ask(what)
             asks == Rules.Ask.CONFIRM -> ask(what)
@@ -1089,6 +1109,7 @@ class PhoneControl : AccessibilityService() {
     }
 
     private suspend fun ask(what: String) {
+        currentCoroutineContext()[WayTrail]?.spoil()
         if (!overlay.confirm(what)) throw ActionFailed("the user refused or did not answer: $what. Do not retry; ask them what they want")
     }
 

@@ -7,7 +7,7 @@ import org.json.JSONObject
 import java.io.File
 
 /** What stays between calls: facts the user wants kept, and the last things that were said. Encrypted locally and shared with the same provider when memory is enabled. */
-class Memory(context: Context, private val transient: Boolean = false) {
+class Memory(private val context: Context, private val transient: Boolean = false) {
     private val prefs = Prefs(context)
     private val enabled get() = !transient && prefs.remember
     private val directory by lazy { File(context.noBackupFilesDir, "sessions") }
@@ -65,6 +65,7 @@ class Memory(context: Context, private val transient: Boolean = false) {
         facts.clear()
         said.clear()
         before.clear()
+        WayBook.of(context).clear()
         return runCatching {
             if (!directory.exists()) return true
             directory.listFiles()?.filter { it.isFile }?.forEach { it.delete() }

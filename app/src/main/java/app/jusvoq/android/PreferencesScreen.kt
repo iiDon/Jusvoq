@@ -270,6 +270,7 @@ internal fun PreferencesScreen(p: Prefs, resumes: Int, close: () -> Unit) {
     var restrictedPackage by remember { mutableStateOf(p.restrictedPackage) }
     val readOnly = preview || restrictedPackage != null
     var rememberCalls by remember { mutableStateOf(p.remember) }
+    var rememberWays by remember { mutableStateOf(p.rememberWays) }
     var autoAllowNotifications by remember { mutableStateOf(p.autoAllowNotifications) }
     var speaker by remember { mutableStateOf(p.speaker) }
     var replyVoice by remember { mutableStateOf(p.replyVoice) }
@@ -308,6 +309,7 @@ internal fun PreferencesScreen(p: Prefs, resumes: Int, close: () -> Unit) {
             if (clean.custom) p.saveProfiles(p.customProfiles().filterNot { it.id == clean.id } + clean)
             clean.applyTo(p)
             p.remember = rememberCalls
+            p.rememberWays = rememberWays
             p.autoAllowNotifications = autoAllowNotifications
             p.speaker = speaker
             p.replyVoice = replyVoice
@@ -323,7 +325,7 @@ internal fun PreferencesScreen(p: Prefs, resumes: Int, close: () -> Unit) {
         (!gemini || (profile.fast.isNotBlank() && (profile.text || profile.model.isNotBlank())))
     var discard by remember { mutableStateOf(false) }
     fun back() {
-        if (profile != initial || key.isNotEmpty() || forgetKey || rememberCalls != p.remember ||
+        if (profile != initial || key.isNotEmpty() || forgetKey || rememberCalls != p.remember || rememberWays != p.rememberWays ||
             preview != p.preview || restrictedPackage != p.restrictedPackage ||
             speaker != p.speaker || replyVoice != p.replyVoice || autoAllowNotifications != p.autoAllowNotifications
         ) {
@@ -484,6 +486,12 @@ internal fun PreferencesScreen(p: Prefs, resumes: Int, close: () -> Unit) {
                         ),
                         rememberCalls
                     ) { rememberCalls = it }
+                    if (!readOnly) {
+                        Toggle(tr("Remember how my tasks are done", "تذكّر طريقة تنفيذ طلباتي"),
+                            tr("Stays on this phone, is never sent to a model, and repeats a task without the model.",
+                                "تبقى على هذا الجوال، وما تُرسل لأي نموذج، وتعيد الطلب بدون النموذج."), rememberWays) { rememberWays = it }
+                        OwnWaysList()
+                    }
                     if (clearFailed) Text(tr("Some memory could not be deleted. Try again.",
                         "تعذّر مسح بعض البيانات. حاول مرة أخرى."), color = colors.error)
                     CardAction({ confirmClearMemory = true }, enabled = !memoryCleared) {
@@ -507,8 +515,8 @@ internal fun PreferencesScreen(p: Prefs, resumes: Int, close: () -> Unit) {
         title = { Text(tr("Clear all saved memory?", "مسح كل الذاكرة المحفوظة؟")) },
         text = {
             Text(modifier = Modifier.verticalScroll(rememberScrollState()), text = tr(
-                "This immediately deletes saved conversations and notes for all profiles and providers on this device. You can’t undo it. Your settings, API keys and any data held by providers are unaffected.",
-                "ستُحذف فورًا المحادثات والملاحظات المحفوظة لكل الملفات والمزوّدين على هذا الجهاز. لا يمكن التراجع عن الحذف. ستبقى إعداداتك ومفاتيحك والبيانات لدى المزوّدين دون تغيير."
+                "This immediately deletes saved conversations, notes and remembered tasks for all profiles and providers on this device. You can’t undo it. Your settings, API keys and any data held by providers are unaffected.",
+                "ستُحذف فورًا المحادثات والملاحظات والطلبات المحفوظة لكل الملفات والمزوّدين على هذا الجهاز. لا يمكن التراجع عن الحذف. ستبقى إعداداتك ومفاتيحك والبيانات لدى المزوّدين دون تغيير."
             ))
         },
         confirmButton = {

@@ -37,6 +37,8 @@ internal interface ChatHands {
      * Throws [ActionFailed] when the step was refused or could not be confirmed. Its message never holds a number.
      */
     suspend fun reach(request: ContactRequest, beforeDispatch: () -> Unit): Boolean = false
+    /** The user's own ways. Null when this session never learns or repeats one. */
+    val ways: OwnWays? get() = null
     suspend fun write(answer: String)
     /** The answer to a question about the phone itself. Reads only and never waits for an action. Null: ask the model. */
     fun answer(question: PhoneQuestion, english: Boolean): String? = null
