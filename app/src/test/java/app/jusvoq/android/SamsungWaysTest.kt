@@ -82,6 +82,17 @@ class SamsungWaysTest {
     }
 
     /** Each setting's own page: the switch at the top is called like the page, or only says its state. */
+    /** The row can be readable a moment before its own switch. Pressing the row would only open another page. */
+    @Test fun aSwitchThatAppearsAfterItsRowIsUsedInstead() {
+        val late = Page("Connections", listOf(Row("Wi-Fi", true, split = true), Row("Flight mode", to = "air")))
+        val real = Phone("late", mutableMapOf("late" to late, "c" to connections(false, "Flight mode")))
+        var looks = 0
+        val slow = object : WayPhone by real { override suspend fun look(): WayScreen { if (++looks == 4) real.at = "c"; return real.look() } }
+        assertEquals("airplane is on", runBlocking { Ways.turn(Way.AIRPLANE, true, "", 36, slow) })
+        assertEquals("only its own switch, once", listOf("c: Flight mode"), real.changed)
+        assertEquals("no row was pressed", emptyList<String>(), real.doors)
+    }
+
     @Test fun theSwitchAtTheTopOfItsOwnPage() {
         for ((way, names) in mapOf(Way.BLUETOOTH to listOf("Bluetooth", "البلوتوث"), Way.WIFI to listOf("Wi-Fi"), Way.AIRPLANE to listOf("Flight mode", "وضع الطيران"),
             Way.DND to listOf("Do not disturb", "عدم الإزعاج"), Way.BATTERY_SAVER to listOf("Power saving", "توفير الطاقة"),
