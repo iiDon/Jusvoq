@@ -11,11 +11,12 @@ internal object WayRequest {
     private val names = listOf(
         Way.WIFI to "(?:ال)?واي ?فاي|wi ?fi",
         Way.BLUETOOTH to "(?:ال)?بلوتوث|bluetooth",
+        Way.MOBILE_DATA to "بيانات (?:ال)?(?:جوال|هاتف|شريحه)|(?:ال)?داتا|(?:mobile|cellular) data",
         Way.DARK_MODE to DARK,
         Way.DND to "(?:وضع |ميزه )?عدم (?:ال)?ازعاج|do not disturb(?: mode)?|dnd",
         Way.BATTERY_SAVER to "(?:وضع |ميزه )?توفير (?:شحن )?(?:ال)?(?:طاقه|بطاريه)|battery saver(?: mode)?|power sav(?:er|ing)(?: mode)?|low power mode",
         Way.AIRPLANE to "(?:وضع|نمط) (?:ال)?(?:طيران|طايره)|(?:airplane|aeroplane|flight) mode",
-        Way.AUTO_ROTATE to "(?:ال)?تدوير (?:ال)?تلقايي(?: للشاشه)?|(?:ال)?تدوير الشاشه|(?:ال)?دوران (?:ال)?(?:شاشه|تلقايي)|auto ?rotat(?:e|ion)|screen rotation",
+        Way.AUTO_ROTATE to "(?:ال)?تدوير (?:ال)?تلقايي(?: للشاشه)?|(?:ال)?تدوير الشاشه(?: تلقاييا)?|(?:ال)?دوران (?:ال)?(?:شاشه|تلقايي)|auto ?rotat(?:e|ion)|screen rotation",
         Way.NIGHT_LIGHT to "(?:ال)?اضاءه (?:ال)?ليليه|(?:ال)?ضوء (?:ال)?ليلي|night light|eye comfort shield",
         // "افتح الموقع" and "سكر الموقع" can mean a website.
         Way.LOCATION to "(?:ال)?موقع (?:ال)?جغرافي|خدم(?:ه|ات) (?:ال)?موقع|موقع الجوال|gps|(?:my )?location(?: services?)?",

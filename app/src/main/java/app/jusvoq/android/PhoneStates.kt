@@ -37,7 +37,8 @@ internal class PhoneStates(private val context: Context) {
             }
             Way.BATTERY_SAVER -> context.getSystemService(PowerManager::class.java).isPowerSaveMode
             Way.LOCATION -> context.getSystemService(LocationManager::class.java).isLocationEnabled
-            Way.NIGHT_LIGHT, Way.NOTIFICATIONS -> null
+            // Android has no public answer without a permission. The switch on the page is the proof.
+            Way.NIGHT_LIGHT, Way.NOTIFICATIONS, Way.MOBILE_DATA -> null
         }
     } catch (_: RuntimeException) { null }
 

@@ -62,6 +62,7 @@ class WaysTest {
         Way.AIRPLANE to listOf("Airplane mode", "وضع الطيران"), Way.AUTO_ROTATE to listOf("Use auto-rotate", "Auto-rotate screen", "التدوير التلقائي للشاشة"),
         Way.NIGHT_LIGHT to listOf("Use Night Light", "استخدام ميزة \"الإضاءة الليلية\""), Way.LOCATION to listOf("Use location", "استخدام الموقع الجغرافي"),
         Way.NOTIFICATIONS to listOf("All Snapchat notifications", "جميع إشعارات \"Snapchat\""),
+        Way.MOBILE_DATA to listOf("Mobile data", "بيانات الجوّال"),
     )
 
     @Test fun everyWayChangesItsSwitchOnceAndSaysWhatAndroidReports() {
@@ -175,10 +176,12 @@ class WaysTest {
     }
 
     @Test fun aSwitchThatAndroidHidesIsLeftToTheUser() {
-        val hidden = object : Phone(false, "Airplane mode") { override fun parts() = listOf(Part(3, "SIMs"), Part(4, "Data Saver", false)) }
+        val hidden = object : Phone(false, "Airplane mode") { override fun parts() = listOf(Part(3, "SIMs"), Part(4, "Data Saver", false)) }.apply { words = listOf("Network & internet") }
         assertEquals(Ways.KEPT, fails(hidden, true, Way.AIRPLANE, sdk = 37))
         assertEquals(0, hidden.pressed.size)
         assertEquals(1, hidden.opened.size)
+        val elsewhere = object : Phone(false, "Airplane mode") { override fun parts() = listOf(Part(3, "SIMs")) }
+        assertTrue("another page is no proof that it is hidden", fails(elsewhere, true, Way.AIRPLANE, sdk = 37).startsWith(HandedOver.START))
         val older = object : Phone(false, "Airplane mode") { override fun parts() = listOf(Part(3, "SIMs")) }
         assertTrue(fails(older, true, Way.AIRPLANE, sdk = 36).startsWith(HandedOver.START))
     }
@@ -266,6 +269,8 @@ class WaysTest {
             "wifi is off" to ("Wi-Fi is off. Chat models need internet to answer." to "طفيت الواي فاي. نماذج الدردشة تحتاج إنترنت عشان ترد."),
             "airplane is on" to ("Airplane mode is on. Chat models need internet to answer." to "شغلت وضع الطيران. نماذج الدردشة تحتاج إنترنت عشان ترد."),
             "airplane is off" to ("Airplane mode is off." to "طفيت وضع الطيران."),
+            "mobile_data is off" to ("Mobile data is off. Chat models need internet to answer." to "طفيت بيانات الجوال. نماذج الدردشة تحتاج إنترنت عشان ترد."),
+            "location is off. A notice from Android is open" to ("Location is off. There is a notice on the screen." to "طفيت الموقع. وفيه تنبيه مفتوح على الشاشة."),
             "dark_mode is on. Its page is still open" to ("Dark mode is on. Its settings page is still open." to "شغلت الوضع الداكن. وصفحة الإعدادات مفتوحة."),
             "notifications for \"Snapchat\" is off" to ("Snapchat notifications are off." to "طفيت إشعارات Snapchat."),
             "ringer is vibrate" to ("The phone is on vibrate." to "الجوال على الهزاز."),

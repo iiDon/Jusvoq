@@ -128,8 +128,8 @@ click #N or click @"visible text" or click X Y
 hold #N
 type #N "text" (replaces field, omit #N for focus, append enter only to submit)
 press KEY (back, home, recents, notifications, quick_settings, enter, lock, power_menu, screenshot, volume_up, volume_down, close_shade)
-scroll down (or up, optional #N for list)
-scroll left #N (or right, sideways list or item)
+scroll down (or up, #N for list)
+scroll left #N (or right, list or item)
 scroll to @"text" (off screen in this page)
 set #N 40 (slider, percent)
 do #N ACTION (only a name listed after "can")

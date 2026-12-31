@@ -7,8 +7,14 @@ import android.provider.Settings
 internal class WayPage(val action: String, val since: Int = 30, val forApp: Boolean = false)
 
 /**
+ * A row that leads to the switch, on a page with one of the names in [page]. Both are exact titles. The next page must have
+ * replaced this one before anything else is pressed.
+ */
+internal class WayDoor(val page: String, val row: String)
+
+/**
  * A setting people change often: its documented Settings pages, the best first, and the exact titles its one switch can have.
- * [stock]: from Android's own Settings strings, 11 to 16, in English and Arabic. [maker]: what phone makers write. Those are not
+ * [stock]: from Android's own Settings strings and as read on Android 11, 13 and 17, in English and Arabic. [maker]: what phone makers write. Those are not
  * verified on a device. A wrong title only means that the model takes over, because nothing else is ever pressed.
  */
 @SuppressLint("InlinedApi") // [WayPage.since] keeps a page away from versions without it.
@@ -20,32 +26,43 @@ internal enum class Way(
     val choices: Pair<String, String>? = null,
     /** The switch can be further down on its page. */
     val scrolls: Boolean = false,
-    /** From this Android version the page hides its switch from apps like this one, although a finger can press it. */
-    val hiddenSince: Int = Int.MAX_VALUE,
+    /** On the way from the page to the switch, at most two. */
+    val doors: List<WayDoor> = emptyList(),
+    /** Names of pages that hide this switch from apps like this one since [Ways.HIDES], although a finger can press it. */
+    val hiddenOn: String = "",
 ) {
     // https://developer.android.com/reference/android/provider/Settings.Panel#ACTION_WIFI
     // https://developer.android.com/reference/android/provider/Settings#ACTION_WIFI_SETTINGS
     WIFI("Wi-Fi", "الواي فاي", listOf(WayPage(Settings.Panel.ACTION_WIFI), WayPage(Settings.ACTION_WIFI_SETTINGS)),
-        "Wi-Fi|Use Wi-Fi|استخدام Wi-Fi", "WLAN|Use WLAN|واي فاي|الواي فاي|شبكة Wi-Fi"),
+        "Wi-Fi|Use Wi-Fi|استخدام Wi-Fi", "WLAN|Use WLAN|واي فاي|الواي فاي|شبكة Wi-Fi", hiddenOn = "Internet|الإنترنت"),
     // https://developer.android.com/reference/android/provider/Settings#ACTION_BLUETOOTH_SETTINGS
     BLUETOOTH("Bluetooth", "البلوتوث", listOf(WayPage(Settings.ACTION_BLUETOOTH_SETTINGS)),
-        "Bluetooth|Use Bluetooth|بلوتوث|استخدام البلوتوث", "البلوتوث"),
+        "Bluetooth|Use Bluetooth|بلوتوث|استخدام البلوتوث", "البلوتوث",
+        // Android's own page lists the devices. Makers with the switch on that page never get here.
+        doors = listOf(WayDoor("Connected devices|الأجهزة المتّصلة", "Connection preferences|إعدادات الاتصال المفضّلة"),
+            WayDoor("Connection preferences|إعدادات الاتصال المفضّلة", "Bluetooth|بلوتوث"))),
+    // https://developer.android.com/reference/android/provider/Settings#ACTION_DATA_USAGE_SETTINGS
+    MOBILE_DATA("Mobile data", "بيانات الجوال", listOf(WayPage(Settings.ACTION_DATA_USAGE_SETTINGS)),
+        "Mobile data|بيانات الجوّال", "Cellular data|بيانات الهاتف المحمول|بيانات الهاتف"),
     // https://developer.android.com/reference/android/provider/Settings#ACTION_DISPLAY_SETTINGS
     DARK_MODE("Dark mode", "الوضع الداكن", listOf(WayPage(Settings.ACTION_DISPLAY_SETTINGS)),
         "Dark theme|Use Dark theme|المظهر الداكن|استخدام المظهر الداكن", "Dark mode|الوضع الداكن", choices = "Dark|داكن" to "Light|فاتح", scrolls = true),
     // https://developer.android.com/reference/android/provider/Settings#ACTION_ZEN_MODE_PRIORITY_SETTINGS
     DND("Do Not Disturb", "عدم الإزعاج", listOf(WayPage(Settings.ACTION_ZEN_MODE_PRIORITY_SETTINGS)),
-        "Do Not Disturb|وضع عدم الإزعاج", "Use Do Not Disturb|عدم الإزعاج", buttons = "Turn on now|التفعيل الآن" to "Turn off now|الإيقاف الآن"),
+        "Do Not Disturb|وضع عدم الإزعاج", "Use Do Not Disturb|عدم الإزعاج", buttons = "Turn on now|التفعيل الآن" to "Turn off now|الإيقاف الآن",
+        doors = listOf(WayDoor("Modes|الأوضاع|Priority Modes|الأوضاع ذات الأولوية", "Do Not Disturb|عدم الإزعاج|وضع عدم الإزعاج")),
+        hiddenOn = "Do Not Disturb|عدم الإزعاج"),
     // https://developer.android.com/reference/android/provider/Settings#ACTION_BATTERY_SAVER_SETTINGS
     BATTERY_SAVER("Battery saver", "توفير البطارية", listOf(WayPage(Settings.ACTION_BATTERY_SAVER_SETTINGS)),
         "Use Battery Saver|استخدام ميزة توفير شحن البطارية|استخدام الوضع توفير شحن البطارية",
-        "Battery Saver|توفير شحن البطارية|Power saving|Power saving mode|توفير الطاقة|وضع توفير الطاقة"),
+        "Battery Saver|توفير شحن البطارية|Power saving|Power saving mode|توفير الطاقة|وضع توفير الطاقة",
+        buttons = "Turn on now|التفعيل الآن" to "Turn off now|إيقاف الميزة الآن|الإيقاف الآن"),
     // https://developer.android.com/reference/android/provider/Settings#ACTION_AIRPLANE_MODE_SETTINGS
     AIRPLANE("Airplane mode", "وضع الطيران", listOf(WayPage(Settings.ACTION_AIRPLANE_MODE_SETTINGS)),
-        "Airplane mode|وضع الطيران|وضع الطائرة", "Aeroplane mode|Flight mode|نمط الطيران", scrolls = true, hiddenSince = 37),
+        "Airplane mode|وضع الطيران|وضع الطائرة", "Aeroplane mode|Flight mode|نمط الطيران", scrolls = true, hiddenOn = "Network & internet|الشبكة والإنترنت"),
     // https://developer.android.com/reference/android/provider/Settings#ACTION_AUTO_ROTATE_SETTINGS
     AUTO_ROTATE("Auto-rotate", "التدوير التلقائي", listOf(WayPage(Settings.ACTION_AUTO_ROTATE_SETTINGS, since = 31), WayPage(Settings.ACTION_DISPLAY_SETTINGS)),
-        "Use auto-rotate|Auto-rotate screen|استخدام التدوير التلقائي|التدوير التلقائي للشاشة", "Auto-rotate|Auto rotate|التدوير التلقائي", scrolls = true),
+        "Use auto-rotate|Auto-rotate screen|استخدام التدوير التلقائي|التدوير التلقائي للشاشة|تدوير الشاشة تلقائيًا", "Auto-rotate|Auto rotate|التدوير التلقائي", scrolls = true),
     // https://developer.android.com/reference/android/provider/Settings#ACTION_NIGHT_DISPLAY_SETTINGS
     NIGHT_LIGHT("Night light", "الإضاءة الليلية", listOf(WayPage(Settings.ACTION_NIGHT_DISPLAY_SETTINGS)),
         "Use Night Light|استخدام ميزة الإضاءة الليلية", "Night Light|الإضاءة الليلية|Eye comfort shield|واقي راحة العين",
@@ -131,7 +148,7 @@ internal object Ways {
     /** [on]: the state now. [press]: what to press to change it. */
     private data class One(val on: Boolean, val press: WayScreen.Part) : Found
     private data class Slider(val part: WayScreen.Part) : Found
-    /** A row that leads to the slider. */
+    /** A row that leads there. */
     private data class Door(val part: WayScreen.Part) : Found
     private data object None : Found
     private data object Several : Found
@@ -139,6 +156,8 @@ internal object Ways {
     private data object Covered : Found
     /** The page shows another state than Android reports. */
     private data object Unclear : Found
+    /** Android shows a window here that it hides from apps. */
+    private data object Unreadable : Found
 
     private fun Found.same(o: Found) = when (this) {
         is One -> o is One && on == o.on && press.id == o.press.id
@@ -147,7 +166,7 @@ internal object Ways {
         else -> false
     }
 
-    private val states = Ways.keys("On|Off|مفعّل|غير مفعّل|تشغيل|إيقاف|قيد التشغيل|قيد الإيقاف")
+    private val states = Ways.keys("On|Off|مفعّل|غير مفعّل|مفعّلة|غير مفعّلة|تشغيل|إيقاف|قيد التشغيل|قيد الإيقاف")
 
     private fun find(way: Way, app: String, s: WayScreen): Found {
         val front = found(way, app, s, s.parts.filter { it.front })
@@ -179,6 +198,14 @@ internal object Ways {
         return parts.filter { it.on != null && title(it.title) in states }.singleOrNull()?.let { One(it.on!!, it) } ?: None
     }
 
+    private fun WayScreen.shows(names: String) = keys(names).any { it in titles }
+
+    private fun door(door: WayDoor, s: WayScreen): Found {
+        if (!s.shows(door.page)) return None
+        val rows = keys(door.row).let { keys -> s.parts.filter { it.front && it.pressable && it.on == null && it.level == null && title(it.title) in keys } }
+        return if (rows.size > 1) Several else rows.singleOrNull()?.let(::Door) ?: None
+    }
+
     // Android's own slider is in a small window of its own, behind this row of the Display page.
     private val sliders = Ways.keys("Display brightness|سطوع الشاشة|Brightness|السطوع|Brightness level|مستوى السطوع")
     private val doors = Ways.keys("Brightness level|مستوى السطوع")
@@ -200,7 +227,7 @@ internal object Ways {
         pages.filter { it.since <= sdk }.firstNotNullOfOrNull { phone.open(it) } ?: throw HandedOver("This phone has no direct page for $what. Nothing was opened or pressed.")
 
     /** The same answer twice in a row, so a page that is still loading its state is not believed. Null: the page shows no such thing. */
-    private suspend fun await(what: String, apps: Set<String>, scrolls: Boolean, phone: WayPhone, find: (WayScreen) -> Found): Found? {
+    private suspend fun await(what: String, apps: Set<String>, scrolls: Boolean, phone: WayPhone, done: String = UNTOUCHED, find: (WayScreen) -> Found): Found? {
         var end = phone.now() + PAGE_MS
         var since = phone.now()
         var left = if (scrolls) SCROLLS else 0
@@ -221,14 +248,15 @@ internal object Ways {
                 since = phone.now()
                 end += STILL_MS
             } else if (still || phone.now() >= end) {
-                if (still && found == None) return null
+                if (here && found == None) return null
+                if (s.app.isEmpty() && done != UNTOUCHED) return Unreadable
                 throw HandedOver("Requested the page for $what. " + when {
                     !here -> "Another app or an unreadable window is in front."
                     found == Several -> "Several controls have that name."
                     found == Covered -> "Another window is in front of its control."
                     found == Unclear -> "The page shows another state than Android reports."
                     else -> NO_SWITCH
-                } + " Nothing was pressed.")
+                } + " $done")
             }
             phone.sleep(LOOK_MS)
         }
@@ -239,11 +267,27 @@ internal object Ways {
         if (Rules.ask(part.names, s.texts) != Rules.Ask.NOTHING) throw HandedOver("Opened the page for $what. This one needs the user's confirmation. Nothing was pressed.")
     }
 
+    /** Opens the row [found] on the way. It changes no setting, but it is checked like any other press. */
+    private suspend fun enter(what: String, app: String, found: Door, done: String, phone: WayPhone, find: (WayScreen) -> Found) {
+        phone.ready()
+        val s = phone.look()
+        if (s.app != app || !found.same(find(s))) throw HandedOver("Requested the page for $what. It changed on the way. $done")
+        refuse(found.part, s, what)
+        try {
+            phone.press(found.part)
+        } catch (e: PromptStop) {
+            throw e
+        } catch (e: ActionFailed) {
+            if (e.message.orEmpty().startsWith("the user")) throw e
+            throw HandedOver("Requested the page for $what. A row that leads there could not be opened. The setting was not changed.")
+        }
+    }
+
     /**
      * The one touch, and then only the state counts: Android can accept a press from an app like this one and ignore it.
      * [check] gives the proof. Without it nothing is tried again, neither here nor by a model.
      */
-    private suspend fun <T : Any> once(what: String, front: String, phone: WayPhone, covered: (WayScreen) -> Boolean, touch: suspend () -> Unit, check: suspend () -> T?): T {
+    private suspend fun <T : Any> once(what: String, front: String, phone: WayPhone, find: (WayScreen) -> Found, touch: suspend () -> Unit, check: suspend () -> T?): T {
         val failed = try {
             touch()
             false
@@ -254,17 +298,22 @@ internal object Ways {
             true
         }
         val end = phone.now() + CHANGE_MS
+        var asked: Long? = null
         while (true) {
             check()?.let { return it }
-            if (phone.now() >= end) break
+            // A question instead of a change will not go away by waiting.
+            asked = if (phone.look().asks(front, find)) asked ?: phone.now() else null
+            if (phone.now() >= end || asked != null && phone.now() - asked >= STILL_MS) break
             phone.sleep(LOOK_MS)
         }
-        val s = phone.look()
-        val asks = s.app != front || covered(s)
+        val asks = asked != null
         if (!failed && !asks) throw ActionFailed(KEPT)
         throw HandedOver("Opened the page for $what and tried its control once, without proof that it worked. " +
-            (if (asks) "Another window is in front now, it may ask something. " else "") + "Check the state first and do not repeat the press.")
+            (if (asks) "Another window is in front now, it may ask something. Answer it only if it asks for exactly this, else leave it to the user. " else "") + "Check the state first and do not repeat the press.")
     }
+
+    /** The control is no longer in the window in front. */
+    private fun WayScreen.asks(front: String, find: (WayScreen) -> Found) = app != front || find(this).let { it == None || it == Covered }
 
     /** [app]: the label of the app whose notifications are meant. */
     suspend fun turn(way: Way, on: Boolean, app: String, sdk: Int, phone: WayPhone): String {
@@ -277,21 +326,54 @@ internal object Ways {
         val find = { s: WayScreen ->
             find(way, app, s).let { found -> if (found is One && phone.state(way).let { it != null && it != found.on }) Unclear else found }
         }
-        val first = await(what, setOf(front), way.scrolls, phone, find) as One?
-            ?: throw if (sdk >= way.hiddenSince) ActionFailed(KEPT) else HandedOver("Opened the page for $what. $NO_SWITCH Nothing was pressed.")
-        if (first.on == on) return receipt(way.key, app, state, already = true, returned = phone.back(1))
+        val hides = sdk >= HIDES && way.hiddenOn.isNotEmpty()
+        var depth = 0
+        var first: One? = null
+        while (first == null) {
+            val door = way.doors.getOrNull(depth)
+            val left = way.doors.getOrNull(depth - 1)
+            val done = if (depth == 0) UNTOUCHED else ON_THE_WAY
+            val step = { s: WayScreen ->
+                if (left != null && s.shows(left.page)) None else find(s).let { if (it == None && door != null) door(door, s) else it }
+            }
+            when (val found = await(what, setOf(front), way.scrolls && !hides, phone, done, step)) {
+                is One -> first = found
+                is Door -> {
+                    enter(what, front, found, done, phone, step)
+                    depth++
+                }
+                else -> {
+                    val s = phone.look()
+                    if (hides && s.app == front && s.shows(way.hiddenOn) && (left == null || !s.shows(left.page))) throw ActionFailed(KEPT)
+                    throw HandedOver("Opened the page for $what. $NO_SWITCH $done")
+                }
+            }
+        }
+        val steps = depth + 1
+        if (first.on == on) return receipt(way.key, app, state, already = true, returned = phone.back(steps))
         phone.ready()
         // Time has passed, so this must still be the same switch in the same state.
         val s = phone.look()
         val now = (if (s.app == front) find(s) else None) as? One
-        if (now == null || !now.same(first)) throw HandedOver("Opened the page for $what. It changed before the press. Nothing was pressed.")
+        if (now == null || !now.same(first)) throw HandedOver("Opened the page for $what. It changed before the press. ${if (depth == 0) UNTOUCHED else ON_THE_WAY}")
         refuse(now.press, s, what)
-        once(what, front, phone, { find(it) == Covered }, { phone.press(now.press) }) {
+        once(what, front, phone, find, { phone.press(now.press) }) {
             val real = phone.state(way)
             val done = if (real != null) real == on else phone.look().let { it.app == front && (find(it) as? One)?.on == on }
             Unit.takeIf { done }
         }
-        return receipt(way.key, app, state, returned = phone.back(1))
+        // It is done. Android may still explain what that means, and the user should read it.
+        if (way == Way.LOCATION && !on && noticed(front, find, phone)) return receipt(way.key, app, state) + NOTICE
+        return receipt(way.key, app, state, returned = phone.back(steps))
+    }
+
+    private suspend fun noticed(front: String, find: (WayScreen) -> Found, phone: WayPhone): Boolean {
+        val end = phone.now() + NOTICE_MS
+        while (true) {
+            if (phone.look().asks(front, find)) return true
+            if (phone.now() >= end) return false
+            phone.sleep(LOOK_MS)
+        }
     }
 
     /** [wanted]: a percentage, "up" or "down". */
@@ -299,17 +381,16 @@ internal object Ways {
         val what = "the screen brightness"
         phone.ready()
         val page = open(what, listOf(WayPage(Settings.ACTION_DISPLAY_SETTINGS)), 30, phone)
-        fun missing() = HandedOver("Opened the page for $what. It has no slider with a known name. Nothing was changed.")
-        var found = await(what, setOf(page), true, phone, ::slider) ?: throw missing()
+        fun missing() = HandedOver("Opened the page for $what. It has no slider with a known name. The brightness was not changed.")
+        var found = await(what, setOf(page), true, phone, find = ::slider) ?: throw missing()
         val inside = found is Door
         if (found is Door) {
-            val door = found.part
-            phone.ready()
-            val s = phone.look()
-            if (s.app != page || !found.same(slider(s))) throw missing()
-            refuse(door, s, what)
-            phone.press(door)
-            found = await(what, setOf(page, SYSTEM_UI), false, phone) { look -> slider(look).takeIf { it is Slider || it == Several } ?: None } ?: throw missing()
+            enter(what, page, found, UNTOUCHED, phone, ::slider)
+            found = await(what, setOf(page, SYSTEM_UI), false, phone, ON_THE_WAY) { look -> slider(look).takeIf { it is Slider || it == Several } ?: None } ?: throw missing()
+            if (found == Unreadable) {
+                phone.ready() // the phone may have been locked instead
+                throw ActionFailed(KEPT)
+            }
         }
         val steps = if (inside) 2 else 1
         val old = (found as Slider).part
@@ -326,7 +407,7 @@ internal object Ways {
             ?: throw HandedOver("Opened the page for $what. It changed before the slider was moved. Nothing was changed.")
         refuse(now, s, what)
         val light = phone.light()
-        val got = once(what, s.app, phone, { slider(it) == Covered }, { phone.set(now, to) }) {
+        val got = once(what, s.app, phone, ::slider, { phone.set(now, to) }) {
             // Some sliders only have a few steps. Android's own number must move as well, unless it follows the room.
             (slider(phone.look()) as? Slider)?.part?.level?.takeIf { it != from && kotlin.math.abs(it - to) <= NEAR && (light == null || phone.light() != light) }
         }
@@ -337,6 +418,11 @@ internal object Ways {
     /** "Darker" never makes the screen unreadable. */
     private const val LOWEST = 5
     private const val NEAR = 10
+    /** Android 17 hides some Settings controls from every app that is no accessibility tool. Jusvoq does not claim to be one. */
+    const val HIDES = 37
+    private const val NOTICE_MS = 600L
+    private const val UNTOUCHED = "Nothing was pressed."
+    private const val ON_THE_WAY = "Only rows that lead to it were pressed, the setting was not changed."
     private const val NO_SWITCH = "It has no control with a known name."
     /** The end of the request for the phone and for a model: only a finger can do this one. */
     const val KEPT = "Android did not let an app change this. The page is open and only the user can tap it. Do not try again, tell them"
@@ -348,14 +434,15 @@ internal object Ways {
     val RINGS = listOf("ring", "vibrate", "silent")
     private const val ALREADY = ", as it already was"
     private const val STAYS = ". Its page is still open"
+    private const val NOTICE = ". A notice from Android is open"
 
     fun receipt(key: String, app: String, state: String, already: Boolean = false, returned: Boolean = true) =
         key + (if (app.isEmpty()) "" else " for \"${app.replace('"', '\'').take(40)}\"") + " is " + state + (if (already) ALREADY else "") + if (returned) "" else STAYS
 
-    private val receipts = Regex("^([a-z_]+)(?: for \"([^\"]*)\")? is (on|off|ring|vibrate|silent|\\d+%)($ALREADY)?(\\Q$STAYS\\E)?$")
+    private val receipts = Regex("^([a-z_]+)(?: for \"([^\"]*)\")? is (on|off|ring|vibrate|silent|\\d+%)($ALREADY)?(\\Q$STAYS\\E|\\Q$NOTICE\\E)?$")
 
     /** True when a chat model may be out of reach after this step. */
-    fun offline(receipt: String) = receipt.startsWith("${Way.WIFI.key} is off") || receipt.startsWith("${Way.AIRPLANE.key} is on")
+    fun offline(receipt: String) = receipt.startsWith("${Way.WIFI.key} is off") || receipt.startsWith("${Way.MOBILE_DATA.key} is off") || receipt.startsWith("${Way.AIRPLANE.key} is on")
 
     /** One short sentence for a verified receipt, or null when it is none of these. */
     fun said(receipt: String, english: Boolean): String? {
@@ -377,12 +464,12 @@ internal object Ways {
             }
         }
         val net = if (!offline(receipt)) "" else if (english) " Chat models need internet to answer." else " نماذج الدردشة تحتاج إنترنت عشان ترد."
-        val page = if (stays.isEmpty()) "" else if (english) " Its settings page is still open." else " وصفحة الإعدادات مفتوحة."
+        val page = if (stays == NOTICE) (if (english) " There is a notice on the screen." else " وفيه تنبيه مفتوح على الشاشة.") else if (stays.isEmpty()) "" else if (english) " Its settings page is still open." else " وصفحة الإعدادات مفتوحة."
         return main + net + page
     }
 
     private fun arabic(way: Way, on: Boolean) = when (way) {
-        Way.NIGHT_LIGHT, Way.NOTIFICATIONS -> if (on) "شغالة" else "مطفية"
+        Way.NIGHT_LIGHT, Way.NOTIFICATIONS, Way.MOBILE_DATA -> if (on) "شغالة" else "مطفية"
         else -> if (on) "شغال" else "مطفي"
     }
 }

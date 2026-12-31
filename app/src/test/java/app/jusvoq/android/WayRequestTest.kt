@@ -25,12 +25,13 @@ class WayRequestTest {
         "switch wifi on" to listOf("شغل الواي فاي", "شغّل الوايفاي", "فعّل الواي فاي", "لو سمحت شغل الواي فاي", "turn on Wi-Fi", "Turn the wifi on.", "wifi on", "enable Wi‑Fi", "please turn on wi fi"),
         "switch wifi off" to listOf("طف الواي فاي", "طفّي الواي فاي", "أطفئ الواي فاي", "اقفل الواي فاي", "سكر الوايفاي", "طفي الـ wifi", "turn off the wifi", "disable wifi", "switch wifi off"),
         "switch bluetooth on" to listOf("شغل البلوتوث", "turn on bluetooth"), "switch bluetooth off" to listOf("اقفل البلوتوث", "turn Bluetooth off"),
+        "switch mobile_data on" to listOf("شغل بيانات الجوال", "turn on mobile data"), "switch mobile_data off" to listOf("طف بيانات الجوال", "اقفل الداتا", "turn off mobile data", "disable cellular data"),
         "switch dark_mode on" to listOf("شغل الوضع الداكن", "فعل الوضع الليلي", "شغل المظهر الداكن", "turn on dark mode", "enable the dark theme", "dark mode on"),
         "switch dark_mode off" to listOf("طفي الوضع الداكن", "الغي الوضع الليلي", "شغل الوضع الفاتح", "turn off dark mode", "turn on light mode"),
         "switch dnd on" to listOf("شغل عدم الإزعاج", "فعّل وضع عدم الإزعاج", "turn on do not disturb"), "switch dnd off" to listOf("طف عدم الازعاج", "Do not disturb off"),
         "switch battery_saver on" to listOf("شغل توفير الطاقة", "شغل توفير البطارية", "turn on battery saver", "turn on power saving mode"), "switch battery_saver off" to listOf("اقفل وضع توفير الطاقة"),
         "switch airplane on" to listOf("شغل وضع الطيران", "شغل نمط الطيران", "turn on airplane mode", "flight mode on"), "switch airplane off" to listOf("اقفل وضع الطيران", "turn airplane mode off"),
-        "switch auto_rotate on" to listOf("شغل التدوير التلقائي", "شغل تدوير الشاشة", "turn on auto-rotate", "enable auto rotation"), "switch auto_rotate off" to listOf("وقف تدوير الشاشة", "turn off auto rotate"),
+        "switch auto_rotate on" to listOf("شغل التدوير التلقائي", "شغل تدوير الشاشة", "شغل تدوير الشاشة تلقائيًا", "turn on auto-rotate", "enable auto rotation"), "switch auto_rotate off" to listOf("وقف تدوير الشاشة", "turn off auto rotate"),
         "switch night_light on" to listOf("شغل الإضاءة الليلية", "turn on night light"), "switch night_light off" to listOf("طفي الإضاءة الليلية"),
         "switch location on" to listOf("شغل الموقع", "شغل خدمات الموقع", "turn on location", "turn on GPS"), "switch location off" to listOf("طفي الموقع", "اقفل الموقع الجغرافي", "turn off my location"),
         "switch notifications \"com.snapchat.android\" off" to listOf("اقفل اشعارات سناب شات", "طفي إشعارات سناب", "وقف إشعارات تطبيق سناب شات", "turn off notifications for Snapchat", "turn off Snapchat notifications", "disable notifications from the Snapchat app"),
@@ -69,7 +70,7 @@ class WayRequestTest {
             "turn off notifications for WhatsApp groups", "اقفل اشعارات محمد", "حط المنبه صامت", "خل واتساب صامت", "الفيديو صامت", "صامت لمدة ساعة", "put WhatsApp on silent", "vibrate for ten seconds",
             "ارفع سطوع الصورة", "السطوع", "brightness", "set brightness to 5", "حط السطوع على 5", "السطوع 120%", "ارفع السطوع في الليل", "make the photo brighter", "dim the lights", "نزل الاضاءة",
             "شغل وضع السيارة", "شغل الطيران", "turn on airplane", "turn off battery", "افتح معلومات", "افتح معلومات نتفلكس", "open app info", "افتح لغة", "الغ وضع الطيران بكرة", "turn on the bluetooth speaker",
-            "شغل البلوتوث في السيارة", "turn off location for Maps", "ارسل له طف الواي فاي", "قل له شغل البلوتوث",
+            "شغل البلوتوث في السيارة", "turn off location for Maps", "turn off data saver", "turn off mobile data usage", "turn on data", "طف توفير البيانات", "طف استخدام بيانات الجوال", "طف النت", "ارسل له طف الواي فاي", "قل له شغل البلوتوث",
         )) assertNull(text, command(text)?.takeIf { it.startsWith("switch") || it.startsWith("settings") })
     }
 
