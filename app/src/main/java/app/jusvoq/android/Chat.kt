@@ -70,7 +70,8 @@ internal class Chat(
 
     /** A model request made from a partial transcript. It never acts: only [turn] runs tools, after the final words. */
     private class Early(val key: String, val words: String, val now: String?, val lines: Int, val look: Deferred<Look?>, val asked: ModelClock,
-        val reply: Deferred<Result<Turn>?>) {
+        /** Collects what arrives, without a voice. Only [turn] gives it one. */
+        val live: LiveReply, val reply: Deferred<Result<Turn>?>) {
         fun cancel() { reply.cancel(); look.cancel() }
     }
 
@@ -128,12 +129,13 @@ internal class Chat(
             } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
         }
         val asked = ModelClock(clock)
-        early = Early(key, words, now, lines, look, asked, scope.async {
+        val live = LiveReply(SILENT)
+        early = Early(key, words, now, lines, look, asked, live, scope.async {
             look.await()?.let { seen ->
                 try {
                     val user = userTurn(JSONArray().put(words(words)), seen.screen, now, Difficulty.hard(words))
                     asked.sent()
-                    Result.success(withContext(asked) {
+                    Result.success(withContext(asked + live) {
                         brain.chat(agent.systemPrompt(text = true), before + user, agent.tools(text = true), seen.jpeg, null)
                     }.also { asked.answered() })
                 } catch (e: CancellationException) { throw e } catch (e: Exception) { Result.failure(e) }
@@ -234,7 +236,8 @@ internal class Chat(
         if (answer == null) LaunchWatch.cancelCurrent()
         val text = request.text
         repeated?.let { if (WayWords.wrong(text)) agent.ways?.forget(it) }
-        repeated = null
+        // The time or the battery in between changes nothing about what was done.
+        if (answer == null) repeated = null
         val ready = if (speech == null) null else takeEarly(text)
         dropEarly()
         show(text)
@@ -509,38 +512,42 @@ internal class Chat(
             // A private session never shares a picture, whatever the hands would offer.
             val early = if (step == 1) reply else null
             val request = if (early != null) ready!!.asked else ModelClock(clock)
-            // An early answer is never read before its end: it was asked before the words were final.
-            val live = parts?.takeIf { early == null && guard == null && !readOnly && !prefs.quiet && !prefs.silent }?.let { voice ->
+            // An early answer gets its voice only here, after every check above said that it may be used. One that is complete needs none.
+            val live = parts?.takeIf { guard == null && !readOnly && !prefs.quiet && !prefs.silent && early?.isCompleted != true }?.let { voice ->
                 val timing = heard.lastOrNull()?.timing
                 val before = inputs // no lock here: the one who corrects holds it already
-                LiveReply(voice, SILENT, { Call.active && inputs == before && !listening.mayGoOn }) { reading = timing?.also { it.replying() } }
+                (if (early != null) ready!!.live else LiveReply(SILENT)).also { reply ->
+                    this.live = reply
+                    if (early != null) reply.giveUp = { early.cancel() }
+                    reply.adopt(voice, { Call.active && inputs == before && !listening.mayGoOn }) { reading = timing?.also { it.replying() } }
+                }
             }
             this.live = live
-            val out = try { early?.await()?.getOrThrow() ?: run {
-                val jpeg = if (readOnly || !wanted) null else picture ?: shot.takeIf { step == 1 } ?: agent.picture()
-                picture = null
-                StepTrace.mark("picture")
-                now[now.lastIndex] = now.last().pictured(jpeg != null)
-                request.sent()
-                try {
-                    if (live == null) withContext(request) { brain.chat(system, before + now, tools, jpeg, guard) }.also { request.answered() }
+            val out = try {
+                early?.await()?.getOrThrow() ?: run {
+                    val jpeg = if (readOnly || !wanted) null else picture ?: shot.takeIf { step == 1 } ?: agent.picture()
+                    picture = null
+                    StepTrace.mark("picture")
+                    now[now.lastIndex] = now.last().pictured(jpeg != null)
+                    request.sent()
+                    if (live == null || early != null) withContext(request) { brain.chat(system, before + now, tools, jpeg, guard) }.also { request.answered() }
                     else coroutineScope {
                         val asking = async(request + live) { brain.chat(system, before + now, tools, jpeg, null) }
                         live.giveUp = { asking.cancel() }
                         asking.await().also { request.answered() }
                     }
-                } catch (e: CancellationException) {
-                    if (live?.started == true) broken += live.spoken + CUT
-                    currentCoroutineContext().ensureActive()
-                    // Only the new words ended it, and they are answered next.
-                    if (live?.gaveUp != true) throw e
-                    null
-                } catch (e: Exception) {
-                    live?.withdraw()
-                    if (live?.started == true) broken += live.spoken + if (live.cut) CUT else BROKE
-                    return cut ?: throw e
                 }
-            } } finally { heard.lastOrNull()?.timing?.model(request, early != null, brain.onPlan) }
+            } catch (e: CancellationException) {
+                if (live?.started == true) broken += live.spoken + CUT
+                currentCoroutineContext().ensureActive()
+                // Only the new words ended it, and they are answered next.
+                if (live?.gaveUp != true) throw e
+                null
+            } catch (e: Exception) {
+                live?.withdraw()
+                if (live?.started == true) broken += live.spoken + if (live.cut) CUT else BROKE
+                return cut ?: throw e
+            } finally { heard.lastOrNull()?.timing?.model(request, early != null, brain.onPlan) }
             awaitRest()
             guard?.requireCurrent()
             // A correction during inference supersedes every pending tool, including hang-up.

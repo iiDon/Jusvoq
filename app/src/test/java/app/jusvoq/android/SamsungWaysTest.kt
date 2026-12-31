@@ -16,7 +16,9 @@ class SamsungWaysTest {
     /** [on]: null for a row that only opens a page. [split]: the row opens a page and the switch in it is separate. */
     private data class Row(val title: String, val on: Boolean? = null, val split: Boolean = false, val to: String? = null, val level: Int? = null)
 
-    private class Phone(val start: String, val pages: MutableMap<String, Page>, val reads: Boolean = true) : WayPhone {
+    private class Phone(val start: String, val pages: MutableMap<String, Page>, val reads: Boolean = true, override val asked: Boolean = false) : WayPhone {
+        var off = 0
+        override suspend fun pressOff(part: Part) { off++; press(part) }
         var clock = 0L
         var at = ""
         val changed = mutableListOf<String>()
@@ -178,6 +180,40 @@ class SamsungWaysTest {
             assertTrue("confirmation" in assertThrows(HandedOver::class.java) { turn(phone, Way.NOTIFICATIONS, false, "Chrome") }.message!!)
             assertEquals(emptyList<String>(), phone.changed)
         }
+    }
+
+    @Test fun theUserCanTurnThemOffWithoutBeingAskedAgain() {
+        fun phone(title: String, on: Boolean = true, asked: Boolean = true, app: String = "Chrome") =
+            Phone("p", mutableMapOf("p" to Page("App notifications", listOf(Row(title, on), Row(app), Row("Allow sound and vibration", true)))), reads = false, asked = asked)
+        for (title in listOf("Allow notifications", "السماح بالإشعارات", "Allow notifications · On")) {
+            val phone = phone(title)
+            assertEquals("notifications for \"Chrome\" is off", turn(phone, Way.NOTIFICATIONS, false, "Chrome"))
+            assertEquals(listOf("p: $title"), phone.changed)
+            assertEquals("the press that checks the state again", 1, phone.off)
+        }
+        fun asks(why: String, phone: Phone, on: Boolean = false) {
+            assertThrows(why, HandedOver::class.java) { turn(phone, Way.NOTIFICATIONS, on, "Chrome") }
+            assertEquals(why, 0, phone.changed.size + phone.off)
+        }
+        asks("a model chose it", phone("Allow notifications", asked = false))
+        asks("turning them on", phone("Allow notifications", on = false), on = true)
+        asks("another word of the row", phone("Allow notifications · Delete history"))
+        asks("a page about another app", phone("Allow notifications", app = "Maps"))
+        asks("another title with that word", phone("Allow notifications from bubbles"))
+        assertEquals("already off", 0, phone("Allow notifications", on = false).also { turn(it, Way.NOTIFICATIONS, false, "Chrome") }.changed.size)
+    }
+
+    @Test fun onlyThatTitleWhileItIsOnIsExcused() {
+        for (title in listOf("Allow notifications", "السماح بالإشعارات · قيد التشغيل")) {
+            assertTrue(Ways.turnsOff(title, true))
+            for (state in listOf(false, null)) assertFalse(Ways.turnsOff(title, state))
+            assertEquals(Rules.Ask.NOTHING, Rules.ask(Ways.withoutAllow(listOf(title)), ""))
+        }
+        for (title in listOf("Allow", "السماح", "Allow location", "Allow notifications?", "Install")) {
+            assertFalse(title, Ways.turnsOff(title, true))
+            assertEquals(title, Rules.ask(listOf(title), ""), Rules.ask(Ways.withoutAllow(listOf(title)), ""))
+        }
+        assertEquals(Rules.Ask.CONFIRM, Rules.ask(Ways.withoutAllow(listOf("Allow notifications", "Allow notifications · Uninstall")), ""))
     }
 
     @Test fun noTitleMeansTwoSettingsOrANeighbour() {

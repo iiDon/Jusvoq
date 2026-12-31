@@ -17,16 +17,17 @@ internal interface PartVoice {
  * One model reply that is read while it arrives. It travels with the request, and the reader of the stream gives it only text of a
  * message that the server marked as the final answer when it began (`phase` on response.output_item.added). Text before a tool call
  * never gets here. Without the mark nothing is said early and the whole reply is read at its end, as always.
+ *
+ * A request made before the user's final words has no voice: it only collects, until [adopt] gives it one.
  */
-internal class LiveReply(
-    private val voice: PartVoice,
-    private val silent: String,
-    /** False while the user may still be talking. Asked again with every piece of text. */
-    private val mayStart: () -> Boolean,
-    private val starting: () -> Unit,
-) : AbstractCoroutineContextElement(Key) {
+internal class LiveReply(private val silent: String) : AbstractCoroutineContextElement(Key) {
     companion object Key : CoroutineContext.Key<LiveReply>
 
+    constructor(voice: PartVoice, silent: String, mayStart: () -> Boolean, starting: () -> Unit) : this(silent) { adopt(voice, mayStart, starting) }
+
+    private var voice: PartVoice? = null
+    private var mayStart: () -> Boolean = { false }
+    private var starting: () -> Unit = {}
     private val raw = StringBuilder()
     private var search = false
     private var at = 0 // everything before it was released
@@ -48,6 +49,19 @@ internal class LiveReply(
 
     private fun clean(text: String) = Call.plain(if (search) WebSearch.spoken(text) else text)
 
+    /**
+     * The reply is wanted: what is there already is read at once, and the rest as it comes. Text can arrive at the same moment, and
+     * this lock keeps every word in order and only once.
+     * [mayStart]: false while the user may still be talking. Asked again with every piece of text.
+     */
+    @Synchronized
+    fun adopt(voice: PartVoice, mayStart: () -> Boolean, starting: () -> Unit) {
+        this.voice = voice
+        this.mayStart = mayStart
+        this.starting = starting
+        if (!over) say()
+    }
+
     /** A stream begins. A second one for the same reply means that the first came to nothing. */
     @Synchronized
     fun open(search: Boolean) {
@@ -61,6 +75,11 @@ internal class LiveReply(
         if (over) return
         if (silent in raw) return withdraw()
         if (!held) release()
+        say()
+    }
+
+    private fun say() {
+        val voice = voice ?: return
         if (ready.length <= spoken.length || !started && !mayStart()) return
         val part = ready.substring(spoken.length).trim()
         val first = !started
@@ -86,7 +105,7 @@ internal class LiveReply(
     /** What was said was not the final answer after all, or the stream failed. */
     @Synchronized
     fun withdraw() {
-        if (started && !over) voice.stop(this)
+        if (started && !over) voice?.stop(this)
         over = true
     }
 
@@ -117,7 +136,7 @@ internal class LiveReply(
             reply.lastIndexOf(end).let { if (it < 0) 0 else it + end.length }
         }
         spoken = reply
-        voice.end(this, reply.substring(from).trim())
+        voice?.end(this, reply.substring(from).trim())
         return true
     }
 }

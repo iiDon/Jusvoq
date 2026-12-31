@@ -51,4 +51,7 @@ Confidence: **high** is a manual and a screenshot, **medium** is one of them, **
 - **Which page an action opens.** No public document says it. `AIRPLANE_MODE_SETTINGS` may open Connections or a page of its own, `BATTERY_SAVER_SETTINGS` Battery or Power saving, and `ZEN_MODE_PRIORITY_SETTINGS` Notifications or Do not disturb. The app handles both. For eye comfort shield it opens Display first, on Samsung phones only. To find out: `adb shell cmd package resolve-activity --brief -a android.settings.AIRPLANE_MODE_SETTINGS`.
 - Whether `NIGHT_DISPLAY_SETTINGS`, `AUTO_ROTATE_SETTINGS` and the Wi-Fi panel exist there.
 - Whether Android 17 hides some switches from apps on Samsung's pages as it does on Android's own.
-- "Allow notifications" holds the word "allow", so it always asks the user and goes to the model first, also to turn them off.
+
+## "Allow notifications"
+
+The word "allow" makes a press sensitive. One case is excused: the user's own complete sentence turns the notifications of one app **off**, the page is about that app, and the switch with exactly this title is still on when it is pressed. Every other word of its row is still checked. Turning them on, and every press that a model chose, asks as before.

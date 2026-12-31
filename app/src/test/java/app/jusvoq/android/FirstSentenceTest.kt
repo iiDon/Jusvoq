@@ -93,6 +93,16 @@ class FirstSentenceTest {
             chat.ask(checkNotNull(SpeechDraft { time.now }.finish(text)).also { it.firstDispatch { _, _ -> } })
             time.run(until)
         }
+        /** The words are asked at 0 while the user still speaks, and the final ones come at [final]. */
+        fun speak(final: Long, words: String = "tell me about it", last: String = words, before: Rig.() -> Unit = {}) {
+            chat.prepare(Any(), words)
+            time.later(final) {
+                before()
+                assertEquals("nothing before the final words", 0, voice.starts + Call.state.value.lines.size + saved.size)
+                chat.ask(checkNotNull(SpeechDraft { time.now }.finish(last)).also { it.firstDispatch { _, _ -> } })
+            }
+            time.run()
+        }
         fun log() = saved.filter { !it.fromUser }.map { it.text }
         /** The conversation as the next request sends it. */
         fun history(): String { streams += answer("Ok."); ask("and then?"); return requests.last().joinToString("\n") { it.content.toString() } }
@@ -100,9 +110,11 @@ class FirstSentenceTest {
         override fun readOnlyGuard() = if (readOnly) ReadOnlyTurn(Call.access, { Call.access }) { "window" } else null
         override fun systemPrompt(text: Boolean) = "rules"
         override fun tools(text: Boolean): JSONArray = Agent.toolCatalog()
-        override suspend fun seen() = "the screen"
+        var screen = "the screen"
+        var page: Any = "window"
+        override suspend fun seen() = screen
         override suspend fun picture(): String? = null
-        override fun window(): Any? = "window"
+        override fun window(): Any? = page
         override suspend fun run(call: ToolCall) = JSONObject().put("ok", true).also { ran += "${call.name} at ${time.now}" }
         override suspend fun shortcut(attempt: ScrollContext.Attempt, beforeDispatch: () -> Unit): JSONObject = error("not used")
         override suspend fun write(answer: String) {}
@@ -229,13 +241,167 @@ class FirstSentenceTest {
         private.streams += answer(THREE)
         private.ask()
         private.later()
-        val early = Rig()
-        early.streams += answer(THREE)
-        early.chat.prepare(Any(), "tell me about it")
-        early.time.run(until = 900)
-        early.ask()
-        assertEquals("the early request was used", 1, early.requests.size)
-        early.later()
+        for (quiet in listOf(true, false)) {
+            val rig = Rig(quiet = quiet, silent = !quiet)
+            rig.streams += answer(THREE)
+            rig.speak(900)
+            assertEquals(1, rig.requests.size)
+            assertEquals(0, rig.voice.starts)
+        }
+    }
+
+    // ---- a request made while the user still speaks ----
+
+    @Test fun theFinalWordsGiveAPreparedReplyItsVoice() {
+        for (final in listOf(300L, 1_200L)) {
+            val rig = Rig()
+            rig.streams += answer(THREE)
+            rig.speak(final)
+            assertEquals("the early request was used", 1, rig.requests.size)
+            assertEquals("at once when a sentence is there", if (final == 300L) 1_008L else final, rig.voice.from)
+            assertEquals(THREE, rig.voice.all)
+            assertEquals(1, rig.voice.starts)
+            assertEquals(listOf(THREE), rig.log())
+            assertEquals(AnswerRoute.EARLY, rig.timings.list.value.single().route)
+        }
+        val done = Rig()
+        done.streams += answer(THREE)
+        done.speak(5_000)
+        assertEquals("a complete one is read as a whole, as before", listOf(5_000L to THREE), done.voice.parts.map { it.at to it.text })
+    }
+
+    /** The take-over falls on every moment of the stream once, also on the same millisecond as a piece of text. */
+    @Test fun noWordIsLostOrRepeatedWheneverTheFinalWordsCome() {
+        for (final in 780L..1_520L step 3) {
+            val rig = Rig()
+            rig.streams += answer(THREE)
+            rig.speak(final)
+            assertEquals("$final", THREE, rig.voice.all)
+            assertEquals("$final", 1, rig.voice.starts)
+            assertTrue("$final", rig.voice.from >= final)
+            assertEquals("$final", listOf(THREE), rig.log())
+        }
+    }
+
+    @Test fun textAndTakeOverOnTwoThreads() {
+        repeat(300) {
+            val said = java.util.Collections.synchronizedList(mutableListOf<String>())
+            val voice = object : PartVoice {
+                override fun begin(key: Any, text: String) { said += "begin"; said += text }
+                override fun add(key: Any, text: String) { said += text }
+                override fun end(key: Any, rest: String) { if (rest.isNotEmpty()) said += rest }
+                override fun stop(key: Any) { said += "STOP" }
+            }
+            val live = LiveReply("[silent]")
+            val go = java.util.concurrent.CountDownLatch(1)
+            val writer = kotlin.concurrent.thread { go.await(); THREE.chunked(3).forEach(live::text) }
+            val taker = kotlin.concurrent.thread { go.await(); live.adopt(voice, { true }) {} }
+            go.countDown()
+            writer.join(); taker.join()
+            assertTrue(live.finish(THREE))
+            assertEquals("begin $THREE", said.joinToString(" "))
+        }
+    }
+
+    @Test fun aDroppedRequestLeavesNoTrace() {
+        for (drop in listOf<Rig.() -> Unit>({ chat.dropEarly() }, { chat.stop() })) {
+            val rig = Rig()
+            rig.streams += answer(THREE)
+            rig.chat.prepare(Any(), "tell me about it")
+            rig.time.later(1_200) { rig.drop() }
+            rig.time.run()
+            assertEquals(0, rig.voice.starts + rig.saved.size + Call.state.value.lines.size)
+            assertEquals("its stream ends too", 0, rig.ends.size)
+        }
+        // Checked before it gets a voice: other words, another window, another screen.
+        for ((last, change) in listOf<Pair<String, Rig.() -> Unit>>("tell me about them" to {}, "tell me about it" to { page = "other" }, "tell me about it" to { screen = "new rows" })) {
+            val rig = Rig()
+            rig.streams += answer("The early answer is wrong now. It must not be heard.")
+            rig.streams += answer(THREE)
+            rig.speak(1_200, last = last, before = change)
+            assertEquals(2, rig.requests.size)
+            assertEquals(THREE, rig.voice.all)
+            assertEquals(listOf(THREE), rig.log())
+        }
+    }
+
+    @Test fun aPreparedReplyFollowsTheSameRules() {
+        // No mark, a note before a tool call, and a call that comes after the mark.
+        val plain = Rig()
+        plain.streams += answer(THREE, null)
+        plain.speak(1_200)
+        plain.later()
+        val note = Rig()
+        note.streams += say("Done, it is on now. I also checked the rest.", "commentary") + call(1) + completed
+        note.streams += answer(THREE)
+        note.speak(900)
+        assertEquals(THREE, note.voice.all)
+        val before = Rig()
+        before.streams += say(THREE) + call(1) + completed
+        before.streams += answer("It is done.")
+        before.speak(FIRST + THREE.chunked(4).size * TOKEN + 150)
+        assertEquals("the call was there already", "It is done.", before.voice.all)
+        val after = Rig()
+        after.streams += say(THREE) + call(1) + completed
+        after.streams += answer("It is done.")
+        after.speak(1_200)
+        assertEquals(FIRST + THREE.chunked(4).size * TOKEN + 100, after.voice.stoppedAt)
+        assertTrue(Chat.BROKE in after.log().single())
+        val quiet = Rig()
+        quiet.streams += answer("[silent] Nothing to say. Really.")
+        quiet.speak(1_000)
+        assertEquals(0, quiet.voice.starts)
+        lateinit var talking: Rig
+        talking = Rig(listening = object : Listening { override val mayGoOn get() = talking.time.now < 1_300 })
+        talking.streams += answer(THREE)
+        talking.speak(1_100)
+        assertTrue("${talking.voice.from}", talking.voice.from in 1_300L..1_320L)
+    }
+
+    @Test fun aPreparedReplyStopsLikeAnyOther() {
+        val broke = Rig()
+        broke.streams += say(THREE).dropLast(5) + (50L to null)
+        broke.speak(1_100)
+        assertTrue(broke.voice.stoppedAt > 0 && Chat.BROKE in broke.log().single() && "no longer need" !in broke.log().single())
+        val words = Rig()
+        words.streams += answer("$THREE $THREE")
+        words.streams += answer("Then I will not.")
+        words.time.later(1_200) { words.chat.ask("no, forget it, tell me about photos") }
+        words.speak(1_050)
+        assertEquals(1_200L, words.voice.stoppedAt)
+        assertEquals("the first stream was not waited for", 1, words.ends.size)
+        assertTrue("because of old videos.${Chat.CUT}" in words.requests.last().joinToString("\n") { it.content.toString() })
+        assertEquals("Then I will not.", words.voice.parts.last().text)
+        val stop = Rig()
+        stop.streams += answer(THREE)
+        stop.time.later(1_200) { stop.chat.stop() }
+        stop.speak(1_050)
+        assertEquals(1_200L, stop.voice.stoppedAt)
+        assertTrue(stop.log().single().endsWith(Chat.CUT))
+        assertEquals(0, stop.ends.size)
+        // A voice over it, a mute and a phone call.
+        val over = Rig()
+        over.streams += answer(THREE)
+        over.time.later(1_200) { over.voice.interrupt() }
+        over.speak(1_050)
+        assertTrue(over.voice.parts.all { it.at < 1_200 })
+        assertTrue(THREE + Chat.CUT in over.history())
+    }
+
+    @Test fun howMuchAPreparedReplyGains() {
+        val six = "$THREE Photos of the last year are safe in your cloud account. Apps you never open take a little space as well. After a restart the phone should feel faster again."
+        for ((name, text) in listOf("3" to THREE, "6" to six)) {
+            val gains = listOf(300L, 800L, 1_500L).map { final ->
+                val rig = Rig()
+                rig.streams += answer(text)
+                rig.speak(final)
+                assertEquals(text, rig.voice.all)
+                val whole = maxOf(final, rig.ends.single())
+                Triple(whole - final, rig.voice.from - final, whole - rig.voice.from)
+            }
+            println("Simulated, prepared, $name sentences: " + gains.joinToString("; ") { "first word ${it.first} -> ${it.second} ms after the final words (${it.third} earlier)" })
+            assertTrue("$gains", gains.zipWithNext().all { (a, b) -> a.third >= b.third } && gains[0].third > 400)
+        }
     }
 
     @Test fun aSilentReplyIsNotRead() {
