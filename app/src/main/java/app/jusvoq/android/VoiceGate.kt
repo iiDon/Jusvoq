@@ -86,11 +86,12 @@ internal class VoiceGate(
     /** True while a recognizer cycle runs on our sound. */
     @get:Synchronized val attached get() = sink != null
 
+    /** [goingOn]: the same microphone only changes from a sentence to the reply, so the piece it is recording right now still counts. */
     @Synchronized
-    fun open() {
+    fun open(goingOn: Boolean = false) {
         if (open) return
         open = true
-        epoch++
+        if (!goingOn) epoch++
     }
 
     /** Stops at once and forgets everything heard so far. */
@@ -111,9 +112,13 @@ internal class VoiceGate(
         detach()
     }
 
-    /** A reply is read now. Until [ear] hears a person in it, sound is only remembered for a moment. */
+    /** The last moment of sound, for a reply that starts now. Someone who goes on in just this moment would lose their first word. */
     @Synchronized
-    fun guard(ear: ReplyEar) {
+    fun moment(): List<ByteArray> = if (open && ear == null) waiting.takeLast(BEFORE) else emptyList()
+
+    /** A reply is read now. Until [ear] hears a person in it, sound is only remembered for a moment. [before]: see [moment]. */
+    @Synchronized
+    fun guard(ear: ReplyEar, before: List<ByteArray> = emptyList()) {
         if (!open) return
         this.ear = ear
         armed = false
@@ -121,6 +126,7 @@ internal class VoiceGate(
         loud = 0
         talkedOver = false
         waiting.clear()
+        waiting.addAll(before)
     }
 
     /** The reply is over. A voice that started during it is not lost. */

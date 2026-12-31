@@ -197,7 +197,7 @@ internal class SystemSpeech(
      * Keeps our microphone open while a reply is read, so a voice can stop it. No recognizer starts until then.
      * Does nothing where that is not safe. The user can still tap the island.
      */
-    private fun listenOver(until: Long = 0) {
+    private fun listenOver(until: Long = 0, before: List<ByteArray> = emptyList()) {
         gate.pause()
         place = null
         learnEcho()
@@ -208,10 +208,10 @@ internal class SystemSpeech(
         if (!interruptions.allowed(muted || Call.state.value.muted, proven, here.private, canceller)) return
         if (mic?.cancelEcho == here.private) closeMic()
         place = here
-        gate.open()
+        gate.open(goingOn = before.isNotEmpty() && mic != null)
         val own = ReplyEar(playing.sound.takeUnless { here.private }, echo?.takeIf { it.first == here }?.second, until)
         ear = if (here.private) null else here to own
-        gate.guard(own)
+        gate.guard(own, before)
         openMic(cancelEcho = !here.private)
     }
 
@@ -385,10 +385,11 @@ internal class SystemSpeech(
             if (reading?.open == true) stopReading()
             speaking = true
             val until = if (Call.access.readOnly) 0 else gate.goOnUntil() ?: 0 // a private session works as before
+            val before = if (until > 0) gate.moment() else emptyList()
             pauseInput()
             val playing = Reading((++generation).toString(), ReplySound(android.os.SystemClock::elapsedRealtime), key)
             reading = playing
-            listenOver(until)
+            listenOver(until, before)
             say(playing, text, TextToSpeech.QUEUE_FLUSH)
             main.postDelayed({ if (speaking && reading === playing) { voice?.stop(); finished() } }, ReplyVoices.limit(rate))
         }
