@@ -43,6 +43,12 @@ internal object Titles {
         }
     }
 
+    /**
+     * The name of a tab. Apps put a count or a note behind it, like "Inbox, 3 new" or "Subscriptions: new content". Two tabs of one bar
+     * that become equal by this are no use to anybody who looks for one of them.
+     */
+    fun tab(label: String) = bare(key(of(label).substringBefore(": ").substringBefore(":\n")))
+
     /** Letters, digits and signs that make another name ("C++"), without other punctuation and emoji. */
     fun letters(key: String) = key.map { if (it.isLetterOrDigit() || it in "+#&@%$€£") it else ' ' }.joinToString("").trim().replace(Regex(" +"), " ")
 

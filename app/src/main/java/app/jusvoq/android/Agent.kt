@@ -144,7 +144,7 @@ internal class Agent(
     }
 
     override val ways = if (readOnly) null else OwnWays(WayBook.of(context), { prefs.rememberWays && !guide && PhoneControl.instance?.isLocked() == false }, ::place,
-        look = { PhoneControl.instance?.wayScreen() }) { beforeDispatch, run ->
+        look = { PhoneControl.instance?.wayScreen() }, tell = { if (BuildConfig.DEBUG) android.util.Log.d("JusvoqWays", it) }) { beforeDispatch, run ->
         timed({ true }) {
             hands.withCurrentInput {
                 if (guide) throw ActionFailed("Guide mode cannot act.")

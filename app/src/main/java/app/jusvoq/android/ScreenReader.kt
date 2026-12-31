@@ -10,7 +10,7 @@ import android.view.accessibility.AccessibilityWindowInfo
  * [label]: its own words, the way everything on the screen is looked up. [name]: without any, what its row or label calls it, and
  * [about] all that this row says. [control]: a switch or slider, so [name] says what it changes. [shared]: the row can be pressed too.
  */
-class Element(
+class Element internal constructor(
     val id: Int, val node: AccessibilityNodeInfo, val label: String, val box: Rect, val line: String,
     val name: String = "", private val about: String = "", val control: Boolean = false, val shared: Boolean = false,
     private val hint: String = "",
@@ -19,11 +19,12 @@ class Element(
     private val more: More = More(),
 ) {
     /** [field], [listed]: see [ScreenText.Called]. [on]: the state of a switch, null when partly on or none. [level]: a slider, in percent. */
-    class More(val field: String = "", val listed: Boolean = false, val on: Boolean? = null, val level: Int? = null)
+    internal class More(val field: String = "", val listed: Boolean = false, val on: Boolean? = null, val level: Int? = null, val tab: WayScreen.Tab? = null)
 
     val field get() = more.field
     val on get() = more.on
     val level get() = more.level
+    internal val tab get() = more.tab
 
     /** What to call it in front of the user. */
     val title get() = label.ifEmpty { name }.ifEmpty { hint }
@@ -61,6 +62,8 @@ class Snapshot(
     internal val page: String = "",
     /** What the page is called, also when a line has it. The next visit to the same page has the same one. */
     internal val proof: String = "",
+    /** See [ScreenText.view]. */
+    internal val view: String = "",
 ) {
     val app = app.ifBlank { "" }
     val elements = if (this.app.isEmpty()) emptyList() else elements
@@ -225,6 +228,7 @@ class ScreenReader(private val service: PhoneControl) {
 
     private fun snapshot(app: String, page: ScreenText, note: String, window: String): Snapshot {
         val title = page.finish()
+        val tabs = page.tabs()
         val elements = page.rows.map { row ->
             val node = (row.node as NodeItem).node
             val name = row.name?.title.orEmpty()
@@ -232,9 +236,9 @@ class ScreenReader(private val service: PhoneControl) {
             val id = ids.getOrPut(node to if (node.isEditable) "" else row.label.ifEmpty { name }) { nextId++ }
             Element(id, node, row.label, row.node.area.rect(), page.line(id, row), name, row.name?.about.orEmpty(), row.control,
                 row.name?.shared == true, ScreenText.hintWords(row.hint), row.shown,
-                Element.More(row.field, row.listed, row.toggle?.takeIf { !it.partly }?.checked, row.node.percent))
+                Element.More(row.field, row.listed, row.toggle?.takeIf { !it.partly }?.checked, row.node.percent, tabs[row]))
         }
-        return Snapshot(app, elements, page.texts.toString(), note, gaps = page.gaps(), page = title, proof = page.name(window))
+        return Snapshot(app, elements, page.texts.toString(), note, gaps = page.gaps(), page = title, proof = page.name(window), view = page.view)
     }
 
     private fun remember(snap: Snapshot, session: SessionAccess, keep: Boolean): Snapshot {

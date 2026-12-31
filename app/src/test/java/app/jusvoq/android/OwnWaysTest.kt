@@ -132,7 +132,7 @@ class OwnWaysTest {
                 val trail = currentCoroutineContext()[WayTrail]
                 val name = (c.target as? Target.Named)?.text ?: (c.target as? Target.Ref)?.let { t -> shown().parts.find { it.id == t.id }?.title }
                 trail?.before(c, name, ::shown)
-                if (confirms) trail?.spoil()
+                if (confirms) trail?.spoil(WayTrail.Why.USER_WAS_ASKED)
                 when (c.verb) {
                     "open" -> open()
                     "scroll" -> scrolled = true
@@ -230,8 +230,8 @@ class OwnWaysTest {
             trail.after { blank }
             trail.before(Lines.parse("click #1"), "Sound") { home }
             trail.after { blank }
-            assertEquals(listOf(OwnStep(kind, title, null, WayProof("settings.app", "Settings")),
-                OwnStep(Kind.CLICK, "Sound", WayProof("settings.app", "Settings"), WayProof("settings.app", "Sound"))), trail.finish(sound))
+            val (from, to) = listOf("Settings", "Sound").map { WayProof("settings.app", WayProof.mark(it)) }
+            assertEquals(listOf(OwnStep(kind, title, null, from), OwnStep(Kind.CLICK, "Sound", from, to, by = OwnStep.By.PAGE)), trail.finish(sound))
         }
         val other = WayTrail("show the sound page")
         other.before(Lines.parse("settings home"), null) { home }

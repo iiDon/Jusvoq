@@ -7,7 +7,7 @@ Keep fast decisions separate from planning and measure where time goes. Try the 
 | Complete standalone shortcut from text or final speech in idle control chat | Dispatch locally | No planner request. Check the resulting page or scroll receipt. |
 | Complete request for one installed app, the flashlight, media volume or playback in idle control chat | Dispatch locally with `open`, `torch`, `volume` or `media` | Require the exact app name and one matching package. Read the flashlight and volume back from Android. A media key is only sent, so check whether sound started or stopped. |
 | Complete request for a common setting: Wi-Fi, mobile data, Bluetooth, dark mode, Do Not Disturb, battery saver, airplane mode, auto-rotate, night light, location, one app's notifications, ringer, brightness | Dispatch locally with `switch` | Open the documented page, require exactly one switch with a known title, press once. At most two known rows may lead to it. Success is the state Android reports, or the switch on the page where Android reports none. A press alone proves nothing: some switches ignore apps. Anything unexpected goes to the model with a note of what was done. An ignored press goes to the user, never to a retry. |
-| The same sentence whose steps a model finished twice, with **Remember how my tasks are done** on | Repeat the learned steps locally | Same package, version, Android build and languages. Before each step the same page and exactly one control with that exact title, one press, then the page or state it led to before. At the first difference the model goes on with a note that names no titles. Two misses in a row or "that's wrong" delete it. |
+| The same sentence whose steps a model finished twice, with **Remember how my tasks are done** on | Repeat the learned steps locally | Same package, version, Android build and languages. Before each step the same page and exactly one control with that exact title, one press, then the page or state it led to before. At the first difference the model goes on with a note that names no titles. Two misses in a row or "that's wrong" delete it. See [What proves a learned step](#what-proves-a-learned-step). |
 | A name to press, `click @"Family"` | Press only an element whose title is exactly that | Wait up to 1.5 s for the exact title. Then report at most three similar titles with their numbers. A state or count after the name is allowed. Words inside a message never count. |
 | A name further down a list, `find` or `scroll to @"Family"` | Look for the exact title on the screen, in what the page holds, then up to six screens down | Offer a similar name only after that, back on the screen. Stop where the list says it ends. Never press. |
 | Known full UI label | Ask for `find(target="Language", exact=true)` | Match normalized text on each observed screen. A duplicate on that screen needs clarification. No visual lookup. |
@@ -346,3 +346,21 @@ A chat reply used to be read when all of it had arrived. On the Responses routes
 - A part ends at `.`, `!`, `?`, `؟` or a new line when something follows it. Numbers, abbreviations, links, list numbers and open brackets do not end one. Citation marks and links are cleaned over the whole text so far. Once a list of sources may have begun, the rest waits for the end.
 
 Simulated with a virtual clock at 60 tokens a second, four characters each, the first word comes earlier by 0 ms for one sentence, about 0.5 s for three and about 1.1 s for six. **No live model or phone was measured.**
+
+## What proves a learned step
+
+A press is learned only when the screen shows that it opened something. The first proof that applies is used, and a repeat needs the same one.
+
+| Proof | Rule | Not enough |
+| --- | --- | --- |
+| Selected tab | Not selected before, the only selected one of its bar afterwards, and something beside the tabs changed | A tab that only lights up, the same name in another bar, a tab that was open already |
+| Name of the page | Another pane title, heading near the top or window title than before | The same title, such as "YouTube" on every page |
+| Layout of the page | Other resource names of its large parts than before | No names on one of the two pages, a name that is there twice, or one that holds every page |
+
+- A bar is two to seven controls side by side with exactly one selected, outside anything that scrolls. Chips, stories and lists hold the user's own things and cannot be told from tabs there.
+- Counts and notes behind the name of a tab ("Inbox, 3 new") are ignored.
+- A tab can be pressed from any other tab of the same bar. Any other step also needs the tab it was learned on, because the pages can look alike.
+- What differs between the two learning runs, such as a heading that is the title of a video, is dropped. If no proof is left, the task is not learned.
+- Names of pages, layouts and selected tabs are kept only as fingerprints. The exact name of what was pressed is still kept, encrypted on the phone.
+
+Debug builds write to the log tag `JusvoqWays` why a run taught nothing, such as `not learned: NO_PROOF after 3 steps, last CLICK`. These are codes, never words of the user or the screen.
