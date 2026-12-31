@@ -11,17 +11,22 @@ internal object WayRequest {
     private val names = listOf(
         Way.WIFI to "(?:ال)?واي ?فاي|wi ?fi",
         Way.BLUETOOTH to "(?:ال)?بلوتوث|bluetooth",
-        Way.MOBILE_DATA to "بيانات (?:ال)?(?:جوال|هاتف|شريحه)|(?:ال)?داتا|(?:mobile|cellular) data",
+        Way.MOBILE_DATA to "بيانات (?:ال)?(?:جوال|هاتف(?: (?:ال)?محمول)?|محمول|شريحه)|(?:ال)?بيانات (?:ال)?خلويه|(?:ال)?داتا|(?:mobile|cellular) data",
         Way.DARK_MODE to DARK,
         Way.DND to "(?:وضع |ميزه )?عدم (?:ال)?ازعاج|do not disturb(?: mode)?|dnd",
         Way.BATTERY_SAVER to "(?:وضع |ميزه )?توفير (?:شحن )?(?:ال)?(?:طاقه|بطاريه)|battery saver(?: mode)?|power sav(?:er|ing)(?: mode)?|low power mode",
         Way.AIRPLANE to "(?:وضع|نمط) (?:ال)?(?:طيران|طايره)|(?:airplane|aeroplane|flight) mode",
         Way.AUTO_ROTATE to "(?:ال)?تدوير (?:ال)?تلقايي(?: للشاشه)?|(?:ال)?تدوير الشاشه(?: تلقاييا)?|(?:ال)?دوران (?:ال)?(?:شاشه|تلقايي)|auto ?rotat(?:e|ion)|screen rotation",
-        Way.NIGHT_LIGHT to "(?:ال)?اضاءه (?:ال)?ليليه|(?:ال)?ضوء (?:ال)?ليلي|night light|eye comfort shield",
+        Way.NIGHT_LIGHT to "(?:ال)?اضاءه (?:ال)?ليليه|(?:ال)?ضوء (?:ال)?ليلي|night light|" +
+            // Samsung's names, old and new, and what people say for them.
+            "(?:ال)?(?:درع|واقي) ل?(?:ال)?راحه (?:ال)?(?:عين|عينين|عيون)|(?:وضع |ميزه )?(?:ال)?(?:راحه|حمايه) (?:ال)?(?:عين|عينين|عيون)|" +
+            "(?:ال)?فلتر (?:ال)?ضوء (?:ال)?ازرق|eye comfort(?: shield| mode)?|blue light filter",
         // "افتح الموقع" and "سكر الموقع" can mean a website.
         Way.LOCATION to "(?:ال)?موقع (?:ال)?جغرافي|خدم(?:ه|ات) (?:ال)?موقع|موقع الجوال|gps|(?:my )?location(?: services?)?",
     ).map { (way, pattern) -> way to Regex(pattern) }
     private val place = Regex("(?:ال)?موقع")
+    /** "الغ البيانات" could mean to delete them. */
+    private const val DATA = "البيانات"
 
     /** "افتح الواي فاي" can mean its page or its switch, so it is not here. */
     private const val ON_AR = "شغلي?|فعلي?"
@@ -93,6 +98,7 @@ internal object WayRequest {
             val on = found.groupValues[1].isNotEmpty()
             val name = found.groupValues[2]
             if (place.matches(name) && Regex("(?:شغل|فعل|طف|اطفي|عطل).*").matches(text)) return Way.LOCATION to on
+            if (name == DATA && Regex("(?:شغل|فعل|طف|اطفي|عطل|اقفل|قفل|سكر|وقف|اوقف).*").matches(text)) return Way.MOBILE_DATA to on
             return way(name)?.let { it to on }
         }
         for ((i, form) in english.withIndex()) {
