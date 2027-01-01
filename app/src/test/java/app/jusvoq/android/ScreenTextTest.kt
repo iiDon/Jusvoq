@@ -62,6 +62,18 @@ class ScreenTextTest {
     private fun plain(vararg roots: FakeNode) = plain(read(*roots))
     private fun names(row: Listed) = Element.names(row.label, row.name?.title.orEmpty(), row.name?.about.orEmpty(), row.control, "")
 
+    @Test fun aLetterAboveTheFirstNameOfAGroupIsNotItsTitle() {
+        fun person(at: Int, name: String, letter: String? = null) = node(0, 100 + at * 200, w, 300 + at * 200,
+            *listOfNotNull(letter?.let { text(it, 20, 150 + at * 200, 80) }, text(name, 120, 150 + at * 200)).toTypedArray()) { clickable = true; position = at }
+        fun titles(vararg rows: FakeNode) = read(node(0, 0, w, h, text("D", 0, 0), list(*rows))).let { page -> page.readings().let { all -> page.rows.mapNotNull { all[it]?.titles } } }
+        assertEquals(listOf(listOf("Cara"), listOf("Clem"), listOf("Diana Dixon"), listOf("Dora"), listOf("Eve")),
+            titles(person(0, "Cara", "C"), person(1, "Clem"), person(2, "Diana Dixon", "D"), person(3, "Dora"), person(4, "Eve", "E")))
+        assertEquals(listOf(listOf("Cara"), listOf("D", "Diana Dixon"), listOf("Dora")), titles(person(0, "Cara"), person(1, "Diana Dixon", "D"), person(2, "Dora")))
+        // A button in such a row gets no name rather than the letter.
+        val row = node(0, 100, w, 300, text("D", 20, 150, 80), text("Diana Dixon", 120, 150), toggle(860, 150)) { clickable = true; position = 0 }
+        assertTrue(read(list(row)).rows.none { it.name?.title == "D" })
+    }
+
     @Test fun rowsKnowTheirPlaceInTheirList() {
         val page = read(node(0, 0, w, h, text("Contacts", 0, 0), list(*Array(3) { i ->
             node(0, 100 + i * 200, w, 300 + i * 200, text("Name $i", 100, 120 + i * 200)) { clickable = true; position = 40 + i } })))

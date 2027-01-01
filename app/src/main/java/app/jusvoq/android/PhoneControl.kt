@@ -640,8 +640,8 @@ class PhoneControl : AccessibilityService() {
     internal fun wayScreen(s: Snapshot = reader.read()): WayScreen {
         val front = rootInActiveWindow?.windowId
         return WayScreen(s.app, s.elements.filter { it.on != null || it.level != null || it.node.isClickable || it.tab != null }.map {
-            WayScreen.Part(it.id, it.title, it.on, it.level, it.node.isClickable, it.node.isEnabled, it.node.windowId == front, it.names, it.tab)
-        }, s.elements.map { it.title } + s.page, s.texts, s.proof, s.view)
+            WayScreen.Part(it.id, it.own, it.on, it.level, it.node.isClickable, it.node.isEnabled, it.node.windowId == front, it.names, it.tab)
+        }, s.elements.map { it.own } + s.page, s.texts, s.proof, s.view)
     }
 
     private fun known(part: WayScreen.Part, seen: Snapshot?): Pair<Element, Snapshot> =
@@ -1026,7 +1026,7 @@ class PhoneControl : AccessibilityService() {
             val i = ScreenText.meant(target, called, late)
             if (i != null && i >= 0) return screen.elements[i] to screen
             if (i == null || late) {
-                val similar = ScreenText.similar(target, called).map { k -> screen.elements[k].let { Titles.of(it.field.ifEmpty { it.title }) to "#${it.id}" } }
+                val similar = ScreenText.similar(target, called).map { k -> screen.elements[k].let { e -> e.field.ifEmpty { e.titles.singleOrNull() ?: e.title } to "#${e.id}" } }
                 if (i == null) throw ActionFailed(Titles.several(target, similar))
                 if (similar.isNotEmpty()) throw ActionFailed(Titles.none(target, similar))
             }
@@ -1076,20 +1076,20 @@ class PhoneControl : AccessibilityService() {
                 ready(under.node, max = 160) // a page that builds one row anew is often still building the others
                 val fresh = reader.read(keep = true)
                 val row = if (fresh.app != screen.app) null else RebuiltRow.pressable(under, fresh.elements, fresh.texts) {
-                    RebuiltRow.Look(it.title, it.on, it.control, it.node.isClickable, it.node.windowId, if (off) Ways.withoutAllow(it.names) else it.names)
+                    RebuiltRow.Look(it.own, it.on, it.control, it.node.isClickable, it.node.windowId, if (off) Ways.withoutAllow(it.names) else it.names)
                 }
                 if (row != null) return press(t, confirmRisky, long, retry = false, known, off, rebuilt = row to fresh)
             }
             // A settings subtitle may load between lookup and action. Resolve the unique
             // name once more, in the same window, and repeat every safety check.
             if (!confirmed && retry && t is Target.Named && !Rules.isSend(label) && !Rules.needsConfirm(label, screen.texts) &&
-                Rules.norm(label.substringBefore(" · ")) == Rules.norm(t.text)) {
+                under.titles.singleOrNull()?.let(Rules::norm) == Rules.norm(t.text)) {
                 // Until the text has loaded.
                 ready(under.node, max = 160)
                 val fresh = reader.read(keep = true)
                 val item = fresh.elements.singleOrNull {
                     it.node.windowId == under.node.windowId && it.node.isClickable && it.node.isEnabled &&
-                        Rules.norm(it.label.substringBefore(" · ")) == Rules.norm(t.text)
+                        it.label.isNotEmpty() && it.titles.singleOrNull()?.let(Rules::norm) == Rules.norm(t.text)
                 }
                 if (item != null && fresh.app == screen.app && item.box.contains(x, y)) {
                     return press(Target.Ref(item.id), confirmRisky, long, retry = false)
@@ -1124,10 +1124,10 @@ class PhoneControl : AccessibilityService() {
      * all of its rows anew, as Android 11's Wi-Fi panel does. Then it is the only one there with the same title, kind and state.
      */
     private fun refound(old: Element, now: Snapshot): Element? {
-        val title = Titles.key(Titles.of(old.title))
-        val alike = now.elements.filter { title.isNotEmpty() && Titles.key(Titles.of(it.title)) == title }
+        val title = Titles.key(Titles.of(old.own))
+        val alike = now.elements.filter { title.isNotEmpty() && Titles.key(Titles.of(it.own)) == title }
         return now.elements.find { it.id == old.id } ?: alike.singleOrNull { it.node == old.node } ?:
-            RebuiltRow.same(old, now.elements) { RebuiltRow.Look(it.title, it.on, it.control, it.node.isClickable, it.node.windowId, it.names) }
+            RebuiltRow.same(old, now.elements) { RebuiltRow.Look(it.own, it.on, it.control, it.node.isClickable, it.node.windowId, it.names) }
     }
 
     /** Asks the app itself for the state of the switch in [row]. What Android remembers of it can be a tenth of a second old. */
@@ -1352,7 +1352,7 @@ class PhoneControl : AccessibilityService() {
             is Target.Named -> {
                 val seen = reader.read()
                 if (seen.hidden) throw ActionFailed("Screen unavailable")
-                if (seen.elements.any { Rules.norm(it.label.substringBefore(" · ")) == Rules.norm(t.text) }) return "\"${t.text.take(60)}\" is already on screen"
+                if (seen.elements.any { e -> e.label.isNotEmpty() && e.titles.any { Rules.norm(it) == Rules.norm(t.text) } }) return "\"${t.text.take(60)}\" is already on screen"
                 reader.offScreen(t.text) ?: throw NotReachable("\"${t.text.take(60)}\" is not elsewhere in this page")
             }
             is Target.Ref -> reader.element(t.id)?.takeIf { it.node.refresh() && ScreenReader.elementLabel(it.node) == it.label }
@@ -1386,7 +1386,7 @@ class PhoneControl : AccessibilityService() {
         }.minByOrNull { it.box.width().toLong() * it.box.height() } ?: return null
         val node = NodeItem(list.node)
         val rows = s.elements.filter { it.item?.list == node }.groupBy { it.item!!.nth }.values.mapNotNull { row ->
-            row.firstOrNull { it.title.isNotBlank() }?.let { NameRow(Titles.of(it.title), it.item!!.position) }
+            row.firstOrNull { it.title.isNotBlank() }?.let { NameRow(Titles.of(it.title), it.item!!.position, it.title, plain = !it.node.isClickable) }
         }
         // A plain ListView also takes a position, but it rolls all the way there.
         val jumps = ScreenReader.lists(list.node, android.R.id.accessibilityActionScrollToPosition) && !node.kind.endsWith(".ListView")
@@ -1496,7 +1496,7 @@ class PhoneControl : AccessibilityService() {
             is NameSearch.Exact -> if (moved) "scrolled to \"${seen.elements[found.index].title.take(60)}\"" else "\"$name\" is already on screen"
             NameSearch.Several -> "\"$name\" is on screen more than once"
             is NameSearch.Similar -> throw ActionFailed(Titles.none(t.text, found.titles.map { title ->
-                title to seen.elements.filter { Titles.of(it.title) == title }.singleOrNull()?.let { "#${it.id}" }.orEmpty()
+                title to seen.elements.filter { title in it.titles }.singleOrNull()?.let { "#${it.id}" }.orEmpty()
             }) + ". Searched: ${trip!!.told()}." + pageSearch(seen, first)?.let { " $it" }.orEmpty())
             else -> throw ActionFailed("\"$name\" ${if (trip!!.sure) "is not in this list" else "was not found"}. Searched: ${trip!!.told()}." + pageSearch(seen, first)?.let { " $it" }.orEmpty())
         }
@@ -1541,7 +1541,7 @@ class PhoneControl : AccessibilityService() {
                 val moved = watch?.moved == true
                 if (!moved && previous.isNotEmpty() && previous == new.map { it.label to it.box }) continue
                 if (!flat) return ScrollReceipt.vertical(dir, old.map { it.box.centerY() }, new.map { it.box.centerY() }, moved)
-                return "scrolled $dir; the list now shows: " + new.map { it.label.substringBefore(" · ").take(30) }.distinct().take(8).joinToString(", ")
+                return "scrolled $dir; the list now shows: " + new.map { Titles.of(it.own).take(30) }.distinct().take(8).joinToString(", ")
             }
         } finally {
             scrollWatch = null

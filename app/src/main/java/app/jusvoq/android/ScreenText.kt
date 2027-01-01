@@ -282,7 +282,17 @@ internal class ScreenText(private val w: Int, private val h: Int) {
      * [field]: the name of a text field, which is not what is typed in it. [listed]: it is part of something that scrolls.
      */
     class Called(val label: String, val name: String, val shared: Boolean, val usable: Boolean, val control: Boolean = false,
-        val field: String = "", val listed: Boolean = false)
+        val field: String = "", val listed: Boolean = false,
+        /** The titles this row may have, see [RowHeadings]. Two when nobody can tell. */
+        val titles: List<String> = listOf(Titles.of(label)))
+
+    /** How each row of a list reads, by what the rest of the same list shows. */
+    fun readings(): Map<Listed, RowReading> = rows.filter { it.label.isNotEmpty() && (it.listed || it.item != null) }.groupBy { it.item?.list }.values.flatMap { all ->
+        val headings = RowHeadings()
+        // What is inside a row says nothing about how rows begin.
+        for (row in all.filter { it.item == null } + all.filter { it.item != null }.distinctBy { it.item!!.nth }) headings.add(row.label, !row.node.clickable)
+        all.map { it to headings.read(it.label) }
+    }.toMap()
 
     companion object {
         const val MAX = 130
@@ -457,6 +467,8 @@ internal class ScreenText(private val w: Int, private val h: Int) {
                             // A title with its summary below it, beside the control. A caption further up belongs to something else.
                             first.area.bottom > x.area.top && texts.zipWithNext().all { (a, b) -> b.area.y >= a.area.bottom }
                     } ?: return null
+                // "D" above "Diana" may be a heading, and a control with the wrong name is worse than one without.
+                if (RowHeadings.mark(label(title)) && texts.any { it != title && RowHeadings.begins(label(title), label(it), anyWord = true) }) return null
                 return of(title, row.clickable)
             }
         }
@@ -487,23 +499,26 @@ internal class ScreenText(private val w: Int, private val h: Int) {
             if (key.isEmpty()) return -1
             val names = names(all)
             val usable = all.indices.filter { all[it].usable }
-            fun found(among: List<Int>, fits: (String) -> Boolean) = among.filter { names[it].any(fits) }
+            fun found(among: List<Int>, fits: (String) -> Boolean) = among.filter { names[it].any(fits) || doubtful(all[it]).any(fits) }
             val near = usable.filter { all[it].run { Rules.ask(listOf(label, name), "") == Rules.Ask.NOTHING } }
             val match = found(usable) { it == key }
                 .ifEmpty { found(near) { Titles.bare(it) == key } }
                 .ifEmpty { found(all.indices.toList()) { it == key } }
                 .ifEmpty { if (late && Titles.letters(key).isNotEmpty()) found(near.filter { !all[it].listed }) { Titles.letters(it) == Titles.letters(key) } else emptyList() }
-            return if (match.size > 1) null else match.firstOrNull() ?: -1
+            // A row that two names could mean is never pressed by one of them.
+            return if (match.size > 1) null else match.firstOrNull { i -> names[i].any { it == key || Titles.bare(it) == key || late && Titles.letters(it) == Titles.letters(key) } } ?: -1
         }
+
+        private fun doubtful(e: Called) = if (e.titles.size > 1) e.titles.map(Titles::key) else emptyList()
 
         /** Titles that hold the wanted words or are part of them, the likeliest first. For a question, never for a press. */
         fun similar(wanted: String, all: List<Called>): List<Int> {
             val key = Titles.letters(Titles.key(wanted))
             if (key.isEmpty()) return emptyList()
             val names = names(all)
-            return all.indices.filter { all[it].usable || all[it].control }.mapNotNull { i ->
-                val title = Titles.letters(names[i].firstOrNull().orEmpty())
-                val rank = when {
+            fun rank(name: String): Int? {
+                val title = Titles.letters(name)
+                return when {
                     title.isEmpty() -> null
                     title == key -> 0
                     title.startsWith(key) -> 1
@@ -511,19 +526,21 @@ internal class ScreenText(private val w: Int, private val h: Int) {
                     title.length >= 3 && " $title " in " $key " -> 3
                     else -> null
                 }
-                rank?.let { i to it }
+            }
+            return all.indices.filter { all[it].usable || all[it].control }.mapNotNull { i ->
+                doubtful(all[i]).ifEmpty { names[i].take(1) }.mapNotNull(::rank).minOrNull()?.let { i to it }
             }.sortedBy { it.second }.take(Titles.MOST).map { it.first }
         }
 
         /** Every name an element answers to, its title first. */
         private fun names(all: List<Called>): List<List<String>> {
-            val rows = all.filter { it.usable && !it.control }.mapTo(HashSet()) { Titles.key(Titles.of(it.label)) }
+            val rows = all.filter { it.usable && !it.control }.flatMapTo(HashSet()) { e -> e.titles.map(Titles::key) }
             return all.map { e ->
                 when {
                     e.field.isNotEmpty() -> listOf(e.field)
                     e.control && Titles.key(e.label) in rows -> emptyList()
                     // The whole line counts too, as the model reads it.
-                    e.label.isNotEmpty() -> listOf(Titles.of(e.label), e.label, e.label.take(140))
+                    e.label.isNotEmpty() -> listOf(e.titles.singleOrNull().orEmpty(), e.label, e.label.take(140))
                     e.shared || !e.usable && !e.control -> emptyList()
                     else -> listOf(e.name)
                 }.map(Titles::key).filter { it.isNotEmpty() }.distinct()
