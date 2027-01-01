@@ -655,12 +655,15 @@ class CallService : Service() {
         @androidx.annotation.MainThread
         internal fun stopReply() = running?.speech?.stopReply() == true
 
+        /** The user touched the island, so they are there. */
+        internal fun attention() { running?.chat?.attention() }
+
         /** A conflated state collector can skip a rapid mute followed by unmute. */
         @androidx.annotation.MainThread
         fun mute(value: Boolean = !Call.state.value.muted) {
             val service = running ?: return
             Call.update { it.withMute(value) }
-            if (!value) service.modeCheck?.now() // before anything listens
+            if (!value) { service.modeCheck?.now(); attention() } // before anything listens
             service.speech?.mute(value)
             if (BuildConfig.DEBUG && value) service.replay?.interrupt()
         }

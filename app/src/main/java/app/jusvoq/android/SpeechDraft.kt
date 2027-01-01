@@ -40,6 +40,8 @@ internal class SpeechDraft(private val now: () -> Long) {
         private var reported = false
         /** When the user's voice and its sound ended. Only times. */
         var sound: VoiceGate.Sound? = null
+        /** The average loudness of the voice. Null when the recognizer used its own microphone. */
+        var loud: Double? = null
 
         fun firstDispatch(report: (Long, Boolean) -> Unit) {
             synchronized(this) {
