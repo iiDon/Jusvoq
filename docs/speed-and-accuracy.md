@@ -262,7 +262,7 @@ A tap on the island, the microphone button or a real answer ends the wait. Nothi
 
 **Left out.** Without the loudness 92 % of the user's requests beside a TV would be held once. Recognizing a request by its words found 34 of 40 sentences it was made for and 8 of 35 new ones, and it doubled the requests of a TV that runs alone.
 
-**No internet.** When a recognizer that needs the internet fails twice because of the network, Jusvoq says so once and that typing works. The next voice, or a look after 2 to 30 s, tries again. After six failures another recognizer of the phone gets its chance.
+**No internet.** When a recognizer that needs the internet fails twice because of the network, Jusvoq says so once and that typing works. The next voice, or a look after 2 to 30 s, tries again. After six failures another recognizer of the phone gets its chance. Google's service says "language not supported" for Arabic when a session starts without internet. The permission to ask Android about the network is not used. Instead Jusvoq looks whether the phone has an address in any network, and then whether the user's model provider accepts a connection, over which nothing is sent. A private session only looks at the addresses. Without internet it waits as above, and looks again at each try. With internet the language is really missing.
 
 **Times.** While somebody may still be talking, "حط منبه الساعة ثمان الا ربع" makes no early request: its "الصبح" is likely still to come, and then the phone does it alone.
 
@@ -275,6 +275,21 @@ No reply used to be read before 1.52 s of silence. Now the **final** words are j
 - when the user could not be heard over the reply: the microphone is closed then, the recognizer is not known to take our sound, the reply before on this speaker taught no echo yet, or the user's voice is not at least twice as loud as the echo would need.
 
 On a speaker `ReplyEar` used to be deaf for the first second of a reply, while it learned the echo. Now it remembers the echo of the reply before, for the same devices and volume. Until 2 s after the user's last word it listens from the start, and a voice counts when it is four times louder than that echo for 0.2 s. The first reply on a speaker, or after turning the volume up, still waits 1.52 s unless an earlier session knew the place.
+
+**Somebody in the middle of a reply.** On a speaker a voice needs ten loud pieces of 40 ms. Three quiet pieces in a row used to start the count again, and the silence of a "t" or "p" next to a gap between two words is that long. That is why English was missed far more often than Arabic. Now six quiet pieces are allowed. For that a piece must be four times louder than the echo can be instead of 2.5 times, and a sound that gets louder and softer together with the reply is the reply. The sound that is kept for the recognizer grows with the gaps, so the first word stays in it.
+
+`InterruptTest`, synthetic sound. Somebody talks for 1.8 s, 1000 tries for each number:
+
+| Echo | Loudness of the user | Missed, English | Missed, Arabic | Time to stop, English |
+| ---: | ---: | ---: | ---: | ---: |
+| 0.5 to 2 % | 4000 | 30 → 1 % | 0 → 1 % | 0.40 → 0.50 s |
+| 0.5 to 2 % | 2000 | 49 → 29 % | 27 → 29 % | 0.40 → 0.52 s |
+| 5 % | 4000 | 37 → 13 % | 10 → 12 % | 0.40 → 0.54 s |
+| 5 % | 2000 | 70 → 66 % | 55 → 60 % | 0.40 → 0.57 s |
+| 10 % | 4000 | 66 → 59 % | 49 → 54 % | 0.40 → 0.57 s |
+| 20 % and more, or a user at 1000 | | over 90 % | over 85 % | |
+
+The reply alone, with an echo of 0.5 to 50 % that becomes up to 4 times louder at once, slowly or back and forth, 3000 replies for each of 18 cases: up to 14 stopped themselves before, none now. In a hall with a reverberation of 1.7 s it was up to 173 and is now at most 16. Five times instead of four would make that 4, but miss more people.
 
 **From one session to the next.** `EchoBook` keeps the share of the reply that came back and its loudest moment for at most eight places, for 30 days and only for the same phone build. A place is a fingerprint of the kind and name of the output, and the volume step. An output without a name of its own is not kept. The phone can lie somewhere else next time, so a remembered echo has to be exceeded eight times instead of four, and what the reply itself shows in its first moments counts at once when it is more. The first reply of the session replaces it. When a reply was stopped by words that were its own, or by nothing understandable, the entry is deleted and the session goes back to 1.52 s.
 

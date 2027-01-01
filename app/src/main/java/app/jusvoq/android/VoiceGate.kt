@@ -313,8 +313,9 @@ internal class VoiceGate(
         val level = CallAudio.loudness(pcm)
         ear?.let {
             waiting.addLast(pcm)
-            while (waiting.size > ReplyEar.KEEP) waiting.removeFirst()
-            if (!it.hear(level, floor, now())) return
+            val person = it.hear(level, floor, now())
+            while (waiting.size > it.needs) waiting.removeFirst()
+            if (!person) return
             // The recognizer would take the end of our own reply for the first words of the user.
             for (back in it.own) if (back <= waiting.size) waiting[waiting.size - back] = ByteArray(pcm.size)
             ear = null

@@ -38,6 +38,8 @@ internal class SystemSpeech(
     private val notice: (said: Said, always: Boolean) -> Boolean,
     /** One of several readings, see [OtherHearing]. */
     private val choose: (List<String>, FloatArray?) -> String?,
+    /** Looks for the internet and answers later on the main thread. */
+    private val findInternet: ((Boolean) -> Unit) -> Unit,
     /** Looks for a phone call right now where Android does not tell, see [ModeCheck]. May call [hold]. */
     private val checkPhone: () -> Unit,
     /** The first sound of a reply. */
@@ -70,7 +72,7 @@ internal class SystemSpeech(
             add(Recognizer(name, false) { SpeechRecognizer.createSpeechRecognizer(context, ComponentName(service.packageName, service.name)) })
         }
     }
-    private val ladder = RecognizerLadder(recognizers.size)
+    private val ladder = RecognizerLadder(recognizers.size, recognizers.indexOfFirst { !it.offline }.coerceAtLeast(0))
     private var gaveUp = false
     private var offline = false // the user knows that speech needs the internet
     private val notHeard = NotHeard(android.os.SystemClock::elapsedRealtime)
@@ -489,7 +491,11 @@ internal class SystemSpeech(
 
     private fun failed(error: Int) {
         if (closed || muted || speaking) return
-        when (val next = ladder.after(error)) {
+        follow(ladder.after(error), error)
+    }
+
+    private fun follow(next: RecognizerLadder.Next, error: Int) {
+        when (next) {
             is RecognizerLadder.Next.Again -> restart(next.delay)
             RecognizerLadder.Next.Switch -> {
                 cycles.interrupt()
@@ -498,6 +504,13 @@ internal class SystemSpeech(
             is RecognizerLadder.Next.Offline -> {
                 gate.forget()
                 restart(next.delay) // a voice starts it sooner
+                // Nobody said that the internet is missing, so look whether that is still so.
+                if (ladder.guessed) findInternet { there ->
+                    if (there && ladder.guessed && !closed) {
+                        ladder.found()
+                        if (!muted && !speaking) { cycles.interrupt(); restart(0) }
+                    }
+                }
                 if (!offline) {
                     offline = true
                     if (!notice(NotHeard.OFFLINE, true)) { gaveUp = true; Call.update { it.copy(error = NotHeard.OFFLINE) } }
@@ -507,7 +520,12 @@ internal class SystemSpeech(
                 cycles.interrupt()
                 closeMic()
                 Call.level.value = 0f
-                unavailable(error)
+                if (!ladder.maybeOffline(error)) return unavailable(error)
+                findInternet { there ->
+                    // The user muted, or something else started to listen meanwhile.
+                    if (closed || muted || speaking || cycles.draft != null) return@findInternet
+                    if (there) unavailable(error) else follow(ladder.lost(), error)
+                }
             }
         }
     }

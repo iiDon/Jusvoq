@@ -458,6 +458,23 @@ model | call Mohammed and tell him I'm late
 model | take me home
 model | text Sara I'm on my way
 model | Ahmed said call Mohammed
+model | رجع بيانات الجوال
+model | رجع الجوال لمحمد
+model | ابي الواي فاي
+model | ابي اعرف ليش الواي فاي ما يشتغل
+model | خل الواي فاي شغال لين انام
+model | حول الشاشة لليمين
+model | حول الفلوس لفهد
+model | دخلني على حسابي
+model | جيب الساعة
+model | ابي واي فاي ثاني يشتغل
+switch wifi on | خل الواي فاي شغال
+switch bluetooth off | ابي البلوتوث مطفي
+switch night_light on | رجع راحة العين
+settings wifi | show me the Wi-Fi settings
+settings wifi | show me wifi settings
+settings wifi | Show me the WiFi settings.
+settings wifi | could you show me the wifi settings
 == en traps for politeness
 model | will you stop calling me
 model | can you go with me

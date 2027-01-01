@@ -106,6 +106,22 @@ class VoiceInterruptTest {
         assertEquals(user, pipe.got.drop(12).take(user.size))
     }
 
+    @Test fun aSentenceWithGapsIsHandedOverFromItsFirstWord() {
+        for (seed in 1..10) {
+            val room = Room(echo = 0.02, seed = seed)
+            room.play(100)
+            val user = ArrayList<ByteArray>()
+            // Short words with 0.2 s between them, longer in all than what is usually kept.
+            while (room.stops == 0 && user.size < 60) { user += room.play(2, user = 6000); if (room.stops == 0) user += room.play(5) }
+            assertEquals("seed $seed", 1, room.stops)
+            assertTrue("${user.size}", user.size > ReplyEar.KEEP)
+            val pipe = Pipe()
+            room.gate.attach(pipe)
+            room.play(1, user = 6000)
+            assertTrue("the first word", pipe.got.any { it === user[0] } && pipe.got.any { it === user[1] })
+        }
+    }
+
     @Test fun aLatePartOfTheReplyDoesNotMakeItsBeginningUnheard() {
         var time = 0L
         val known = ReplySound { time }

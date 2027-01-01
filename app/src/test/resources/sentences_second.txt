@@ -6,13 +6,13 @@ open "com.instagram.android" | تكفى افتح لي الانستا
 open "com.google.android.youtube" | خلاص افتح اليوتيوب
 open "com.twitter.android" | افتح اكس
 ~open "com.sec.android.app.camera" | جيب الكاميرا
-~open "com.google.android.apps.maps" | دخلني على قوقل ماب
+open "com.google.android.apps.maps" | دخلني على قوقل ماب
 open "com.spotify.music" | افتح لي برنامج سبوتيفاي الله يسعدك
 switch wifi off | لو تكرمت اقفل الواي فاي
-~switch wifi on | رجع الواي فاي
-~switch bluetooth on | ابي البلوتوث يشتغل
+switch wifi on | رجع الواي فاي
+switch bluetooth on | ابي البلوتوث يشتغل
 switch bluetooth off | طفي لي البلوتوث يا حبيبي
-~switch dark_mode on | حول الشاشة للوضع الليلي
+switch dark_mode on | حول الشاشة للوضع الليلي
 switch dnd on | خلي الجوال عدم ازعاج
 switch airplane off | اطفي وضع الطيران الحين
 switch battery_saver on | تقدر تشغل توفير الطاقة؟
