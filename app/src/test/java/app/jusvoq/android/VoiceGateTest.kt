@@ -442,6 +442,7 @@ class VoiceGateTest {
             val more = hear(3000, 20)
             val all = first + rest + more
             assertEquals(all, next.got.takeLast(all.size))
+            assertEquals("without the long silence before it", VoiceGate.BEFORE, next.got.size - all.size)
             gate.end(words = true)
             gate.pause(); gate.open(); gate.arm()
             val before = asked

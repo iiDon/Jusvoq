@@ -254,7 +254,9 @@ internal class VoiceGate(
         // Steady noise is not a voice. Without this it would start one cycle after another.
         if (!words && !again && recent > floor) floor = recent
         if (again && voiced && voiceAt.let { it != null && now() - it <= AGAIN_MS }) {
-            waiting.addAll(0, handed.filter { piece -> waiting.none { it === piece } })
+            // Without the silence before the voice: a recognizer that gets seconds of it ends after the first word.
+            val from = handed.indexOfFirst { CallAudio.loudness(it) > threshold() } - BEFORE
+            waiting.addAll(0, handed.drop(maxOf(0, from)).filter { piece -> waiting.none { it === piece } })
             while (waiting.size > WAITING) waiting.removeFirst()
             talking = true
         }
