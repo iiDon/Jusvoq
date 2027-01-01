@@ -3,6 +3,7 @@ package app.jusvoq.android
 import android.speech.SpeechRecognizer
 import app.jusvoq.android.RecognizerLadder.Next
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -71,6 +72,43 @@ class RecognizerLadderTest {
         never.after(SpeechRecognizer.ERROR_NETWORK)
         val steps = List(30) { assertTrue(never.after(gone) != Next.GiveUp); never.step }
         assertEquals("the others are tried in turn", setOf(1, 2), steps.toSet())
+    }
+
+    /** Seen on a phone that started without internet: every service says that it has no Arabic. */
+    @Test fun aSessionThatStartsWithoutInternetWaitsForIt() {
+        val gone = SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED
+        val ladder = RecognizerLadder(4, online = 1)
+        assertEquals(listOf(Next.Switch, Next.Switch, Next.Switch, Next.GiveUp), List(4) { ladder.after(gone) })
+        assertTrue(ladder.maybeOffline(gone))
+        assertFalse(ladder.maybeOffline(SpeechRecognizer.ERROR_CLIENT))
+        assertEquals(Next.Offline(2_000), ladder.lost())
+        assertEquals("not the one that works offline", 1, ladder.step)
+        assertTrue(ladder.guessed)
+        assertEquals(listOf(4_000L, 8_000L, 16_000L).map { Next.Offline(it) }, List(3) { ladder.after(gone) })
+        assertTrue(List(40) { ladder.after(gone) }.none { it == Next.GiveUp })
+
+        ladder.found()
+        assertFalse(ladder.guessed)
+        assertEquals(1, ladder.step)
+        ladder.works()
+        assertEquals("a later loss is an ordinary one", Next.Again(800), ladder.after(gone))
+    }
+
+    @Test fun aLanguageThatIsReallyMissingStillEndsSpeechInput() {
+        val gone = SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED
+        val ladder = RecognizerLadder(3, online = 1)
+        while (ladder.after(gone) != Next.GiveUp) Unit
+        ladder.lost()
+        ladder.after(gone)
+        ladder.found() // the internet is back, and nothing changed
+        assertEquals(listOf(Next.Switch, Next.GiveUp), List(2) { ladder.after(gone) })
+    }
+
+    @Test fun onlyAnAddressOfItsOwnNetworkCounts() {
+        fun at(vararg addresses: String) = addresses.map { java.net.InetAddress.getByName(it) }
+        assertFalse(Internet.attached(at("127.0.0.1", "::1", "fe80::1", "169.254.3.4")))
+        assertFalse(Internet.attached(emptyList()))
+        for (own in listOf("192.168.1.20", "10.0.2.16", "2001:db8::5")) assertTrue(own, Internet.attached(at("127.0.0.1", own)))
     }
 
     @Test fun aPhoneWithoutAnyRecognizerGivesUp() {

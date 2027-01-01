@@ -141,7 +141,7 @@ internal object QuickRequest {
 
     private val opens = Regex("^(?:open(?: up)?|launch|افتح|ادخل(?: على)?) (.+)$")
     /** These can also mean a place, a song or a tab, so only names that are surely an app count. */
-    private val starts = Regex("^(?:start|run|go to|شغل|(?:روح|ودني)(?: على| الى)?) (.+)$")
+    private val starts = Regex("^(?:start|run|go to|شغل|(?:روح|ودني|دخلني)(?: على| الى)?) (.+)$")
     private val shows = Regex("^(?:show(?: me)?|ورني|اعرض|ابي|ابغي|ابغى) (.+)$")
     private val article = Regex("^(?:the|my) ")
     private val program = Regex("^(?:تطبيق|برنامج) | app$")

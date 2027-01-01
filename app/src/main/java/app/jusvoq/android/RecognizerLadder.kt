@@ -7,7 +7,7 @@ import android.speech.SpeechRecognizer
  * Which of the phone's speech recognizers to use. The first one works offline, but it may not know the language, and
  * then only another one can help. Never goes back up, except without internet: a recognizer that failed for good would fail again.
  */
-internal class RecognizerLadder(private val steps: Int) {
+internal class RecognizerLadder(private val steps: Int, /** The first one that may use the internet. */ private val online: Int = 0) {
     sealed interface Next {
         /** Try the same recognizer again after [delay] ms. */
         data class Again(val delay: Long) : Next
@@ -26,11 +26,35 @@ internal class RecognizerLadder(private val steps: Int) {
     private var proven = -1 // the step that worked in this session
     private var cutAt = -1 // the step that lost the internet, until one works again
 
+    /** No service named the internet, but there was none when every one of them said that it lacks the language. */
+    var guessed = false
+        private set
+
     /** The user asked for a new try. */
     fun reset() { failures = 0; offline = 0 }
 
     /** The recognizer works: it understood something, or heard that there was nothing to understand. */
-    fun works() { reset(); proven = step; cutAt = -1 }
+    fun works() { reset(); proven = step; cutAt = -1; guessed = false }
+
+    /** After [Next.GiveUp] because of the language, and without internet: wait for it like after a lost connection. */
+    fun lost(): Next {
+        guessed = true
+        step = online
+        cutAt = online
+        offline = 2
+        return Next.Offline(2_000)
+    }
+
+    /** The internet is there, so what the services say about the language is true now. Ask each of them once more. */
+    fun found() {
+        guessed = false
+        step = online
+        cutAt = -1
+        reset()
+    }
+
+    /** True when another reason than the language is possible. */
+    fun maybeOffline(error: Int) = error in LANGUAGE && steps > 0
 
     fun after(error: Int): Next {
         // Silence and noise are normal. The recognizer itself works.

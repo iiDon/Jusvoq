@@ -24,10 +24,19 @@ internal class ReplyEar(private val reply: ReplySound?, private val echo: Echo? 
     private var share = 0.0 // how much of the reply comes back into the microphone, at worst
     private var burst = 0.0
     private var since = 0 // pieces since the voice that counts now began
+    private var clear = 0 // its pieces that are clearly louder than the reply can be
+    private var clearGap = 0
+    private var clearSince = 0
+    private val heard = ArrayDeque<Pair<Double, Long>>() // loudness of that voice, with its gaps
     private var audible = 0 // pieces since the first sound of the reply
 
     /** Which of the latest pieces hold the reply and not yet the person, counted from the last one. On a speaker nobody may take them for words. */
-    @get:Synchronized val own get() = if (reply == null) IntRange.EMPTY else (if (voiced > 0) since + ONSET else 0) + 1..audible
+    @get:Synchronized val own get() = if (reply == null) IntRange.EMPTY else (if (voiced > 0) person + ONSET else 0) + 1..audible
+
+    /** Pieces since the person began. A long soft part before the clear one was more likely the reply. */
+    private val person get() = if (clear > 0) minOf(since, clearSince + SOFT) else since
+    /** How much sound has to be kept so that the first word is in it. */
+    @get:Synchronized val needs get() = if (reply == null || voiced == 0) KEEP else maxOf(KEEP, person + ONSET)
 
     /** What this reply taught about the next one. Null when it was too short. Read after the reply. */
     @get:Synchronized val learnedEcho get() = if (reply == null || learned < LEARN) null else Echo(first, reply.loudest())
@@ -59,13 +68,28 @@ internal class ReplyEar(private val reply: ReplySound?, private val echo: Echo? 
             return false
         }
         val voice = level > maxOf(room(room), own * share * MARGIN)
+        val person = person(voice, level > maxOf(room(room), own * share * SURE), level, at)
         if (voice) burst = maxOf(burst, ratio) else if (own >= AUDIBLE) share = maxOf(share * 0.99, ratio)
-        val person = sustained(voice, SPEAKER)
         if (voiced == 0) { // too short for a person, so it was the reply or a noise
             share = maxOf(share, burst)
             burst = 0.0
         }
         return person
+    }
+
+    /**
+     * Words have gaps, and a "t" or a "p" is silence, so up to [PAUSE] pieces may be missing between two loud ones. Our own reply can
+     * also get louder in the room from one moment to the next. Then the loudness goes up and down together with it, and it is no person.
+     */
+    private fun person(voice: Boolean, clearly: Boolean, level: Double, at: Long): Boolean {
+        if (voice) { if (voiced++ == 0) since = 0; gap = 0 } else if (voiced > 0 && ++gap > PAUSE) { voiced = 0; gap = 0 }
+        if (clearly) { if (clear++ == 0) clearSince = 0; clearGap = 0 } else if (clear > 0 && ++clearGap > PAUSE) clear = 0
+        if (voiced == 0) { clear = 0; heard.clear(); return false }
+        since++
+        clearSince++
+        heard.addLast(level to at)
+        if (heard.size > MOST) heard.removeFirst()
+        return clear >= SPEAKER && reply!!.follows(heard) < ALIKE
     }
 
     private fun sustained(voice: Boolean, needed: Int): Boolean {
@@ -80,8 +104,14 @@ internal class ReplyEar(private val reply: ReplySound?, private val echo: Echo? 
         const val SPEAKER = 10
         const val LEARN = 25
         const val KEEP = 18 // the voice until it counts, and a moment before it
+        const val PAUSE = 6
+        const val SOFT = 8
+        private const val MOST = 100
         const val ONSET = 2 // a first letter can be softer than what counts as a voice
-        const val MARGIN = 2.5
+        const val MARGIN = 2.5 // below it a sound teaches how loud the reply comes back
+        const val SURE = 4.0 // above it a sound counts as a person
+        /** Of 1. See `InterruptTest`. */
+        const val ALIKE = 0.7
         const val FIRST_MARGIN = 4.0 // the echo of an earlier reply is only a guess
         /** See `EchoBookTest`: no reply stops itself while the echo is up to four times what it was. */
         const val OLD_MARGIN = 8.0
@@ -143,6 +173,20 @@ internal class ReplySound(private val now: () -> Long) {
 
     @Synchronized
     fun loudest() = loudest
+
+    /** How much [heard] goes up and down like the reply did at most 0.4 s before, from -1 to 1. */
+    @Synchronized
+    fun follows(heard: List<Pair<Double, Long>>): Double {
+        val begin = start ?: return 1.0
+        val mean = heard.sumOf { it.first } / heard.size
+        val spread = heard.sumOf { (level, _) -> (level - mean) * (level - mean) }
+        return (0..AROUND).maxOf { late ->
+            val own = heard.map { (_, at) -> levels.getOrElse(((at - begin) / 40).toInt() - late) { 0.0 } }
+            val middle = own.sum() / own.size
+            val both = spread * own.sumOf { (it - middle) * (it - middle) }
+            if (both <= 0.0) 0.0 else heard.indices.sumOf { (heard[it].first - mean) * (own[it] - middle) } / kotlin.math.sqrt(both)
+        }
+    }
 
     /**
      * The loudest moment around [at]. The width covers slow speakers, echo in the room and an inexact start.

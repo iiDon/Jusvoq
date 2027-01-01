@@ -39,6 +39,8 @@ internal object WayRequest {
     )
     /** "حط الجوال على وضع الطيران": only what is a state of the whole phone. */
     private val states = setOf(Way.AIRPLANE, Way.DND, Way.DARK_MODE, Way.BATTERY_SAVER)
+    /** "ابي البلوتوث يشتغل", "خل الواي فاي شغال". */
+    private val wished = Regex("(?:ابي|ابغي|ابغا|خل) (.+) (?:(يشتغل|تشتغل|شغال|شغاله)|طافي|مطفي|مقفل|يطفي|يتقفل)")
     private val starts = setOf("on", "enable", "activate")
 
     // Here the spelling stays as it was said, for the name of the app.
@@ -62,7 +64,7 @@ internal object WayRequest {
     private const val PUT_AR = "(?:حطي?|خلي?|حولي?|اجعل|ضع)"
     private const val PHONE_AR = "(?:ال)?(?:جوال|جوالي|هاتف|هاتفي|تلفون|تليفون)"
     private const val PUT_EN = "(?:put|set|switch|turn|change|make) (?:(?:my|the) )?(?:phone|ringer)(?: (?:on|to|in|into))?"
-    private val into = Regex("$PUT_AR $PHONE_AR (?:(?:علي|في) )?(.+)|(?:put|set|switch|turn) (?:my|the) phone (?:in|on|to|into) (.+)|switch to (.+)")
+    private val into = Regex("$PUT_AR (?:$PHONE_AR|الشاشه) (?:(?:علي|في) |ل(?=ل))?(.+)|(?:put|set|switch|turn) (?:my|the) phone (?:in|on|to|into) (.+)|switch to (.+)")
     private fun mode(ar: String, en: String) = Regex("(?:ال|وضع (?:ال)?)?$ar|$PUT_AR (?:$PHONE_AR|ه)(?: علي)? (?:ال)?(?:وضع (?:ال)?)?$ar|(?:حط|خل|حول)ي?ه(?: علي)? (?:ال)?$ar|" +
         "(?:شغلي?|فعلي?) (?:ال)?(?:وضع (?:ال)?)?$ar|(?:الوضع|وضع) (?:ال)?$ar|$en(?: mode)?|$PUT_EN $en(?: mode)?|(?:turn|switch) on (?:the )?$en(?: mode)?")
     private val silent = mode("(?:صامت|سايلنت|سايلانت)", "silent")
@@ -99,7 +101,10 @@ internal object WayRequest {
 
     private fun plain(text: String): Pair<Way, Boolean>? {
         fun way(name: String) = names.find { it.second.matches(name) }?.first
-        into.matchEntire(text)?.let { found -> found.groupValues.drop(1).firstOrNull { it.isNotEmpty() }?.let(::way)?.takeIf { it in states }?.let { return it to true } }
+        into.matchEntire(text)?.let { found -> found.groupValues.drop(1).firstOrNull { it.isNotEmpty() }?.let { if (it.startsWith("ل") && way(it) == null) "ا$it" else it }?.let(::way)?.takeIf { it in states }?.let { return it to true } }
+        wished.matchEntire(text)?.let { found -> way(found.groupValues[1])?.let { return it to found.groupValues[2].isNotEmpty() } }
+        // "رجع بيانات الجوال" may mean a backup.
+        if (text.startsWith("رجع ")) way(text.removePrefix("رجع "))?.takeIf { it != Way.MOBILE_DATA }?.let { return it to true }
         arabic.matchEntire(text)?.let { found ->
             val on = found.groupValues[1].isNotEmpty()
             val name = found.groupValues[2]

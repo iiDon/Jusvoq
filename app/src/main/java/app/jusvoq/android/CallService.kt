@@ -129,7 +129,7 @@ class CallService : Service() {
             speech = SystemSpeech(this, prefs.english, prefs.replyVoice, onEarly = { cycle, words, talking -> chat?.prepare(cycle, words, talking) },
                 onEarlyDrop = { chat?.dropEarly() }, onCut = { chat?.cutShort(it) },
                 silenceAfter = { chat?.silenceAfter(it) ?: SentenceEnd.OPEN },
-                replyAfter = { chat?.replyAfter(it) ?: SentenceEnd.OPEN }, checkPhone = { modeCheck?.now() },
+                replyAfter = { chat?.replyAfter(it) ?: SentenceEnd.OPEN }, checkPhone = { modeCheck?.now() }, findInternet = ::findInternet,
                 notice = { said, always -> chat?.notice(said, always) == true }, choose = { readings, scores -> chat?.choose(readings, scores) ?: readings.firstOrNull() }, onHeard = { chat?.replyHeard() }) { chat?.ask(it) }
             chat = Chat(scope, brain, agent, ChatMemory(memory::add), prefs.chatSettings(), { speech?.speak(it) }, ::trace, pendingEnd,
                 SystemClock::elapsedRealtime, checkNotNull(speech).listening, parts = speech) {
@@ -148,6 +148,15 @@ class CallService : Service() {
         scope.launch { connection(url) }
         if (!access.readOnly && prefs.vision) scope.launch { pictures() }
         return START_NOT_STICKY
+    }
+
+    /** A private session connects to nobody before the user asks something. */
+    private fun findInternet(answer: (Boolean) -> Unit) {
+        val server = if (access.readOnly) null else warmUrl(prefs.endpoint)
+        scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            val there = Internet.there(server)
+            main.post { if (!stopped) answer(there) }
+        }
     }
 
     /** Before Android 12 there is no such notice, so [ModeCheck] looks. */
