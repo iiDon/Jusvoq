@@ -240,6 +240,28 @@ An alarm is set locally only with its part of the day (“الساعة 7 الص�
 
 The sounds are synthetic, so the limits are a starting point.
 
+**Other voices in the room.** A TV caused 11 to 14 model requests a minute on the device. The model answers them with `[silent]`, but only after the words and the screen were sent. `RoomTalk` counts such answers in a row, at most 90 s back. After two there are no early requests. After six nothing more is sent, and the user is told once, on the screen only. In the next ten minutes three are enough. While it waits a sentence still goes out when it is
+
+- understood by the phone alone, a contact request, "stop", typed, or said while a task runs,
+- said again within 30 s, or the first one after 20 s without other voices,
+- as loud as the sentences that were answered and not as the others, when the two groups differ at least 1.6 times.
+
+A tap on the island, the microphone button or a real answer ends the wait. Nothing is held for 30 s after Jusvoq asked something. Private sessions do the same. Sessions without replies are left out, because every request ends with `[silent]` there, and so are recordings sent to Gemini, whose words are not known on the phone.
+
+`RoomTalkTest` lives through 20 minutes 300 times. Assumed: 12 sentences a minute from a TV and 8 from a family, the model is silent for 93 % of them and wrongly for 5 % of the user's, and a voice varies in loudness by about a third.
+
+| Scene | Requests a minute | Wrong answers or actions in 20 min | The user must repeat or tap: room a third as loud | room as loud as the user |
+| --- | ---: | ---: | ---: | ---: |
+| TV, nobody asks | 19.3 → 1.0 | 17.3 → 1.2 | – | – |
+| TV and the user | 20.1 → 5.8 | 16.8 → 5.6 | 13 % | 87 % |
+| Family and the user | 7.7 → 3.9 | 5.9 → 3.5 | 7 % | 38 % |
+| The user alone, with pauses | 1.1 → 1.1 | 0 | 0 % | 0 % |
+| The user, who also talks to somebody | 3.5 → 3.1 | 1.5 → 1.5 | 0.1 % | 0.5 % |
+
+**What a mistake costs.** A held request costs the user one repetition or one tap. A sentence of the room that goes out costs 1 to 1.6 requests with somebody's words and the screen, and about one in 14 gets an answer or an action nobody asked for. Four silent answers instead of six would hold 4 % of the requests of somebody who only turned to another person for a moment.
+
+**Left out.** Without the loudness 92 % of the user's requests beside a TV would be held once. Recognizing a request by its words found 34 of 40 sentences it was made for and 8 of 35 new ones, and it doubled the requests of a TV that runs alone.
+
 **No internet.** When a recognizer that needs the internet fails twice because of the network, Jusvoq says so once and that typing works. The next voice, or a look after 2 to 30 s, tries again. After six failures another recognizer of the phone gets its chance.
 
 **Times.** While somebody may still be talking, "حط منبه الساعة ثمان الا ربع" makes no early request: its "الصبح" is likely still to come, and then the phone does it alone.

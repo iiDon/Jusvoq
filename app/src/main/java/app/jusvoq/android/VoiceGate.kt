@@ -29,8 +29,8 @@ internal class VoiceGate(
     /** Times of one sentence: its last loud moment, and when its sound ended. Null when not known. */
     class Sound(val last: Long?, val ended: Long?)
 
-    /** How much voice one sentence had: its loud pieces, and how much their loudness varied, in parts of the average. */
-    class Voice(val loud: Int, val variation: Double)
+    /** How much voice one sentence had: its loud pieces, and how much their loudness varied, in parts of the average [level]. */
+    class Voice(val loud: Int, val variation: Double, val level: Double = 0.0)
 
     /** Changes each time listening starts again. Sound recorded before that is never used. */
     @Volatile var epoch = 0L
@@ -295,7 +295,7 @@ internal class VoiceGate(
     /** The voice of the running or just finished cycle. Null when it did not run on our sound. */
     @Synchronized
     fun voice(): Voice? = if (sink == null) null else if (loudPieces == 0) Voice(0, 0.0) else (spoken / loudPieces).let { mean ->
-        Voice(loudPieces, kotlin.math.sqrt(maxOf(0.0, squares / loudPieces - mean * mean)) / mean)
+        Voice(loudPieces, kotlin.math.sqrt(maxOf(0.0, squares / loudPieces - mean * mean)) / mean, mean)
     }
 
     /** Nobody waits for the sentence that was kept for the next recognizer. */

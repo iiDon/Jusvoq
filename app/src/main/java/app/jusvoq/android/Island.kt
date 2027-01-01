@@ -117,6 +117,7 @@ class Island(context: Context, private val wm: WindowManager, private val onOuts
     init {
         contentDescription = if (english) "Jusvoq call" else "مكالمة Jusvoq"
         setOnClickListener {
+            CallService.attention()
             // While a reply is read, the first tap stops it. The next one opens the controls as usual.
             if (open.goal != 0f || !CallService.stopReply()) set(open.goal == 0f, hand = true)
         }

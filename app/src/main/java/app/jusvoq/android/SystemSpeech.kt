@@ -515,6 +515,7 @@ internal class SystemSpeech(
     private inner class Listener(private val cycle: SpeechDraft) : RecognitionListener {
         private val route = SpeechRoute(cycles, cycle, ::canHear) {
             it.sound = gate.sound() ?: ended?.let { at -> VoiceGate.Sound(null, at) }
+            it.loud = gate.voice()?.takeIf { voice -> voice.loud > 0 }?.level
             // Words that may be the reply's own, or someone who could not be heard over the next one, get the long wait.
             val doubtful = interruptions.doubtful
             if (settled(it.request)) {

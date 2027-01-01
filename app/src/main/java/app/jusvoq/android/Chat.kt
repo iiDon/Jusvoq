@@ -76,6 +76,7 @@ internal class Chat(
     }
 
     private val readOnly = agent.readOnly
+    private val room = RoomTalk(clock)
     private val scrolls = ScrollContext(android.os.SystemClock::elapsedRealtime) {
         runCatching { PhoneControl.instance?.scrollWindow() }.getOrNull()
     }
@@ -103,7 +104,7 @@ internal class Chat(
      */
     @Synchronized
     fun prepare(cycle: Any, words: String, talking: Boolean = false) {
-        if (readOnly || !Call.active || busy || waiting.isNotEmpty()) return
+        if (readOnly || !Call.active || busy || waiting.isNotEmpty() || !room.early) return
         val key = EarlyCue.key(words)
         val request = SpeechDraft.Prepared(words).withApps(agent.appNames)
         // Local commands need no model, and one word is rarely the whole request.
@@ -242,9 +243,16 @@ internal class Chat(
 
     @Synchronized
     private fun accept(words: SpeechDraft.Prepared, speech: SpeechDraft.Final?) {
+        val request = if (readOnly) words else words.withApps(agent.appNames)
+        if (speech == null || known(request)) room.attention(speech?.loud)
+        // While something runs it can be a correction, and a sentence that trails off only gets a question back.
+        else if (!busy && waiting.isEmpty() && (readOnly || !request.unfinished && request.contact == null) && !room.pass(request.text, speech.loud)) {
+            dropEarly()
+            trace("held back: a voice in the room")
+            return
+        }
         val timing = speech?.let { times.start(clock, it.sound) }
         inputs++
-        val request = if (readOnly) words else words.withApps(agent.appNames)
         pendingEnd.invalidate()
         val answer = if (readOnly) null else request.question?.let { agent.answer(it, prefs.english) }
         // Other new input is a correction: never answer a prompt for the superseded request.
@@ -289,6 +297,22 @@ internal class Chat(
         add(Said(JSONArray().put(words(text)), scope.async { text }, command, contact, speech, ready, timing, presence(), own = own))
     }
 
+    /** The phone understands it by itself, so it was meant for the phone. "Call your mother" is also said in a room. */
+    private fun known(request: SpeechDraft.Prepared) = request.stop || !readOnly && (request.question != null || request.command != null || request.repeat ||
+        agent.ways?.find(request.text) != null)
+
+    /** The user touched the island or the microphone button. */
+    fun attention() = room.attention()
+
+    /** What the turn that just ended says about who was talking. Only spoken requests that went to the model count. */
+    private fun judge(heard: List<Said>, done: List<String>, broken: List<String>, reply: String) {
+        // A session without any replies always ends like this.
+        if (prefs.silent || heard.isEmpty() || heard.any { it.speech == null || it.command != null || it.contact != null || it.own != null }) return
+        val loud = heard.last().speech?.loud
+        if (SILENT !in reply || done.isNotEmpty() || broken.isNotEmpty()) return room.answered(loud, asks = reply.trimEnd().lastOrNull().let { it == '?' || it == '؟' })
+        if (room.silent(loud)) notice(RoomTalk.WAITS, always = true, read = false)
+    }
+
     /** Said, shown and kept like any other reply, so a follow-up question makes sense. */
     private fun tell(question: String, answer: String, timing: RequestTiming?) {
         val lines = listOf(Line(true, question), Line(false, answer))
@@ -307,6 +331,7 @@ internal class Chat(
     private fun clarify(interrupted: Boolean) {
         if (!Call.active) return
         val reply = QuickRequest.clarification(prefs.english, prefs.quiet, prefs.silent, interrupted) ?: return
+        room.answered(null, asks = true)
         if (reply.speak) aloud(reply.text, null)
         Call.endLine()
         Call.transcript(false, reply.text)
@@ -314,10 +339,10 @@ internal class Chat(
     }
 
     /** About the hearing itself, so it is no part of the conversation. False when it was not shown. */
-    fun notice(said: app.jusvoq.android.Said, always: Boolean): Boolean {
+    fun notice(said: app.jusvoq.android.Said, always: Boolean, read: Boolean = true): Boolean {
         if (!Call.active || prefs.silent && !readOnly || !always && busy) return false
         val text = if (prefs.english) said.en else said.ar
-        if (!readOnly && !prefs.quiet && !busy) aloud(text, null)
+        if (read && !readOnly && !prefs.quiet && !busy) aloud(text, null)
         Call.endLine()
         Call.transcript(false, text)
         Call.endLine()
@@ -376,10 +401,12 @@ internal class Chat(
             val broken = ArrayList<String>()
             var reply = ""
             var dropped = false
+            var ended = false // by the model or the phone, not by an error
             live = null
             try {
                 phase(Phase.Listening, Phase.Acting)
                 reply = turn(heard, done, guard, sources, broken)
+                ended = true
             } catch (e: CancellationException) {
                 done += "stopped by the user before it was finished"
                 throw e
@@ -393,6 +420,7 @@ internal class Chat(
                 withContext(NonCancellable) { dropped = !keep(heard, done, reply, guard, sources, broken) }
             }
             if (dropped) heard.lastOrNull()?.let { tellDropped(it, currentCoroutineContext().job) }
+            else if (ended) judge(heard, done, broken, reply)
         } while (!rest())
     }
 
