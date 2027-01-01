@@ -427,6 +427,40 @@ class VoiceGateTest {
         assertFalse("nobody waits for it any more", gate.arm())
     }
 
+    @Test fun aRecognizerThatGivesUpJustAsSomebodyBeginsLosesNothing() {
+        for (noticed in listOf(true, false)) {
+            gate.pause(); gate.open()
+            gate.attach(Pipe()) // started before anybody speaks
+            hear(20, 100)
+            val first = hear(3000, 5)
+            if (noticed) gate.finish()
+            val rest = hear(3000, 3)
+            gate.end(words = false)
+            assertTrue("someone is already talking", gate.arm())
+            val next = Pipe()
+            gate.attach(next)
+            val more = hear(3000, 20)
+            val all = first + rest + more
+            assertEquals(all, next.got.takeLast(all.size))
+            gate.end(words = true)
+            gate.pause(); gate.open(); gate.arm()
+            val before = asked
+            hear(500, 3)
+            assertEquals("the voice was not taken for the noise of the room", before + 1, asked)
+        }
+    }
+
+    @Test fun aVoiceThatWasHeardForLongIsNotRepeated() {
+        gate.open()
+        gate.attach(Pipe())
+        hear(3000, 60)
+        gate.end(words = false)
+        val next = Pipe()
+        gate.attach(next)
+        hear(20, 1)
+        assertTrue("${next.got.size}", next.got.size <= VoiceGate.BEFORE + 1)
+    }
+
     @Test fun silenceOrWordsGiveNothingBack() {
         for (words in listOf(true, false)) {
             gate.pause(); gate.open()
