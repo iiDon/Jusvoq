@@ -545,7 +545,7 @@ internal class SystemSpeech(
 
         /** The cycle is over without words. [own]: what was heard may be the reply's own voice. */
         private fun nothing(voice: VoiceGate.Voice?, own: Boolean) {
-            if (!own && canHear() && !gate.goesOn && !gate.arm() && notHeard.ask(most, voice)) notice(NotHeard.SAID, false)
+            if (!own && canHear() && !gate.goesOn && !gate.arm()) notHeard.ask(most, voice) { notice(NotHeard.SAID, false) }
         }
 
         override fun onResults(results: Bundle?) {

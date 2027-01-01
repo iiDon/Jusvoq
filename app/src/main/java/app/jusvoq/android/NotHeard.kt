@@ -11,9 +11,12 @@ internal class NotHeard(private val now: () -> Long) {
     /** The recognizer understood something. */
     fun understood() { unanswered = 0 }
 
-    /** [words]: the most words a partial result had. [voice]: null when the recognizer used its own microphone. */
-    fun ask(words: Int, voice: VoiceGate.Voice?): Boolean {
-        if (!spoke(words, voice) || unanswered >= MOST || unanswered > 0 && now() - at < AGAIN_MS) return false
+    /**
+     * [words]: the most words a partial result had. [voice]: null when the recognizer used its own microphone. [show]: false when the
+     * message could not be shown, for example over a running task. Then it does not count.
+     */
+    fun ask(words: Int, voice: VoiceGate.Voice?, show: () -> Boolean = { true }): Boolean {
+        if (!spoke(words, voice) || unanswered >= MOST || unanswered > 0 && now() - at < AGAIN_MS || !show()) return false
         at = now()
         unanswered++
         return true

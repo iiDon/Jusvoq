@@ -62,6 +62,19 @@ class NotHeardTest {
         return gate.voice() ?: VoiceGate.Voice(0, 0.0)
     }
 
+    @Test fun aMessageThatWasNotShownDoesNotCount() {
+        var now = 0L
+        val rule = NotHeard { now }
+        val voice = VoiceGate.Voice(46, 0.75)
+        assertFalse("a task runs", rule.ask(2, voice) { false })
+        now += 5_000
+        assertTrue(rule.ask(2, voice) { true })
+        now += 5_000
+        var shown = false
+        assertFalse(rule.ask(2, voice) { shown = true; true })
+        assertFalse("not even tried within the minute", shown)
+    }
+
     @Test fun theLimitsTellASentenceFromACough() {
         val n = 400
         val sounds = linkedMapOf<String, List<VoiceGate.Voice>>(
