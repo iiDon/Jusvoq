@@ -7,6 +7,7 @@ Keep fast decisions separate from planning and measure where time goes. Try the 
 | Complete standalone shortcut from text or final speech in idle control chat | Dispatch locally | No planner request. Check the resulting page or scroll receipt. |
 | Complete request for one installed app, the flashlight, media volume or playback in idle control chat | Dispatch locally with `open`, `torch`, `volume` or `media` | Require the exact app name and one matching package. Read the flashlight and volume back from Android. A media key is only sent, so check whether sound started or stopped. |
 | Complete request for a common setting: Wi-Fi, mobile data, Bluetooth, dark mode, Do Not Disturb, battery saver, airplane mode, auto-rotate, night light, location, one app's notifications, ringer, brightness | Dispatch locally with `switch` | Open the documented page, require exactly one switch with a known title, press once. At most two known rows may lead to it. Success is the state Android reports, or the switch on the page where Android reports none. A press alone proves nothing: some switches ignore apps. Anything unexpected goes to the model with a note of what was done. An ignored press goes to the user, never to a retry. |
+| Two or three of these in one sentence: open, settings page, switch, flashlight, volume, media, timer, alarm | Run them one after the other locally | Every part must be a complete request by itself before anything runs. See [Several requests in one sentence](#several-requests-in-one-sentence). |
 | The same sentence whose steps a model finished twice, with **Remember how my tasks are done** on | Repeat the learned steps locally | Same package, version, Android build and languages. Before each step the same page and exactly one control with that exact title, one press, then the page or state it led to before. At the first difference the model goes on with a note that names no titles. Two misses in a row or "that's wrong" delete it. See [What proves a learned step](#what-proves-a-learned-step). |
 | A name to press, `click @"Family"` | Press only an element whose title is exactly that | Wait up to 1.5 s for the exact title. Then report at most three similar titles with their numbers. A state or count after the name is allowed. Words inside a message never count. |
 | A name further down a list, `find` or `scroll to @"Family"` | Look for the exact title on the screen, in what the page holds, then through the list for about 8 seconds | Offer a similar name only after that. Stop where the list ends or, when it is provably sorted, where the name would be. Never press. See [Long lists](#long-lists). |
@@ -217,6 +218,29 @@ The wait starts at the last spoken word, not at the final transcript. With our o
 The sentences and what they should do were written by the same author as the rules, so real speech will do worse than the first two rows. The second set is the better guess.
 
 An alarm is set locally only with its part of the day (“الساعة 7 الصبح”, “7 am”). A day, a repetition or a name goes to the model.
+
+#### Several requests in one sentence
+
+`JoinedRequest` cuts a sentence at “و”, “ثم”, “وبعدين”, “and”, “then” or a comma into at most three parts. Every part must be a complete request for one of the routers, or become one with the verb before it (“طف الواي فاي والبلوتوث”, “turn Wi-Fi and Bluetooth off”). It tries every cut, and two different readings are no answer. These go to the model as a whole:
+
+- two parts about the same thing, two apps or pages, airplane mode with Wi-Fi, Bluetooth or mobile data
+- a search, a route, a call, a chat, or any part with a time, a condition or an unknown word
+- an app with “play music” or “next song”, the camera with the flashlight, “open Settings and turn on…”
+- a timer and then something that could belong to its end or last as long
+- an app that is named first and then the internet goes off, or anything after it with “then”
+
+An app or page runs last, so that it stays in front. Before each next part the phone waits while the user is talking. A correction or “stop” ends it. After a failed part the model gets a note of what ran, what failed and what did not run. Only for a locked phone or a permission question the phone answers itself.
+
+For 6 s after a local request, and while it runs, a short sentence can add to it: “والبلوتوث”, “and open WhatsApp”. It does not count as a correction. It runs after the first, and only when it would have been understood in the same sentence. When the first fails, the model gets both.
+
+| Sentences | Right | Needlessly to the model | Wrong action |
+| --- | ---: | ---: | ---: |
+| 60 (40 Arabic), before this | 25 | 35 | 0 |
+| The same, first run with the rules | 60 | 0 | 0 |
+| 25 new ones, first run | 23 | 2 | 0 |
+| 25 new ones, now | 24 | 1 | 0 |
+
+An older test then found a case that neither set had: “open settings and turn on Bluetooth” ended on the main Settings page. It stays with the model now.
 
 **Cut-off sentences.** The test cuts every sentence after each word. Where the shorter part already is a complete request that gets 0.48 s, the next word must begin a thought of its own, such as “و…”, “اذا”, “بعد”, “in” or “when”. Those can follow any request, and nobody can know it earlier. The gate still listens then, and holds the action back when it hears more.
 

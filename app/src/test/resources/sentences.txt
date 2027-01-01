@@ -77,7 +77,7 @@ switch auto_rotate off | وقف تدوير الشاشة لو تكرمت
 switch night_light on | شغل وضع راحة العين
 switch location on | شغل الموقع
 switch location off | طف الموقع الله يخليك
-model | شغل الواي فاي وافتح اليوتيوب
+switch wifi on + open "com.google.android.youtube" | شغل الواي فاي وافتح اليوتيوب
 model | لا تطفي الواي فاي
 model | طف الواي فاي اذا نمت
 model | طف البلوتوث الساعة عشر
@@ -137,7 +137,7 @@ model | ارفع صوت المنبه
 model | الصوت واطي
 model | لا ترفع الصوت
 model | قصر الصوت اذا دق احد
-model | ارفع الصوت ونزل السطوع
+press volume_up + switch brightness down | ارفع الصوت ونزل السطوع
 model | ليش الصوت ما يطلع
 model | حط الصوت على خمسة
 model | اكتم الصوت لين اقول لك
@@ -376,7 +376,7 @@ switch battery_saver on | turn on battery saver, thanks
 switch notifications "com.snapchat.android" off | can you turn off Snapchat notifications
 model | turn off the wifi at midnight
 model | is Bluetooth on?
-model | turn off wifi and turn on mobile data
+switch wifi off + switch mobile_data on | turn off wifi and turn on mobile data
 model | don't turn off Bluetooth
 model | turn on dark mode in YouTube
 model | connect to the home wifi

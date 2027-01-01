@@ -83,7 +83,7 @@ internal object WayRequest {
     private val exactly = listOf(
         // "ارفع السطوع عشرين بالميه" may mean by so much.
         Regex("(?:(?:حطي?|خلي?|اضبطي?|اجعل|ضع|ابي|ابغي) )?$SCREEN_AR (?:(?:علي|الي|عند|ع|ل) )?(.+)"),
-        Regex("(?:ارفع|عل|زد|نزل|قصر|خفف|اخفض|قلل) $SCREEN_AR (?:(?:علي|الي|ل) (?=.)|(?=كامل|للاخر|عالاخر|للنص))(.+)"),
+        Regex("(?:ارفع|عل|زد|نزل|قصر|خفف|اخفض|قلل) $SCREEN_AR (?:(?:علي|الي) |ل ?(?!ل)(?=.)|(?=كامل|للاخر|عالاخر|للنص))(.+)"),
         Regex("(?:(?:set|turn|put|change) )?$SCREEN_EN (?:(?:up |down )?(?:to|at) )?(.+)"), Regex("(?:raise|lower|increase|decrease|reduce) $SCREEN_EN to (.+)"),
         Regex("()(?:full|max|maximum) brightness"),
     )

@@ -535,11 +535,13 @@ internal object Ways {
 
     private val receipts = Regex("^([a-z_]+)(?: for \"([^\"]*)\")? is (on|off|ring|vibrate|silent|\\d+%)($ALREADY)?(\\Q$STAYS\\E|\\Q$NOTICE\\E)?$")
 
+    val NET = Said("Chat models need internet to answer.", "نماذج الدردشة تحتاج إنترنت عشان ترد.")
+
     /** True when a chat model may be out of reach after this step. */
     fun offline(receipt: String) = receipt.startsWith("${Way.WIFI.key} is off") || receipt.startsWith("${Way.MOBILE_DATA.key} is off") || receipt.startsWith("${Way.AIRPLANE.key} is on")
 
     /** One short sentence for a verified receipt, or null when it is none of these. */
-    fun said(receipt: String, english: Boolean): String? {
+    fun said(receipt: String, english: Boolean, net: Boolean = true): String? {
         val (key, app, state, already, stays) = receipts.find(receipt)?.destructured ?: return null
         val way = Way.of(key)
         val main = when {
@@ -557,9 +559,9 @@ internal object Ways {
                 else if (already.isEmpty()) (if (state == "on") "شغلت " else "طفيت ") + "$name." else "$name ${arabic(way, state == "on")} من قبل."
             }
         }
-        val net = if (!offline(receipt)) "" else if (english) " Chat models need internet to answer." else " نماذج الدردشة تحتاج إنترنت عشان ترد."
+        val note = if (!net || !offline(receipt)) "" else if (english) " ${NET.en}" else " ${NET.ar}"
         val page = if (stays == NOTICE) (if (english) " There is a notice on the screen." else " وفيه تنبيه مفتوح على الشاشة.") else if (stays.isEmpty()) "" else if (english) " Its settings page is still open." else " وصفحة الإعدادات مفتوحة."
-        return main + net + page
+        return main + note + page
     }
 
     private fun arabic(way: Way, on: Boolean) = when (way) {

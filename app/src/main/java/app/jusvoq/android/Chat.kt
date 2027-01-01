@@ -64,6 +64,9 @@ internal class Chat(
         val own: OwnWay? = null,
         /** [command] only opens results, and one of them should play. */
         val plays: Boolean = false,
+        /** Goes on from the local request before it, "والبلوتوث". It does not correct that one, so it waits for it to end. */
+        val adds: Boolean = false,
+        val local: Local? = null,
         val mic: Long = Call.state.value.micGeneration,
     )
 
@@ -83,6 +86,11 @@ internal class Chat(
         runCatching { PhoneControl.instance?.scrollWindow() }.getOrNull()
     }
     private val waiting = ArrayDeque<Said>()
+    /** The local request that runs or just ran, which a short sentence can add to. */
+    private class Local(val parts: JoinedRequest.Joined) { @Volatile var until = Long.MAX_VALUE }
+    @Volatile private var local: Local? = null
+    /** That request runs now, so an addition to it is no correction. */
+    private var adding = false
     private val log = ArrayList<Line>() // this call so far
     private var work: Job? = null
     private var early: Early? = null
@@ -114,7 +122,7 @@ internal class Chat(
         if (' ' !in key || request.stop || request.unfinished || request.repeat || request.command != null) return
         // The phone may handle this itself, so the name must not leave it yet.
         if (!prefs.guide && ContactRequest.expected(words)) return
-        if (agent.ways?.find(words) != null) return
+        if (agent.ways?.find(words) != null || addition(words) != null) return
         // "الساعة ثمان الا ربع" only misses its "الصبح".
         if (talking && !prefs.guide && NumberRequest.begins(QuickRequest.normalized(words))) return
         if (cycle !== this.cycle) { this.cycle = cycle; asked = 0 }
@@ -157,12 +165,17 @@ internal class Chat(
         early = null
     }
 
+    /** [words] as an addition to the local request that runs now or ran a moment ago. */
+    private fun addition(words: String): JoinedRequest.Joined? =
+        if (readOnly || prefs.guide) null else local?.takeIf { clock() < it.until }?.let { QuickRequest.more(words, it.parts, agent.appNames) }
+
     /** The reading to use of a sentence the recognizer heard in several ways. */
     fun choose(readings: List<String>, scores: FloatArray?): String? =
         if (readOnly || prefs.guide) readings.firstOrNull() else OtherHearing.choose(readings, scores, agent.appNames, busy)
 
     /** Pieces of silence that end a sentence with these partial words. */
     fun silenceAfter(words: String): Int {
+        addition(words)?.let { return SentenceEnd.after(it.last.text, agent.appNames) }
         val wait = SentenceEnd.after(words, if (readOnly) AppNames.NONE else agent.appNames, prefs.guide, readOnly)
         if (wait != SentenceEnd.SETTLED) return wait
         // While something runs, "stop" means that, and it must not wait for "the music".
@@ -246,7 +259,9 @@ internal class Chat(
     @Synchronized
     private fun accept(words: SpeechDraft.Prepared, speech: SpeechDraft.Final?) {
         val request = if (readOnly) words else words.withApps(agent.appNames)
-        if (speech == null || known(request)) room.attention(speech?.loud)
+        val more = if (request.stop || request.unfinished || request.repeat || request.command != null || request.contact != null ||
+            request.question != null || request.pausedQuestion) null else addition(request.text)
+        if (speech == null || more != null || known(request)) room.attention(speech?.loud)
         // While something runs it can be a correction, and a sentence that trails off only gets a question back.
         else if (!busy && waiting.isEmpty() && (readOnly || !request.unfinished && request.contact == null) && !room.pass(request.text, speech.loud)) {
             dropEarly()
@@ -287,16 +302,24 @@ internal class Chat(
             clarify(interrupted = false)
             return
         }
+        if (more != null) {
+            ready?.cancel()
+            if (!busy) scrolls.clear()
+            val all = Local(JoinedRequest.Joined(local?.parts?.parts.orEmpty() + more.parts, more.lines)).also { local = it }
+            return add(Said(JSONArray().put(words(text)), scope.async { text }, ScrollContext.Attempt(more.command, null), speech = speech, timing = timing,
+                presence = presence(), adds = true, local = all))
+        }
         val command = if (readOnly) null else scrolls.begin(request, prefs.guide, busy)
         if (!readOnly && command == null && request.repeat) {
             ready?.cancel()
             clarify(busy)
             return
         }
+        local = command?.takeIf { !it.repeat }?.let { QuickRequest.parts(text, agent.appNames) }?.let(::Local)
         val contact = if (readOnly || prefs.guide || busy) null else request.contact
         // The shipped shortcuts come first.
         val own = if (readOnly || prefs.guide || busy || command != null || contact != null) null else agent.ways?.find(text)
-        add(Said(JSONArray().put(words(text)), scope.async { text }, command, contact, speech, ready, timing, presence(), own = own, plays = command != null && request.plays))
+        add(Said(JSONArray().put(words(text)), scope.async { text }, command, contact, speech, ready, timing, presence(), own = own, plays = command != null && request.plays, local = local))
     }
 
     /** The phone understands it by itself, so it was meant for the phone. "Call your mother" is also said in a room. */
@@ -367,11 +390,25 @@ internal class Chat(
         if (!busy) work = scope.launch { answer() }
     }
 
+    /** An addition to the local request that was just taken stays, for a turn of its own. */
     @Synchronized
-    private fun next(): Said? = waiting.removeFirstOrNull()
+    private fun next(heard: List<Said>): Said? {
+        adding = local != null && heard.singleOrNull()?.local != null
+        return if (adding && waiting.firstOrNull()?.adds == true) null else waiting.removeFirstOrNull()
+    }
 
     @Synchronized
-    private fun corrected() = waiting.isNotEmpty()
+    private fun corrected() = waiting.any { !it.adds || !adding }
+
+    /** The local request did not work, so what was added to it is not run by itself either. The model gets those words. */
+    @Synchronized
+    private fun unjoin() {
+        adding = false
+        local = null
+        val all = waiting.map { s -> if (s.adds) Said(s.parts, s.text, speech = s.speech, timing = s.timing, presence = s.presence, mic = s.mic) else s }
+        waiting.clear()
+        waiting.addAll(all)
+    }
 
     /** True when nothing new was said and the work may end. Same lock as [add], so no sentence falls between. */
     @Synchronized
@@ -387,6 +424,7 @@ internal class Chat(
         dropEarly()
         waiting.forEach { it.early?.cancel() }
         waiting.clear()
+        local = null
         work?.cancel()
         work = null
     }
@@ -439,7 +477,7 @@ internal class Chat(
         val now = ArrayList<Turn>()
         fun listen(parts: JSONArray) {
             while (true) {
-                val s = next() ?: break
+                val s = next(heard) ?: break
                 // A queued correction supersedes a repeat. Never pass the fragment to the model.
                 if (s.command?.repeat == true && (heard.isNotEmpty() || corrected())) continue
                 heard += s
@@ -459,17 +497,35 @@ internal class Chat(
         var searched = false
         var found: String? = null
         heard.singleOrNull()?.command?.let { attempt ->
+            val request = heard.single()
+            fun stands() = !corrected() && if (request.adds) !prefs.guide else scrolls.valid(attempt, prefs.guide)
+            val lines = JoinedRequest.lines(attempt.line)
+            if (lines.size > 1) {
+                val run = several(lines, done) { first ->
+                    if (if (first) !stands() else corrected() || prefs.guide) throw ActionFailed("Shortcut expired")
+                    if (first) { dispatch(); timing?.acting() }
+                }
+                if (run.note == null) {
+                    if (run.all) { timing?.acted(); request.local?.until = clock() + ADD_MS } else unjoin()
+                    return run.reply
+                }
+                unjoin()
+                listen(first)
+                opened = run.reply
+                first.put(words(run.note))
+                return@let
+            }
             if (attempt.repeat && !scrolls.valid(attempt, prefs.guide)) {
                 clarify(corrected())
                 return SILENT
             }
             val line = attempt.line
-            val plays = heard.single().plays
+            val plays = request.plays
             val sound = if (plays) PlayProof.before(agent.player) else null
             val result = withContext(ChatInputGuard({ awaitRest() }, ::corrected)) {
                 agent.shortcut(attempt) {
                     // Recheck after acquiring the action lock. A correction can arrive while queued.
-                    if (corrected() || !scrolls.valid(attempt, prefs.guide)) throw ActionFailed("Shortcut expired")
+                    if (!stands()) throw ActionFailed("Shortcut expired")
                     dispatch()
                     timing?.acting()
                 }
@@ -479,16 +535,13 @@ internal class Chat(
             val receipt = result.optJSONArray("done")?.optString(0).orEmpty()
             val error = result.optString("error")
             scrolls.finish(attempt, ok && !prefs.guide && attempt.verified(receipt))
-            done += "$line: " + when {
-                !ok -> "blocked or unverified" + if (LocalReply.needed(line)) " (${error.removePrefix("$line: ")})" else ""
-                line.startsWith("settings ") -> "requested, destination unverified"
-                line.startsWith("open ") || LocalReply.needed(line) -> receipt
-                else -> "performed"
-            }
+            done += LocalReply.note(line, receipt, if (ok) null else error)
+            if (ok) request.local?.until = clock() + ADD_MS else if (!corrected()) unjoin()
             if (corrected()) return if (ok) SILENT else ""
             val why = error.removePrefix("$line: ")
             if (why.startsWith(HandedOver.START)) {
                 // The model goes on from the page that is open now, and knows what was already done.
+                listen(first)
                 first.put(words("[from the app, not the user: it ran \"${line.replace('"', '\'')}\" for this request. $why Continue from the screen below.]"))
                 return@let
             }
@@ -799,6 +852,47 @@ internal class Chat(
         return played(lines, receipts, results.last(), before, sound ?: return null)
     }
 
+    /** [reply]: what to say. With a [note] the model goes on, and [reply] is only for when none can be reached. */
+    private class Several(val reply: String, val all: Boolean = false, val note: String? = null)
+
+    /** Runs the complete requests of one sentence in order. The first that fails ends it, and so does anything new the user says. */
+    private suspend fun several(lines: List<String>, done: MutableList<String>, before: (first: Boolean) -> Unit): Several {
+        val said = ArrayList<String>()
+        val receipts = ArrayList<String>()
+        for ((i, line) in lines.withIndex()) {
+            // The user may be saying "no, leave it on".
+            if (i > 0) awaitRest()
+            val rest = lines.drop(if (i > 0 && corrected()) i else i + 1)
+            fun left() { rest.forEach { done += "$it: not run" } }
+            if (i > 0 && corrected()) { left(); return Several("") }
+            val result = withContext(ChatInputGuard({ awaitRest() }, ::corrected)) {
+                agent.shortcut(ScrollContext.Attempt(line, null)) { before(i == 0) }
+            }
+            val error = result.optString("error")
+            val receipt = result.optJSONArray("done")?.optString(0).orEmpty()
+            if (result.optBoolean("ok")) {
+                done += LocalReply.note(line, receipt, null)
+                receipts += receipt
+                said += LocalReply.part(line, receipt, prefs.english)
+                continue
+            }
+            done += LocalReply.note(line, receipt, error)
+            left()
+            if (corrected()) return Several("")
+            val why = error.removePrefix("$line: ")
+            val failed = SettingsNavigation.failureReply(line, error, prefs.english) ?: LocalReply.failed(line, error, prefs.english)
+                ?: if (prefs.english) "I couldn't verify the next step." else "ما قدرت أتأكد من تنفيذ الخطوة اللي بعدها."
+            val reply = (said + failed).joinToString(" ")
+            // Only the user can unlock the phone or answer a permission question.
+            if (why == PhoneControl.LOCKED || why.startsWith(PhoneControl.PROMPT_START)) return Several(reply)
+            fun quoted(line: String) = "\"${line.replace('"', '\'')}\""
+            return Several(reply, note = "[from the app, not the user: for this request the phone " +
+                (if (i == 0) "has done nothing yet. " else "already ran " + receipts.indices.joinToString { "${quoted(lines[it])} (${receipts[it]})" } + ". Do not repeat that. ") +
+                "${quoted(line)} did not work: $why " + (if (rest.isEmpty()) "" else "Not run yet: ${rest.joinToString(transform = ::quoted)}. ") + "Continue from the screen below.]")
+        }
+        return Several((said + listOfNotNull(LocalReply.offline(receipts, prefs.english))).joinToString(" "), all = true)
+    }
+
     private fun finishingPress(call: ToolCall) = call.name == "act" && call.args.opt("finishes") == true &&
         call.args.optJSONArray("lines")?.let { it.optString(it.length() - 1).trim().startsWith("click ") } == true
 
@@ -908,6 +1002,8 @@ internal class Chat(
         private const val SILENT = "[silent]"
         private const val MAX_EARLY = 2
         private const val RESULTS_MS = 400L
+        /** How long after a local request a short sentence can still add to it. */
+        private const val ADD_MS = 6_000L
         /** "Open YouTube, search for …": the search opens the app too. */
         private val opens = Regex("^(?:\\S+ ){0,3}(?:open|launch|افتح|افتحي)(?= )")
         private const val LONGEST_REST = 8_000L

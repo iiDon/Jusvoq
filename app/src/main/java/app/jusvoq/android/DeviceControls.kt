@@ -251,6 +251,24 @@ internal object LocalReply {
         return if (english) said.en else said.ar
     }
 
+    /** What the history keeps about a local command. [error] is null after a success. */
+    fun note(line: String, receipt: String, error: String?) = "$line: " + when {
+        error != null -> "blocked or unverified" + if (needed(line)) " (${error.removePrefix("$line: ")})" else ""
+        line.startsWith("settings ") -> "requested, destination unverified"
+        line.startsWith("open ") || needed(line) -> receipt
+        else -> "performed"
+    }
+
+    /** Like [done] for one of several commands. Each is named, also an app that is its own answer when opened alone. */
+    fun part(line: String, receipt: String, english: Boolean): String = Ways.said(receipt, english, net = false) ?: done(line, receipt, english) ?: when {
+        line.startsWith("open ") -> receipt.removePrefix("opened ").let { if (english) "Opened $it." else "فتحت $it." }
+        else -> if (english) "Here is the settings page." else "وهذي صفحة الإعدادات."
+    }
+
+    /** The internet may be gone after all of [receipts]. */
+    fun offline(receipts: List<String>, english: Boolean) = if (receipts.none(Ways::offline) || receipts.any { it.startsWith("wifi is on") || it.startsWith("mobile_data is on") }) null
+        else if (english) Ways.NET.en else Ways.NET.ar
+
     /** What the history keeps about a contact request: the name as the user said it, never the number or the saved name. */
     fun contactNote(request: ContactRequest, ok: Boolean) =
         (if (request.chat) "WhatsApp chat with" else "dialer for") + " \"${request.name}\": " + when {
