@@ -3,6 +3,7 @@ package app.jusvoq.android
 import android.speech.SpeechRecognizer
 import app.jusvoq.android.RecognizerLadder.Next
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class RecognizerLadderTest {
@@ -37,6 +38,20 @@ class RecognizerLadderTest {
         ladder.after(SpeechRecognizer.ERROR_SPEECH_TIMEOUT)
         assertEquals("Silence proves it still runs", Next.Again(800), ladder.after(SpeechRecognizer.ERROR_NETWORK))
         assertEquals(0, ladder.step)
+    }
+
+    @Test fun withoutInternetTheSameRecognizerWaits() {
+        for (error in listOf(SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT)) {
+            val only = RecognizerLadder(1)
+            assertEquals(listOf(Next.Again(800), Next.Offline(2_000), Next.Offline(4_000), Next.Offline(8_000), Next.Offline(16_000), Next.Offline(30_000), Next.Offline(30_000)),
+                List(7) { only.after(error) })
+            only.reset()
+            assertEquals("it understood something", Next.Again(800), only.after(error))
+            val two = RecognizerLadder(2)
+            assertEquals("a broken service is left in the end", Next.Switch, List(6) { two.after(error) }.last())
+            assertEquals(1, two.step)
+            assertTrue("and the last one never gives up", List(50) { two.after(error) }.none { it == Next.GiveUp })
+        }
     }
 
     @Test fun aPhoneWithoutAnyRecognizerGivesUp() {

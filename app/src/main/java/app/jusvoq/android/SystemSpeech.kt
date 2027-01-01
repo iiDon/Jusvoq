@@ -34,8 +34,8 @@ internal class SystemSpeech(
     private val silenceAfter: (String) -> Int,
     /** The same for a reply to these final words, see [Chat.replyAfter]. */
     private val replyAfter: (String) -> Int,
-    /** Words the recognizer should expect, see [SpeechHints]. */
-    private val hints: () -> ArrayList<String>,
+    /** A short sentence for the user about hearing them. [always]: also while a task runs. False when it cannot be shown. */
+    private val notice: (said: Said, always: Boolean) -> Boolean,
     /** One of several readings, see [OtherHearing]. */
     private val choose: (List<String>, FloatArray?) -> String?,
     /** Looks for a phone call right now where Android does not tell, see [ModeCheck]. May call [hold]. */
@@ -72,6 +72,8 @@ internal class SystemSpeech(
     }
     private val ladder = RecognizerLadder(recognizers.size)
     private var gaveUp = false
+    private var offline = false // the user knows that speech needs the internet
+    private val notHeard = NotHeard(android.os.SystemClock::elapsedRealtime)
     private val cycles = RecognitionCycles<SpeechRecognizer>(
         create = { recognizers.getOrNull(ladder.step)?.create?.invoke() },
         destroy = SpeechRecognizer::destroy,
@@ -91,10 +93,7 @@ internal class SystemSpeech(
         onIgnored = { main.post(::useItsMicrophone) },
         onFinished = { main.postDelayed(noAnswer, 10_000) },
         onLevel = { Call.level.value = it },
-        // adb shell setprop log.tag.JusvoqLead DEBUG, and the same for JusvoqPace, JusvoqReady and JusvoqNoHints
-        handover = { if (BuildConfig.DEBUG) VoiceGate.Handover(if (debug("JusvoqLead")) 12 else 0, if (debug("JusvoqPace")) 2 else Int.MAX_VALUE, debug("JusvoqReady")) else VoiceGate.Handover.NORMAL },
     )
-    private fun debug(tag: String) = BuildConfig.DEBUG && android.util.Log.isLoggable(tag, android.util.Log.DEBUG)
 
     /** What our own microphone knows about someone who goes on after a pause. */
     val listening: Listening get() = gate
@@ -179,8 +178,6 @@ internal class SystemSpeech(
                     putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                     putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                     putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, recognizers[ladder.step].offline)
-                    // A recognizer that does not know it ignores it.
-                    if (Build.VERSION.SDK_INT >= 33 && !debug("JusvoqNoHints")) putStringArrayListExtra(RecognizerIntent.EXTRA_BIASING_STRINGS, hints())
                 }
                 if (Build.VERSION.SDK_INT >= 33 && own != null) SoundPipe().let { gate.attach(it); it.addTo(request) }
                 input.setRecognitionListener(Listener(cycle))
@@ -447,6 +444,8 @@ internal class SystemSpeech(
 
     private fun understood() {
         ladder.reset()
+        notHeard.understood()
+        offline = false
         if (gaveUp) Call.update { it.copy(error = Said.NONE) }
         gaveUp = false
     }
@@ -481,6 +480,14 @@ internal class SystemSpeech(
                 cycles.interrupt()
                 restart(0)
             }
+            is RecognizerLadder.Next.Offline -> {
+                gate.forget()
+                restart(next.delay) // a voice starts it sooner
+                if (!offline) {
+                    offline = true
+                    if (!notice(NotHeard.OFFLINE, true)) { gaveUp = true; Call.update { it.copy(error = NotHeard.OFFLINE) } }
+                }
+            }
             RecognizerLadder.Next.GiveUp -> {
                 cycles.interrupt()
                 closeMic()
@@ -502,6 +509,7 @@ internal class SystemSpeech(
         }
         private val said = HeardWords()
         private var words = false
+        private var most = 0 // words of the longest partial result
         private var heard = ""
         private var ended: Long? = null // when a recognizer with its own microphone heard the end
 
@@ -510,13 +518,18 @@ internal class SystemSpeech(
                 partialResults?.getBoolean(HeardWords.MARKED) == true, partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty(),
                 partialResults?.getFloatArray(SpeechRecognizer.CONFIDENCE_SCORES))
             route.partial(text)
-            if (!text.isNullOrBlank()) words = true
+            if (!text.isNullOrBlank()) { words = true; most = maxOf(most, text.trim().split(' ').size) }
             if (!route.hears()) return
             // Words that may be the reply's own never shorten the silence.
             val key = EarlyCue.key(text.orEmpty())
             if (gate.attached && key != heard) gate.words(if (interruptions.doubtful) SentenceEnd.OPEN else silenceAfter(key))
             heard = key
             if (!interruptions.doubtful) cue.partial(cycle, text)
+        }
+
+        /** The cycle is over without words. [own]: what was heard may be the reply's own voice. */
+        private fun nothing(voice: VoiceGate.Voice?, own: Boolean) {
+            if (!own && canHear() && !gate.goesOn && !gate.arm() && notHeard.ask(most, voice)) notice(NotHeard.SAID, false)
         }
 
         override fun onResults(results: Bundle?) {
@@ -526,19 +539,22 @@ internal class SystemSpeech(
             val readings = if (here) sent else said.readings
             val text = said.result(if (interruptions.doubtful) sent.firstOrNull() else choose(readings, if (here) results?.getFloatArray(SpeechRecognizer.CONFIDENCE_SCORES) else said.scores))
             if (!route.result(text)) return
+            val (voice, own) = gate.voice() to interruptions.doubtful
             if (text.isNullOrBlank()) interruptions.settle(null)
             soundEnded(words || !text.isNullOrBlank(), error = null)
             // The final words have taken over a matching early request by now. Any other one is wrong.
             cue.discard()
-            understood()
+            if (text.isNullOrBlank()) { ladder.reset(); nothing(voice, own) } else understood()
             restart()
         }
 
         override fun onError(error: Int) {
             if (!route.error()) return
+            val (voice, own) = gate.voice() to interruptions.doubtful
             if (words) interruptions.forget() else interruptions.settle(null)
             cue.discard()
             if (soundEnded(words, error)) restart(0) else failed(error)
+            if (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) nothing(voice, own)
         }
         override fun onReadyForSpeech(params: Bundle?) { if (route.live) gate.ready() }
         override fun onBeginningOfSpeech() = Unit

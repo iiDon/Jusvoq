@@ -130,7 +130,7 @@ class CallService : Service() {
                 onEarlyDrop = { chat?.dropEarly() }, onCut = { chat?.cutShort(it) },
                 silenceAfter = { chat?.silenceAfter(it) ?: SentenceEnd.OPEN },
                 replyAfter = { chat?.replyAfter(it) ?: SentenceEnd.OPEN }, checkPhone = { modeCheck?.now() },
-                hints = { SpeechHints.of(prefs.english, agent.appNames, access.readOnly) }, choose = { readings, scores -> chat?.choose(readings, scores) ?: readings.firstOrNull() }, onHeard = { chat?.replyHeard() }) { chat?.ask(it) }
+                notice = { said, always -> chat?.notice(said, always) == true }, choose = { readings, scores -> chat?.choose(readings, scores) ?: readings.firstOrNull() }, onHeard = { chat?.replyHeard() }) { chat?.ask(it) }
             chat = Chat(scope, brain, agent, ChatMemory(memory::add), prefs.chatSettings(), { speech?.speak(it) }, ::trace, pendingEnd,
                 SystemClock::elapsedRealtime, checkNotNull(speech).listening, parts = speech) {
                 deferEnd(it, null)

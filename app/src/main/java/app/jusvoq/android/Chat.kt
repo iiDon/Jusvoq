@@ -313,6 +313,17 @@ internal class Chat(
         Call.endLine()
     }
 
+    /** About the hearing itself, so it is no part of the conversation. False when it was not shown. */
+    fun notice(said: app.jusvoq.android.Said, always: Boolean): Boolean {
+        if (!Call.active || prefs.silent && !readOnly || !always && busy) return false
+        val text = if (prefs.english) said.en else said.ar
+        if (!readOnly && !prefs.quiet && !busy) aloud(text, null)
+        Call.endLine()
+        Call.transcript(false, text)
+        Call.endLine()
+        return true
+    }
+
     private fun show(t: String) {
         trace("heard: $t")
         if (t.isBlank()) return

@@ -3,33 +3,10 @@ package app.jusvoq.android
 import org.junit.Assert.*
 import org.junit.Test
 
-/** Issue #75. What the recognizer is told to expect, and when another reading of a sentence is better than the first. */
+/** Issue #75. When another reading of a sentence is better than the first. */
 class HeardRightTest {
     private val apps = AppNames(listOf("WhatsApp" to "com.whatsapp", "YouTube" to "com.google.android.youtube", "Snapchat" to "com.snapchat.android",
         "خرائط Google" to "com.google.android.apps.maps", "Clock" to "com.sec.android.app.clockpackage", "My Bank" to "com.example.bank", "Dating" to "com.example.dating"))
-
-    // ---- the hints ----
-
-    @Test fun onlyOurOwnWordsAndWellKnownInstalledAppsAreHints() {
-        for (english in listOf(true, false)) {
-            val fixed = if (english) SpeechHints.ENGLISH else SpeechHints.ARABIC
-            val hints = SpeechHints.of(english, apps, private = false)
-            assertTrue(hints.containsAll(fixed) && "WhatsApp" in hints)
-            assertTrue("${hints.size}", hints.size <= SpeechHints.MOST && hints.distinct().size == hints.size && hints.all { it.length in 2..40 })
-            for (other in listOf("My Bank", "Dating", "Telegram", "تيليجرام", "Spotify")) assertFalse(other, other in hints)
-            assertEquals("a private session", fixed, SpeechHints.of(english, apps, private = true))
-            assertEquals("before the apps are known", fixed, SpeechHints.of(english, AppNames.NONE, private = false))
-        }
-        val arabic = SpeechHints.of(english = false, apps, private = false)
-        assertTrue(arabic.containsAll(listOf("واتساب", "يوتيوب", "سناب", "خرائط Google", "الساعة")))
-        assertFalse("spelled as people write it", arabic.any { it == "الساعه" })
-        assertFalse("واتساب" in SpeechHints.of(english = true, apps, private = false))
-    }
-
-    @Test fun theFixedListFitsWithEveryKnownApp() {
-        val all = AppNames(AppNames.ALIASES.values.map { "Label ${it[0]}" to it[0] }.distinct())
-        for (english in listOf(true, false)) assertEquals(SpeechHints.of(english, all, false).size, (if (english) SpeechHints.ENGLISH else SpeechHints.ARABIC).size + all.spoken(english).size)
-    }
 
     // ---- another reading ----
 

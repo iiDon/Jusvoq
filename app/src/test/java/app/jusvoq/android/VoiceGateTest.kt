@@ -438,25 +438,29 @@ class VoiceGateTest {
         }
     }
 
-    @Test fun theDebugSwitchesOnlyChangeHowTheSoundArrives() {
-        var way = VoiceGate.Handover()
-        var now = 0L
-        val own = VoiceGate({ now }, {}, {}, {}, {}) { way }
-        fun say(loud: Int, pieces: Int) = List(pieces) { now += 40; sound(loud).also { own.hear(it, own.epoch) } }
-        fun run(next: VoiceGate.Handover, ready: Int = 0): Triple<Int, Int, Pipe> {
-            way = next
-            own.pause(); own.open()
-            val said = say(3000, 20)
-            val pipe = Pipe()
-            own.attach(pipe)
-            val after = List(40) { i -> if (i == ready) own.ready(); say(3000, 1); pipe.got.size }
-            assertEquals(said, pipe.got.filter { it.any { b -> b != 0.toByte() } }.take(20))
-            return Triple(after[0], after[9], pipe)
-        }
-        assertEquals(21, run(VoiceGate.Handover()).first)
-        assertTrue(run(VoiceGate.Handover(lead = 12)).third.got.take(12).all { piece -> piece.all { it == 0.toByte() } })
-        assertEquals(2 to 20, run(VoiceGate.Handover(pace = 2)).let { it.first to it.second })
-        assertEquals(0 to 30, run(VoiceGate.Handover(wait = true), ready = 5).let { it.first to it.second })
+    @Test fun aSentenceNobodyWaitsForIsForgotten() {
+        gate.open()
+        gate.attach(Pipe())
+        hear(3000, 20)
+        gate.end(words = false, failed = true)
+        gate.forget()
+        assertFalse(gate.arm())
+        val next = Pipe()
+        gate.attach(next)
+        hear(20, 1)
+        assertEquals(1, next.got.size)
+    }
+
+    @Test fun theVoiceOfASentenceIsMeasuredFromItsFirstPiece() {
+        assertNull(gate.voice())
+        gate.open()
+        gate.arm()
+        hear(20, 30); hear(3000, 10)
+        gate.attach(Pipe())
+        hear(1000, 10); hear(20, 10)
+        val voice = checkNotNull(gate.voice())
+        assertEquals(20, voice.loud)
+        assertEquals(0.5, voice.variation, 0.02)
     }
 
     @Test fun theRecognizerHasHeardAllOnlyInSilenceAndWhenItReadEverything() {

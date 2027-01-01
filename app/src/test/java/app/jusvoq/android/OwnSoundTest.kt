@@ -24,9 +24,25 @@ class OwnSoundTest {
         assertTrue(OwnSound(ignoring).usable("b"))
     }
 
-    @Test fun anErrorOurSoundMayHaveCausedIsRepeatedOnceWithoutIt() {
+    @Test fun oneErrorOnTheFirstSentenceIsNotBlamedOnOurSound() {
+        for (error in listOf(SpeechRecognizer.ERROR_CLIENT, SpeechRecognizer.ERROR_AUDIO)) for (taken in listOf(true, false, null)) {
+            val sound = OwnSound(mutableSetOf())
+            assertFalse(sound.ended("a", ended(taken), words = false, error))
+            assertTrue("the next cycle gets the sentence", sound.usable("a"))
+            assertFalse(sound.ended("a", ended(true), words = true, error = null))
+            assertFalse("it works by now", sound.ended("a", ended(taken), words = false, error))
+            assertTrue(sound.proven("a"))
+        }
+    }
+
+    @Test fun oneThatReadsOurSoundAndStillBreaksDownGetsThreeTries() {
+        assertEquals(listOf(false, false, true), List(3) { sound.ended("a", ended(true), words = false, SpeechRecognizer.ERROR_CLIENT) })
+    }
+
+    @Test fun anErrorOurSoundMayHaveCausedIsRepeatedWithoutIt() {
         for (error in listOf(SpeechRecognizer.ERROR_CLIENT, SpeechRecognizer.ERROR_AUDIO, RecognizerLadder.NOT_STARTED)) {
             val sound = OwnSound(mutableSetOf())
+            assertFalse(sound.ended("a", ended(null), words = false, error))
             assertTrue(sound.ended("a", ended(null), words = false, error))
             assertFalse(sound.usable("a"))
             assertFalse(sound.ended("a", ended(null), words = false, error))
@@ -35,8 +51,8 @@ class OwnSoundTest {
 
     @Test fun languageAndNetworkErrorsStayWithTheRecognizerLadder() {
         for (error in listOf(SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED, SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE,
-            SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_RECOGNIZER_BUSY)) {
-            assertFalse(sound.ended("a", ended(false), words = false, error))
+            SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_RECOGNIZER_BUSY, SpeechRecognizer.ERROR_SERVER, SpeechRecognizer.ERROR_SERVER_DISCONNECTED)) {
+            repeat(5) { assertFalse(sound.ended("a", ended(false), words = false, error)) }
             assertTrue(sound.usable("a"))
         }
     }
