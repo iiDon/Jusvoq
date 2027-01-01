@@ -158,6 +158,15 @@ class RoomTalkTest {
         assertTrue("by its name", far.pass("Jusvoq what is this", 100.0))
     }
 
+    /** Measured on a device: words of the television in the same sentence made the user softer. */
+    @Test fun aUserWhoTalksOverTheTelevisionIsStillLouderThanIt() {
+        repeat(2) { talk.answered(1_750.0, asks = false) }
+        val room = listOf(633.0, 762.0, 673.0, 662.0, 690.0, 682.0)
+        for (loud in room) { clock += 5_000; talk.silent(loud) }
+        for (loud in listOf(1_107.0, 1_060.0, 1_020.0)) { clock += 3_000; assertTrue("$loud", talk.pass("sentence number $loud", loud)) }
+        for (loud in listOf(853.0, 762.0)) { clock += 3_000; assertFalse("$loud", talk.pass("another sentence $loud", loud)) }
+    }
+
     @Test fun whileJusvoqWaitsForAnAnswerNothingIsHeldBack() {
         silence(5)
         talk.answered(null, asks = true)
