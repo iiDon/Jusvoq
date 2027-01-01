@@ -443,7 +443,7 @@ internal class SystemSpeech(
     }
 
     private fun understood() {
-        ladder.reset()
+        ladder.works()
         notHeard.understood()
         offline = false
         if (gaveUp) Call.update { it.copy(error = Said.NONE) }
@@ -544,7 +544,7 @@ internal class SystemSpeech(
             soundEnded(words || !text.isNullOrBlank(), error = null)
             // The final words have taken over a matching early request by now. Any other one is wrong.
             cue.discard()
-            if (text.isNullOrBlank()) { ladder.reset(); nothing(voice, own) } else understood()
+            if (text.isNullOrBlank()) { ladder.works(); nothing(voice, own) } else understood()
             restart()
         }
 

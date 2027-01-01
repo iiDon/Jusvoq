@@ -5,7 +5,7 @@ import android.speech.SpeechRecognizer
 
 /**
  * Which of the phone's speech recognizers to use. The first one works offline, but it may not know the language, and
- * then only another one can help. Never goes back up: a recognizer that failed for good would fail again.
+ * then only another one can help. Never goes back up, except without internet: a recognizer that failed for good would fail again.
  */
 internal class RecognizerLadder(private val steps: Int) {
     sealed interface Next {
@@ -23,20 +23,29 @@ internal class RecognizerLadder(private val steps: Int) {
     private var failures = 0
     private var offline = 0
 
-    /** The recognizer understood something, or the user asked for a new try. */
+    private var proven = -1 // the step that worked in this session
+    private var cutAt = -1 // the step that lost the internet, until one works again
+
+    /** The user asked for a new try. */
     fun reset() { failures = 0; offline = 0 }
+
+    /** The recognizer works: it understood something, or heard that there was nothing to understand. */
+    fun works() { reset(); proven = step; cutAt = -1 }
 
     fun after(error: Int): Next {
         // Silence and noise are normal. The recognizer itself works.
         if (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
-            reset()
+            works()
             return Next.Again(400)
         }
-        if (error in NETWORK) {
-            // A service that says so for a long time may also be broken, and then another one can help.
+        // Google's service names the network only once. After that an Arabic request gets "language not supported", as it has no Arabic offline.
+        if (error in NETWORK || error in LANGUAGE && (cutAt >= 0 || step == proven)) {
+            if (cutAt < 0) cutAt = step
             if (++offline == 1) return Next.Again(800)
-            if (offline < 6 || step + 1 >= steps) return Next.Offline(minOf(2_000L shl minOf(offline - 2, 4), 30_000L))
-            step++
+            // A service that says so for a long time may also be broken, and then another one can help. Not one that worked before.
+            val other = if (step == proven) step else if (step + 1 < steps) step + 1 else cutAt
+            if (offline < 6 || other == step) return Next.Offline(minOf(2_000L shl minOf(offline - 2, 4), 30_000L))
+            step = other
             reset()
             return Next.Switch
         }
