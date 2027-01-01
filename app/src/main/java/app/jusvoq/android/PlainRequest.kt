@@ -9,7 +9,7 @@ internal object PlainRequest {
     private const val BLESSING = "(?:و ?)?(?:الله|ربي) (?:يعافيك|يخليك|يسعدك|يحفظك|يوفقك|يسلمك|يرضى عليك|يرضي عليك|يجزاك خير|يعطيك العافي[ةه])"
     private const val PLEASE = "لو ?سمحت(?:ي|وا|ي لي)?|لو تكرمت(?:ي)?|من فضلك|بليز|تكفى|تكفين|ما علي?ك امر|اذا ما علي?ك امر|بعد اذنك|please|pls"
     private val start = Regex("^(?:$BLESSING|$PLEASE|طيب|يلا|يالله|يلله|بالله(?: عليك)?|خلاص|اسمع|اسمعي|هلا|معليش|hey|hi|ok|okay|so|well|alright)(?:[,،] ?| )(?=.)")
-    private val end = Regex("(?:[,،] ?| )(?:$BLESSING|$PLEASE|لا ?هنت(?:ي)?|اذا ممكن|اذا تقدر(?:ين)?|for me|if you can|if possible|if you don['’]?t mind)$")
+    private val end = Regex("(?:[,،] ?| )(?:$BLESSING|$PLEASE|لو ?سمح|لا ?هنت(?:ي)?|اذا ممكن|اذا تقدر(?:ين)?|for me|if you can|if possible|if you don['’]?t mind)$")
     /** These can also be the last words of a name or of a search, so a router with free text keeps them. */
     private val soft = Regex("(?:[,،] ?| )(?:الحين|الان|ذحين|دحين|هالحين|حالا|بسرع[ةه]|على طول|خلاص|شكرا|مشكور(?:[ةه])?|" +
         "يا ?(?:ال)?(?:غالي|غاليه|حبيبي|قلبي|عسل|بعدي|عمري|شيخ|حلو|اخوي|خوي)|right now|now|quickly|real quick|thanks|thank you)$")
@@ -34,7 +34,7 @@ internal object PlainRequest {
 
     private fun forms(of: (Verb) -> List<String>) = buildMap { for (v in verbs) for (form in of(v)) if (form !in this) put(form, v.name) }
     private val imperative = forms { v -> listOf(v.name) + v.others } + forms { v -> (listOf(v.name) + v.others).filter { !it.endsWith('ي') }.map { it + "ي" } }.filterKeys { form -> verbs.none { form == it.name || form in it.others } }
-    private val second = forms { v -> v.present.removeSuffix("ي").let { listOf("ت" + v.present, "ت${it}ي", "ت${it}ين", "ت$it") } } +
+    private val second = forms { v -> v.present.removeSuffix("ي").let { listOf("ت" + v.present, "ت${it}ي", "ت${it}ين", "ت$it", "ت${it}ون") } } +
         mapOf("تشوف" to "ورني", "توريني" to "ورني", "تعطيني" to "عطني", "تعطيني اياها" to "عطني")
     /** "ابي ارجع" and "ابي انزل" are about the person, not the page. */
     private val moves = setOf("ارجع", "رجع", "رجعني", "روح", "انزل", "نزل", "اطلع", "وقف")

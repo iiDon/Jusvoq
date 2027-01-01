@@ -25,6 +25,8 @@ internal object LinkRequest {
     private val searches = listOf(
         Form("(?:ابحثي?|دوري?)(?: لي)? $IN$APP (?:عن|علي) (.+)", app = 1),
         Form("(?:ابحثي?|دوري?)(?: لي)?(?: (?:عن|علي))? (.+?) $IN$APP", app = 2),
+        // Speech recognizers lose the first word of "ابحث في اليوتيوب عن …".
+        Form("في $APP عن (.+)", app = 1),
         Form("search (?:(?:on|in) )?$APP for (.+)", app = 1),
         Form("(?:search(?: for)?|look up|look for) (.+?) (?:on|in) $APP", app = 2),
         Form("شغلي?(?: لي)? (?:في|علي|من) $PLAYER (.+)", app = 1, play = true),

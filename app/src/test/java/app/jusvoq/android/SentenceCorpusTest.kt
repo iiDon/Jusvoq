@@ -63,6 +63,18 @@ class SentenceCorpusTest {
         for (s in check("sentences_second.txt")) assertEquals(s.text, if (s.known) "model" else s.expected, route(s.text))
     }
 
+    /** What Android's recognizer really wrote for spoken Arabic: joined words, lost letters and a lost first word. */
+    @Test fun spellingsOfTheSpeechRecognizer() {
+        for ((text, expected) in listOf(
+            "ممكن تفتحون لليوتيوب" to "open \"com.google.android.youtube\"", "افتح لليوتيوب" to "open \"com.google.android.youtube\"",
+            "في اليوتيوب عن سوره الكهف" to "search \"com.google.android.youtube\" \"سوره الكهف\"", "وقف لو سمح" to "stop",
+            "صحيني الساعه 6:30 الصبح" to "alarm 06:30", "حط مؤقت ثلاث دقائق ونص" to "timer 210", "الصوت على النص" to "volume 50",
+            "شغلي البلوتوث لو سمحت" to "switch bluetooth on", "وين اقرب صيدليه" to "search \"com.google.android.apps.maps\" \"صيدليه\"",
+            "افتح للبنك" to "model", "افتح لليوتيوب والواتساب" to "model", "في اليوتيوب" to "model", "في اليوتيوب عن هذا" to "model",
+            "لو سمح محمد افتح الواتساب" to "model", "الله يعافيك كم ساعه" to "model", "يا ليت تطغي الواي" to "model",
+        )) assertEquals(text, expected, route(text))
+    }
+
     /** These begin a thought of their own, which can follow any request. The gate still hears it and holds the action back. */
     private val thoughts = setOf("اذا", "كل", "بعد", "الساعة", "في", "لمدة", "لين", "لا", "من", "حق", "when", "at", "in", "and", "but", "for")
 

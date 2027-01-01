@@ -152,8 +152,8 @@ internal object QuickRequest {
         val name = open ?: starts.find(key)?.groupValues?.get(1) ?: return null
         val sure = open != null || program.containsMatchIn(name)
         val names = listOf(name, name.replace(program, ""), name.replace(article, ""), name.replace(article, "").replace(program, "")).flatMap {
-            // "ودني لليوتيوب"
-            if (open == null && it.startsWith("لل")) listOf(it, "ال" + it.drop(2)) else listOf(it)
+            // "ودني لليوتيوب". Speech recognizers also write "تفتح لي اليوتيوب" as "تفتح لليوتيوب".
+            if (it.startsWith("لل")) listOf(it, "ال" + it.drop(2)).filter { to -> open == null || to == it || apps.known(to) != null } else listOf(it)
         }
         // The package is exact. A label could match another app if this one was removed meanwhile.
         return names.distinct().mapNotNull { if (sure) apps.find(it) else apps.known(it) }.distinct().singleOrNull()?.let { "open \"$it\"" }
