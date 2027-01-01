@@ -975,13 +975,16 @@ class PhoneControl : AccessibilityService() {
 
     /** Is any of [words] on the app's page? A welcome or sign-in page never has one, and results need a moment to load. */
     private suspend fun shows(app: String, words: String): Boolean {
-        val end = SystemClock.uptimeMillis() + RESULTS_MS
+        // The search field of a video app shows the words before any result does. What to play is chosen from the list, so wait for that.
+        val media = AppLinks.media(app)
+        val end = SystemClock.uptimeMillis() + if (media) LIST_MS else RESULTS_MS
         while (true) {
             val seen = lastChange
-            val page = reader.read().elements.filter { it.node.packageName == app }.joinToString("\n") { it.label }
-            if (AppLinks.shows(words, page)) return true
+            val page = reader.read().elements.filter { it.node.packageName == app }.map { it.label }
+            val found = AppLinks.shows(words, page.joinToString("\n"))
+            if (found && (!media || page.count { AppLinks.shows(words, it) } > 1)) return true
             if (isController(rootInActiveWindow?.packageName)) throw PromptStop(PROMPT_PENDING)
-            if (SystemClock.uptimeMillis() >= end || rootInActiveWindow?.packageName != app) return false
+            if (SystemClock.uptimeMillis() >= end || rootInActiveWindow?.packageName != app) return found
             awaitChange(seen, 150)
         }
     }
@@ -1774,6 +1777,8 @@ class PhoneControl : AccessibilityService() {
         private const val FOCUS_MS = 250L
         /** How long results or a route may take to show one of the words asked for. */
         private const val RESULTS_MS = 1_800L
+        /** YouTube on a slow connection. */
+        private const val LIST_MS = 3_000L
         /** A `scroll to` that only uses what the page already holds. No model can write it. */
         internal const val LOADED = "loaded"
         /** A scroll of the list in its target straight to item [Command.ms]. No model can write it either. */

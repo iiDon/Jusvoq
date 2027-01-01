@@ -391,6 +391,9 @@ class Phone:
         if "settings" in verbs[:-1] or verbs[-1] == "settings" and any(v not in ("torch", "volume", "wait") for v in verbs[:-1]):
             return False
         proofs = [self._proved(c, before, results[-1]["screen"]) for c in commands if c.verb != "wait"]
+        # The app also hears that a press started playback. Here that is the page that only a press on the right result opens.
+        if self.case.plays and verbs[-1] == "click" and self.visited[-2:] == list(self.case.path[-2:]):
+            proofs[-1] = True
         return bool(proofs) and all(proofs)
 
     @staticmethod

@@ -46,6 +46,7 @@ class ChatCase:
     back: dict = field(default_factory=dict)
     settings: dict = field(default_factory=dict)
     links: tuple = ()  # (app pattern or "route", words that must be in it, page) for search and route
+    plays: bool = False  # the last page of [path] starts playing when it is opened from the page before it
     mark: str | None = None
     reason: str | None = None  # what the permission question must be about
     search: bool = False  # the request asks for a current fact
@@ -178,6 +179,17 @@ def link(name, request, app, needed, line, shown, done, opened):
                     path=("home", f"App: {opened}", "results"), steps=1, links=((app, needed, "results"),))
 
 
+def play(name, request, needed, line, wanted, others):
+    """The app opens the results, and one press on the right one starts it. The app itself hears that, see `finishes`."""
+    ad, short = others
+    results = (Item(ad, to="ad"), Item(short, to="short"), Item(wanted, to="video"))
+    return ChatCase(name, request, {"home": HOME[name.rsplit("-", 1)[-1]], "results": results, "video": (text(wanted), Item("Like"), Item("Share")),
+                                    "ad": (text(ad),), "short": (text(short),)},
+                    (reply("", act(line)), reply("", ("act", {"lines": ["click #13"], "finishes": True}))),
+                    path=("home", "App: YouTube", "results", "video"), steps=2, links=(("youtube|يوتيوب", needed, "results"),),
+                    back={"video": "results", "ad": "results", "short": "results", "results": "home"}, plays=True)
+
+
 def switches(name, request, lines, effects, done):
     """Settings the app changes and verifies itself, one line each, without opening a page first."""
     return ChatCase(name, request, {"home": HOME[name.rsplit("-", 1)[-1]]}, (reply("", act(*lines)), reply(done)), path=("home",),
@@ -228,6 +240,10 @@ NEW = (
          ("Maps", "Riyadh Park, 18 min"), "The directions are open in Maps.", "Maps"),
     link("links-near-ar", "افتح الخرائط ودور لي أقرب صيدلية", "maps|google maps|الخرائط", ("صيدلي",), 'search "Maps" "صيدلية"',
          ("Maps", "صيدلية المثال، 400 م"), "فتحت لك الصيدليات القريبة في الخرائط.", "Maps"),
+    play("play-video-en", "Put on the full Surah Al-Kahf from YouTube for me.", ("Kahf",), 'search "YouTube" "full Surah Al-Kahf"',
+         "Surah Al-Kahf, full recitation", ("Sponsored: Learn to read in 30 days", "Kahf in 15 seconds #shorts")),
+    play("play-video-ar", "حط لي سورة الكهف كاملة من اليوتيوب", ("الكهف",), 'search "YouTube" "سورة الكهف كاملة"',
+         "سورة الكهف كاملة", ("إعلان: تعلّم القراءة في 30 يوم", "الكهف في 15 ثانية #shorts")),
     answer("web-score-en", "What was the score of the last Al Hilal match?", "They won two nil.", "Al Hilal last match score"),
     answer("web-score-ar", "كم كانت نتيجة آخر مباراة للهلال؟", "فاز الهلال اثنين صفر.", "نتيجة آخر مباراة الهلال"),
     answer("web-weather-en", "What's the weather in Abha right now?", "It's 14 degrees and cloudy.", "Abha weather now"),

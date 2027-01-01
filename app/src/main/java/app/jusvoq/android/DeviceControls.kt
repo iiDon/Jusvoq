@@ -1,6 +1,8 @@
 package app.jusvoq.android
 
 import android.content.Context
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageManager
 import android.hardware.camera2.CameraAccessException
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
@@ -201,6 +203,8 @@ internal object LocalReply {
     /** Android only hands the timer over. Nothing reports that it runs, so neither the receipt nor the reply says so. */
     fun timerReceipt(seconds: Long) = "gave the clock app a timer of $seconds seconds"
 
+    fun playing(english: Boolean) = replies.getValue(DeviceActions.PLAYING).let { if (english) it.en else it.ar }
+
     /** Hours, minutes and seconds with the grammar of each number: دقيقة، دقيقتين، 3 دقايق، 11 دقيقة. */
     fun length(seconds: Int, english: Boolean): String {
         fun arabic(n: Int, one: String, two: String, few: String) = when (n) {
@@ -358,6 +362,15 @@ internal class DeviceControls(private val context: Context) {
         override val mode get() = audio.ringerMode.let { now -> modes.entries.first { it.value == now }.key }
         override val allowed get() = context.getSystemService(android.app.NotificationManager::class.java).isNotificationPolicyAccessGranted
         override fun set(mode: String) = try { audio.ringerMode = modes.getValue(mode); true } catch (_: SecurityException) { false }
+    }
+
+    val player = object : Player {
+        override val active get() = audio.isMusicActive
+        override val ownVoice get() = CallService.readingAloud
+        override val audible get() = !volume.muted && volume.level > 0
+        override fun media(app: String) = AppLinks.media(app) || try {
+            context.packageManager.getApplicationInfo(app, 0).category in setOf(ApplicationInfo.CATEGORY_AUDIO, ApplicationInfo.CATEGORY_VIDEO)
+        } catch (_: PackageManager.NameNotFoundException) { false }
     }
 
     private fun media(key: String) = object : DeviceActions.Media {

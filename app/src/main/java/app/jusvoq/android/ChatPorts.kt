@@ -39,6 +39,8 @@ internal interface ChatHands {
     suspend fun reach(request: ContactRequest, beforeDispatch: () -> Unit): Boolean = false
     /** The user's own ways. Null when this session never learns or repeats one. */
     val ways: OwnWays? get() = null
+    /** Null when this session presses nothing. */
+    val player: Player? get() = null
     suspend fun write(answer: String)
     /** The answer to a question about the phone itself. Reads only and never waits for an action. Null: ask the model. */
     fun answer(question: PhoneQuestion, english: Boolean): String? = null

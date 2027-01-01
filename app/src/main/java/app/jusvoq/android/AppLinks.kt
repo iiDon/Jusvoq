@@ -48,6 +48,9 @@ internal object AppLinks {
 
     private val music = setOf(SPOTIFY, ANGHAMI, YOUTUBE_MUSIC, "com.apple.android.music", "deezer.android.app")
 
+    /** Known to play music or video. Others say so themselves. */
+    fun media(app: String) = app == YOUTUBE || app in music
+
     /** What to try, best first. The first one the app accepts is used. */
     fun search(app: String, words: String): List<Ask> {
         val q = encode(words)
@@ -123,6 +126,12 @@ internal object AppLinks {
     const val UNCHANGED = "was already in front and nothing changed"
 
     private val receipt = Regex("(.+) is in front, (results|asked|directions) .*")
+
+    /** The results of a search were opened, so nothing plays yet. */
+    fun opened(line: String) = hidden.matches(line) || receipt.matchEntire(line)?.groupValues?.get(2) == RESULTS
+    /** The app that was asked to play, or null. */
+    fun player(line: String) = receipt.matchEntire(line)?.takeIf { it.groupValues[2] == "asked" }?.groupValues?.get(1)
+    fun playing(label: String) = Said("Playing in $label.", "اشتغل في $label.")
 
     private val hidden = Regex("(.+) opened, but the (results|directions) $UNSEEN")
 

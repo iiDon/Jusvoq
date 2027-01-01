@@ -14,6 +14,8 @@ internal class SpeechDraft(private val now: () -> Long) {
         val unfinished: Boolean
         val repeat: Boolean
         val command: String?
+        /** The [command] only opens results, and the user wants one of them played. */
+        val plays: Boolean
         /** Only the words. Whether such a contact exists is not known here. */
         val contact: ContactRequest?
         /** Something the phone answers itself. It changes nothing, so it is separate from [command]. */
@@ -26,6 +28,7 @@ internal class SpeechDraft(private val now: () -> Long) {
             unfinished = match.unfinished
             repeat = match.repeat
             command = match.command
+            plays = command != null && match.plays
             contact = if (stop || unfinished || repeat || command != null) null else match.contact
             question = match.question
             pausedQuestion = match.pausedQuestion

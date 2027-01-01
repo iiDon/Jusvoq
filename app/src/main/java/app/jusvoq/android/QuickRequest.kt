@@ -65,6 +65,7 @@ internal object QuickRequest {
         private fun acts(text: String) = commandFor(text, apps) != null || ContactRequest.from(text) != null
         val repeat get() = key in repeats || PlainRequest.of(key) in repeats
         val command get() = commandFor(key, apps, raw)
+        val plays get() = command?.startsWith("search ") == true && LinkRequest.plays(key)
         /** A person to call or a chat to open. The contacts are read later, for the final words only. */
         val contact get() = ContactRequest.from(key)
         val question get() = PhoneQuestion.from(key)
