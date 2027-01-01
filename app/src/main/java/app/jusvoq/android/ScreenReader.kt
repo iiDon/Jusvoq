@@ -19,7 +19,8 @@ class Element internal constructor(
     private val more: More = More(),
 ) {
     /** [field], [listed]: see [ScreenText.Called]. [on]: the state of a switch, null when partly on or none. [level]: a slider, in percent. */
-    internal class More(val field: String = "", val listed: Boolean = false, val on: Boolean? = null, val level: Int? = null, val tab: WayScreen.Tab? = null, val item: Listed.Item? = null)
+    internal class More(val field: String = "", val listed: Boolean = false, val on: Boolean? = null, val level: Int? = null, val tab: WayScreen.Tab? = null, val item: Listed.Item? = null,
+        val reading: RowReading? = null)
 
     val field get() = more.field
     val on get() = more.on
@@ -31,9 +32,14 @@ class Element internal constructor(
     /** What to call it in front of the user. */
     val title get() = label.ifEmpty { name }.ifEmpty { hint }
 
+    /** What its title may be: two when its first part may only be the heading of a group, see [RowHeadings]. */
+    internal val titles get() = more.reading?.titles ?: listOf(Titles.of(title))
+    /** [title] without such a heading. While nobody can tell, it is one long name that no other row has. */
+    internal val own get() = more.reading?.run { if (other == null) text else label.replace(" · ", " ") } ?: title
+
     val names get() = names(label, name, about, control, hint)
 
-    internal val called get() = ScreenText.Called(label, if (control) name else "", shared, node.isClickable || node.isEditable, control, more.field, more.listed)
+    internal val called get() = ScreenText.Called(label, if (control) name else "", shared, node.isClickable || node.isEditable, control, more.field, more.listed, more.reading?.titles ?: listOf(Titles.of(label)))
 
     fun at(box: Rect) = Element(id, node, label, box, line, name, about, control, shared, hint, shown, more)
 
@@ -231,6 +237,7 @@ class ScreenReader(private val service: PhoneControl) {
     private fun snapshot(app: String, page: ScreenText, note: String, window: String): Snapshot {
         val title = page.finish()
         val tabs = page.tabs()
+        val readings = page.readings()
         val elements = page.rows.map { row ->
             val node = (row.node as NodeItem).node
             val name = row.name?.title.orEmpty()
@@ -238,7 +245,7 @@ class ScreenReader(private val service: PhoneControl) {
             val id = ids.getOrPut(node to if (node.isEditable) "" else row.label.ifEmpty { name }) { nextId++ }
             Element(id, node, row.label, row.node.area.rect(), page.line(id, row), name, row.name?.about.orEmpty(), row.control,
                 row.name?.shared == true, ScreenText.hintWords(row.hint), row.shown,
-                Element.More(row.field, row.listed, row.toggle?.takeIf { !it.partly }?.checked, row.node.percent, tabs[row], row.item))
+                Element.More(row.field, row.listed, row.toggle?.takeIf { !it.partly }?.checked, row.node.percent, tabs[row], row.item, readings[row]))
         }
         return Snapshot(app, elements, page.texts.toString(), note, gaps = page.gaps(), page = title, proof = page.name(window), view = page.view)
     }
@@ -413,7 +420,7 @@ class ScreenReader(private val service: PhoneControl) {
 
         /** What a search by name compares. A switch answers to the name of its row only when nothing else there has that name. */
         internal fun names(all: List<Element>) = all.map { e ->
-            e.label.ifEmpty { e.called.name.takeIf { name -> all.none { Titles.key(Titles.of(it.label)) == Titles.key(name) } }.orEmpty() }
+            e.label.ifEmpty { e.called.name.takeIf { name -> all.none { o -> o.label.isNotEmpty() && o.titles.any { Titles.key(it) == Titles.key(name) } } }.orEmpty() }
         }
 
         internal fun actions(n: AccessibilityNodeInfo) = n.actionList.map { NodeAction(it.id, it.label?.toString().orEmpty()) }

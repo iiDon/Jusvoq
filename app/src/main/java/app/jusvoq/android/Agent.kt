@@ -456,7 +456,7 @@ internal class Agent(
         return fresh
     }
 
-    private fun titled(e: Element, name: String) = Titles.key(Titles.of(e.label)) == Titles.key(name)
+    private fun titled(e: Element, name: String) = e.label.isNotEmpty() && e.titles.any { Titles.key(it) == Titles.key(name) }
 
     private suspend fun reveal(target: String): Boolean = try {
         execute(Command("scroll", Target.Named(target), text = "to", with = PhoneControl.LOADED))

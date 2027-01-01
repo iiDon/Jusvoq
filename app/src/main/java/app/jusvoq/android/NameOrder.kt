@@ -9,7 +9,9 @@ import java.util.TreeMap
  */
 internal class NameOrder(target: String) {
     /** [before], [after]: the closest rows that surely stand before and after the name. [size]: rows of the sorted part that ends the list. [from]: where it begins. */
-    class Place(val before: Int?, val after: Int?, val from: Int, val size: Int, private val rising: Int) {
+    class Place(val before: Int?, val after: Int?, val from: Int, val size: Int, private val rising: Int,
+        /** Every row between [before] and [after] has a title without doubt. */
+        val clear: Boolean = true) {
         /** Rows in random order would pass this once in 13! times. */
         val proven get() = rising >= RISING
     }
@@ -21,9 +23,10 @@ internal class NameOrder(target: String) {
     private val wanted = key(target)
     private val rows = TreeMap<Int, Key?>()
     private val titles = TreeMap<Int, String>()
+    private val unsure = HashSet<Int>()
     private var broken = false
 
-    fun restart() { rows.clear(); titles.clear() }
+    fun restart() { rows.clear(); titles.clear(); unsure.clear() }
 
     /**
      * The rows of one screen. Without positions they are put after the last ones, or before the first ones with [above]. Where the list
@@ -35,26 +38,30 @@ internal class NameOrder(target: String) {
         if (page[0].position != null) {
             // Two columns share a position, and nobody knows in which direction they are sorted.
             if (page.distinctBy { it.position }.size != page.size) { broken = true; return }
-            for (row in page) put(row.position!!, row.title)
+            for (row in page) put(row.position!!, row)
             return
         }
         val old = titles.values.toList()
-        val new = page.map { it.title }
+        val new = page.map { it.label }
         val most = minOf(old.size, new.size)
         if (above) {
             val same = (most downTo 0).first { old.take(it) == new.takeLast(it) }
             val top = titles.firstKeyOrNull() ?: 0
-            new.dropLast(same).asReversed().forEachIndexed { i, title -> put(top - 1 - i, title) }
+            page.dropLast(same).asReversed().forEachIndexed { i, row -> put(top - 1 - i, row) }
         } else {
             val same = (most downTo 0).first { old.takeLast(it) == new.take(it) }
             val end = titles.lastKeyOrNull() ?: -1
-            new.drop(same).forEachIndexed { i, title -> put(end + 1 + i, title) }
+            page.drop(same).forEachIndexed { i, row -> put(end + 1 + i, row) }
         }
     }
 
     private fun TreeMap<Int, String>.firstKeyOrNull() = if (isEmpty()) null else firstKey()
     private fun TreeMap<Int, String>.lastKeyOrNull() = if (isEmpty()) null else lastKey()
-    private fun put(at: Int, title: String) { titles[at] = title; rows[at] = key(title) }
+    private fun put(at: Int, row: NameRow) {
+        titles[at] = row.label
+        rows[at] = if (row.sure) key(row.title) else null
+        if (row.sure) unsure -= at else unsure += at
+    }
 
     /** Null when the rows seen say nothing about this name. Favourites and other rows above the sorted part do not count. */
     fun place(): Place? {
@@ -88,7 +95,7 @@ internal class NameOrder(target: String) {
             }
         }
         if (before != null && after != null && before > after) return null
-        return Place(before, after, run.last().first, run.size, rising)
+        return Place(before, after, run.last().first, run.size, rising, unsure.none { (before == null || it > before) && (after == null || it < after) })
     }
 
     /** The order is proven and the name stands among the rows seen, or begins with the last letter seen or the one after it. */

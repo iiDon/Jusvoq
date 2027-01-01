@@ -1,9 +1,13 @@
 package app.jusvoq.android
 
+import java.util.TreeMap
 import kotlin.math.abs
 
-/** One item of a list. [position]: its place from 0, when the list tells Android. */
-internal class NameRow(val title: String, val position: Int?)
+/**
+ * One item of a list. [position]: its place from 0, when the list tells Android. [label]: all that it says, and [plain] when it cannot
+ * be pressed. [sure]: no doubt about the title, see [RowHeadings].
+ */
+internal class NameRow(val title: String, val position: Int?, val label: String = title, val plain: Boolean = false, val sure: Boolean = true)
 
 /**
  * The list on the screen that was just read. [total]: how many items it has now, or 0. [jumps]: it can go straight to a position.
@@ -120,7 +124,12 @@ internal object NameSearch {
         private val seen = HashSet<String>()
         private val counted = HashSet<String>()
         private val covered = HashSet<Int>()
-        private var names = emptyList<String>()
+        private var raw = emptyList<String>()
+        private var names = emptyList<String>() // without the headings that are surely no names
+        private var second = emptyList<String>() // the other name of a row that may begin with a heading, or empty
+        private val headings = RowHeadings()
+        private val kept = TreeMap<Int, NameRow>()
+        private var proven = false
         private var list: NameList? = null
         private var total = 0
         private var grew = false
@@ -152,35 +161,54 @@ internal object NameSearch {
             if (blank.isNotEmpty() && vain < 2) {
                 val until = pages.now() + LOADING_MS
                 var tries = 0
-                while (blank.isNotEmpty() && exactly(target, names, exact) == -1 && pages.now() < until && tries++ < 2 * AGAIN) { pages.again(); read() }
+                while (blank.isNotEmpty() && here() == -1 && pages.now() < until && tries++ < 2 * AGAIN) { pages.again(); read() }
                 vain = if (blank.isEmpty()) 0 else vain + 1
             }
-            val real = names.filter { it.isNotEmpty() && Titles.of(it) !in blank }
-            stale = if (real.count(seen::add) > 0 || blank.isNotEmpty()) 0 else stale + 1
-            counted += real
+            val real = names.indices.filter { names[it].isNotEmpty() && Titles.of(names[it]) !in blank }
+            stale = if (real.count { seen.add(raw[it]) } > 0 || blank.isNotEmpty()) 0 else stale + 1
+            real.mapTo(counted) { raw[it] }
             list?.let { now ->
                 if (now.total > total && total > 0) grew = true
                 total = now.total
                 val rows = now.rows.filter { it.title !in blank }
                 order.add(rows, above)
+                for (row in rows) row.position?.let { kept[it] = row }
+                if (headings.proven && !proven) { // now the rows from before can be read too
+                    proven = true
+                    kept.replaceAll { _, row -> read(row) }
+                    if (kept.isNotEmpty()) order.add(kept.values.toList())
+                    for ((at, row) in kept) titles[at] = row.title
+                }
                 rows.mapTo(listed) { it.title }
                 for (row in now.rows) row.position?.let { covered += it; if (row.title in blank) unread += it }
-                for (row in rows) row.position?.let { unread -= it; titles[it] = row.title }
+                for (row in rows) row.position?.let { unread -= it; titles[it] = headings.read(row.label).run { other ?: title } }
                 hazy += now.rows.count { it.position == null && it.title in blank }
             }
-            val i = exactly(target, names, exact) ?: return Several
+            val i = here() ?: return Several
             if (i >= 0) return Exact(i)
-            if (!exact) for (name in real) rank(target, name)?.let { near.putIfAbsent(name, Near(it, step, position(name))) }
+            if (!exact) for (at in real) listOf(second[at], names[at]).filter { it.isNotEmpty() }.mapNotNull { name -> rank(target, name)?.let { name to it } }
+                .maxByOrNull { it.second }?.let { (name, rank) -> near.putIfAbsent(name, Near(rank, step, position(name))) }
             return null
         }
 
+        /** The thing on this page with the wanted name, like [exactly]. */
+        private fun here(): Int? = exactly(target, names, exact).let { if (it == -1) exactly(target, second, exact) else it }
+
+        private fun read(row: NameRow) = headings.read(row.label).let { NameRow(it.title, row.position, row.label, row.plain, it.other == null) }
+
         private suspend fun read() {
-            names = pages.names()
-            list = pages.list()
+            raw = pages.names()
+            val now = pages.list()
+            now?.rows?.forEach { headings.add(it.label, it.plain) }
+            val labels = now?.rows.orEmpty().mapTo(HashSet()) { it.label }
+            val readings = raw.map { if (it in labels) headings.read(it) else null }
+            names = raw.mapIndexed { i, name -> readings[i]?.text ?: name }
+            second = readings.map { it?.other.orEmpty() }
+            list = now?.run { NameList(rows.map(::read), total, jumps, loading, up) }
             blank = list?.let { Placeholder.of(it.rows, target) }.orEmpty()
         }
 
-        private fun position(name: String) = list?.rows?.let { rows -> rows.find { it.title == Titles.of(name) } ?: rows.firstOrNull() }?.position
+        private fun position(name: String) = list?.rows?.let { rows -> rows.find { it.title == Titles.of(name) || headings.read(it.label).other == name } ?: rows.firstOrNull() }?.position
 
         suspend fun run(): Found {
             look()?.let { return it }
@@ -243,7 +271,7 @@ internal object NameSearch {
                 val from = (place.before ?: -1) + 1
                 val to = (place.after ?: total) - 1
                 val gap = open(from..to)
-                if (gap == null) { sorted = place.takeIf { it.proven && unread.none { row -> row in from..to } }; break }
+                if (gap == null) { sorted = place.takeIf { it.proven && it.clear && unread.none { row -> row in from..to } }; break }
                 ask = maxOf(from, (from + to) / 2 - list!!.rows.size / 2).let { if (it in covered) gap else it }
             }
             if (sorted != null) {
@@ -329,11 +357,12 @@ internal object NameSearch {
                 val upwards = low && !pages.sideways && !turned && list?.up == true
                 val place = if (moves >= DOWN) order.place()?.takeIf { it.proven && it.size >= SORTED } else null
                 if (place != null) {
-                    if (if (down) place.after != null && (place.before != null || !upwards) else place.before != null) { ended = Ended.SORTED; return null }
+                    val passed = if (down) place.after != null && (place.before != null || !upwards) else place.before != null
+                    if (passed && place.clear) { ended = Ended.SORTED; return null }
                     // Every name from here on comes later, so it can only be above.
-                    if (down && place.after != null) turn()
+                    if (!passed && down && place.after != null) turn()
                 }
-                val was = names
+                val was = raw
                 from = pages.now()
                 var grown = false
                 var on = if (down) pages.next() else pages.back()
@@ -347,7 +376,7 @@ internal object NameSearch {
                 look(above = !down)?.let { return it }
                 if (near.isEmpty()) pages.other(moves).let { if (it >= 0) return Other(it) }
                 if (atOnce && near.isNotEmpty()) return null
-                if (!pages.sideways && !grown && blank.isEmpty() && (names == was || stale >= 2)) break
+                if (!pages.sideways && !grown && blank.isEmpty() && (raw == was || stale >= 2)) break
             }
             ended = Ended.END
             whole = (whole || turned) && unread.isEmpty() && hazy == 0
@@ -360,20 +389,21 @@ internal object NameSearch {
             val top = near.values.maxOfOrNull { it.rank } ?: return None
             val best = near.filterValues { it.rank == top }
             val (first, at) = best.entries.first()
-            if (first !in names) {
+            fun gone() = first !in names && first !in second
+            if (gone()) {
                 val away = step - at.step
                 if (at.position != null && list?.jumps == true && lost == 0) {
-                    if (pages.goTo(at.position)) names = pages.names()
+                    if (pages.goTo(at.position)) read()
                     var tries = 0
-                    while (first !in names && tries++ < AGAIN) { pages.again(); names = pages.names() }
+                    while (gone() && tries++ < AGAIN) { pages.again(); read() }
                 }
                 else if (abs(away) <= DOWN) {
                     var left = abs(away)
-                    while (first !in names && left-- > 0 && (if (away > 0) pages.back() else pages.next())) names = pages.names()
+                    while (gone() && left-- > 0 && (if (away > 0) pages.back() else pages.next())) read()
                 } else above = maxOf(away, 0)
             }
             val titles = best.keys.map(Titles::of).distinct()
-            return Similar(titles, if (titles.size > 1) -1 else names.indices.singleOrNull { names[it] in best } ?: -1)
+            return Similar(titles, if (titles.size > 1) -1 else names.indices.singleOrNull { names[it] in best || second[it] in best } ?: -1)
         }
     }
 
