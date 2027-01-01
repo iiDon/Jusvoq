@@ -9,9 +9,11 @@ package app.jusvoq.android
  */
 internal class ReplyEar(private val reply: ReplySound?, private val echo: Echo? = null, private val until: Long = 0) {
     /** [share] of a reply that comes back into the microphone at its start, at worst. [loudest] is its loudest moment. */
-    class Echo(val share: Double, private val loudest: Double) {
+    class Echo(val share: Double, val loudest: Double, val margin: Double = FIRST_MARGIN) {
         /** The loudness a voice needs at any moment of such a reply. */
-        val level get() = share * loudest * FIRST_MARGIN
+        val level get() = share * loudest * margin
+        /** From an earlier session. The phone can lie somewhere else now, so a voice has to be louder. */
+        fun remembered() = Echo(share, loudest, OLD_MARGIN)
     }
 
     private var first = 0.0
@@ -37,7 +39,9 @@ internal class ReplyEar(private val reply: ReplySound?, private val echo: Echo? 
         if (reply.began(at)) audible++
         val own = reply.near(at)
         if (echo != null && learned < LEARN && (at <= until || voiced > 0)) {
-            val voice = level > maxOf(room(room), (own ?: 0.0) * echo.share * FIRST_MARGIN)
+            // What this reply already showed counts at once, when it is more.
+            val known = if (echo.margin > FIRST_MARGIN) maxOf(echo.share, share) else echo.share
+            val voice = level > maxOf(room(room), (own ?: 0.0) * known * echo.margin)
             if (voice && own != null && own >= AUDIBLE) burst = maxOf(burst, level / own)
             if (sustained(voice, PRIVATE)) return true
             if (voiced > 0) return false
@@ -79,6 +83,8 @@ internal class ReplyEar(private val reply: ReplySound?, private val echo: Echo? 
         const val ONSET = 2 // a first letter can be softer than what counts as a voice
         const val MARGIN = 2.5
         const val FIRST_MARGIN = 4.0 // the echo of an earlier reply is only a guess
+        /** See `EchoBookTest`: no reply stops itself while the echo is up to four times what it was. */
+        const val OLD_MARGIN = 8.0
         const val AUDIBLE = 200.0
 
         /** The loudness a voice needs in a room this loud, while a speaker plays. */

@@ -66,6 +66,7 @@ class Memory(private val context: Context, private val transient: Boolean = fals
         said.clear()
         before.clear()
         WayBook.of(context).clear()
+        EchoBook.of(context).clear()
         return runCatching {
             if (!directory.exists()) return true
             directory.listFiles()?.filter { it.isFile }?.forEach { it.delete() }

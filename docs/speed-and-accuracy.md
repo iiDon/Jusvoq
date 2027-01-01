@@ -252,7 +252,22 @@ No reply used to be read before 1.52 s of silence. Now the **final** words are j
 - for words that may be the reply's own, and in private sessions,
 - when the user could not be heard over the reply: the microphone is closed then, the recognizer is not known to take our sound, the reply before on this speaker taught no echo yet, or the user's voice is not at least twice as loud as the echo would need.
 
-On a speaker `ReplyEar` used to be deaf for the first second of a reply, while it learned the echo. Now it remembers the echo of the reply before, for the same devices and volume. Until 2 s after the user's last word it listens from the start, and a voice counts when it is four times louder than that echo for 0.2 s. The first reply on a speaker, or after a volume change, therefore still waits 1.52 s.
+On a speaker `ReplyEar` used to be deaf for the first second of a reply, while it learned the echo. Now it remembers the echo of the reply before, for the same devices and volume. Until 2 s after the user's last word it listens from the start, and a voice counts when it is four times louder than that echo for 0.2 s. The first reply on a speaker, or after turning the volume up, still waits 1.52 s unless an earlier session knew the place.
+
+**From one session to the next.** `EchoBook` keeps the share of the reply that came back and its loudest moment for at most eight places, for 30 days and only for the same phone build. A place is a fingerprint of the kind and name of the output, and the volume step. An output without a name of its own is not kept. The phone can lie somewhere else next time, so a remembered echo has to be exceeded eight times instead of four, and what the reply itself shows in its first moments counts at once when it is more. The first reply of the session replaces it. When a reply was stopped by words that were its own, or by nothing understandable, the entry is deleted and the session goes back to 1.52 s.
+
+How often a first reply would stop itself, in 300 simulated replies for each number:
+
+| Real echo | 0.5 % | 2 % | 5 % | 10 % | 20 % | 50 % |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Remembered right, or 2 or 4 times too low | 0 | 0 | 0 | 0 | 0 | 0 |
+| 8 times too low | 0 | 0 | 0 | 0.3 % | 0.3 % | 0.3 % |
+
+The price: with an echo of 2 % the user has to be twice as loud as with this session's own echo, or the long wait stays.
+
+**Volume.** An echo from a louder step also counts for quieter ones, because it can only be too high. It is never scaled up: no measured pair of steps supports a number, steps differ between phones, and an echo canceller does not follow the volume evenly.
+
+**Classic Bluetooth** looks the same to Android for headphones and loudspeakers. Headphones teach an echo of nearly nothing and then get the short wait like a speaker, once the phone has an echo canceller. Another device has another name, so it starts from nothing.
 
 **The reply's own words.** The recognizer also gets the moment before the voice, so no first letter is lost. On a speaker that moment holds the end of our own reply, and a made-up echo turned "and is the sea blue too" into "Your store and is the sea blue too". Those pieces are now silence, from the first sound of the reply until 0.08 s before the voice that stopped it. What was recorded before the reply could be heard stays, and in a headset everything does. `Interruptions` still only compares the whole sentence with the reply: cutting equal words off its start would miss misheard ones like these, and could cut words the user really repeats.
 
