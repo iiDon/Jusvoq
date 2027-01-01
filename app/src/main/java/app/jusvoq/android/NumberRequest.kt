@@ -233,7 +233,8 @@ internal object NumberRequest {
         val (time, part) = (arabicAlarm.matchEntire(text) ?: englishAlarm.matchEntire(text))?.destructured ?: return null
         val (h, m) = clock.matchEntire(time)?.destructured?.let { (h, m) -> h.toInt() to m.toInt() } ?: spoken(time) ?: return null
         val at = (hour(h, part) ?: return null) * MINUTE + m
-        return if (m !in 0..59) null else "%02d:%02d".format(java.util.Locale.ROOT, (at + 1440) % 1440 / 60, (at + 1440) % 60)
+        // "الا ربع" is below zero.
+        return if (m !in -59..59) null else "%02d:%02d".format(java.util.Locale.ROOT, (at + 1440) % 1440 / 60, (at + 1440) % 60)
     }
 
     /** "ست ونص", "ثمان الا ربع", "خمس وعشر دقايق" and "seven thirty" as an hour and the minutes after it, which can be below zero. */

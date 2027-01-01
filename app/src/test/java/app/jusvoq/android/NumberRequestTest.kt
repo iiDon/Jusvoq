@@ -103,6 +103,14 @@ class NumberRequestTest {
         )
     }
 
+    @Test fun alarmsBeforeTheFullHour() {
+        runs("alarm 07:45", "صحني ثمان الا ربع الصبح", "حط منبه الساعة ثمان إلا ربع الصبح")
+        runs("alarm 19:45", "نبهني الساعة ثمان الا ربع الليل")
+        runs("alarm 06:50", "صحني سبع الا عشر دقايق الصبح")
+        runs("alarm 23:45", "حط منبه اثنعش الا ربع الليل")
+        model("صحني ثمان الا ربع", "صحني ثمان الا الصبح", "حط منبه 7:75 الصبح")
+    }
+
     @Test fun alarmsAndClockTimesStayWithTheModel() = model(
         "حط منبه الساعة 7", "المنبه الساعة 7", "صحني الساعة 7", "حط مؤقت الساعة 7", "مؤقت الساعة سبع", "set an alarm for 7", "wake me up at 7",
         "set a timer for 7 o'clock", "set a timer for 7 pm", "set a timer until 7", "set an alarm for 10 minutes",
