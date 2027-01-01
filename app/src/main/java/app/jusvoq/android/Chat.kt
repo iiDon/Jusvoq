@@ -822,7 +822,7 @@ internal class Chat(
 
     /** The page of results. The search field shows the [words] before any result does, so that one line is given a moment more. */
     private suspend fun results(words: String): String {
-        repeat(2) {
+        repeat(RESULTS_LOOKS) {
             val page = agent.seen()
             if (corrected() || page.lineSequence().count { AppLinks.shows(words, it) } > 1) return page
             delay(RESULTS_MS)
@@ -908,6 +908,8 @@ internal class Chat(
         private const val SILENT = "[silent]"
         private const val MAX_EARLY = 2
         private const val RESULTS_MS = 400L
+        /** On a slow connection the list took up to three seconds more, and a request to the model takes longer than that. */
+        private const val RESULTS_LOOKS = 8
         /** "Open YouTube, search for …": the search opens the app too. */
         private val opens = Regex("^(?:\\S+ ){0,3}(?:open|launch|افتح|افتحي)(?= )")
         private const val LONGEST_REST = 8_000L

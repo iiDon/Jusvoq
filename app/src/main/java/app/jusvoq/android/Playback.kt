@@ -42,19 +42,35 @@ internal class PlayProof private constructor(private val player: Player) {
         fun app(screen: String) = screen.lineSequence().first().takeIf { it.startsWith("app: ") }?.removePrefix("app: ")?.trim().orEmpty()
 
         private val shown = Regex("\"([^\"]*)\"")
-        // Whole labels or their start, so that a video about ads is no ad. Folded with [Rules.norm].
-        private val ad = Regex("(?:ad|ads|sponsored|advertisement|اعلان|اعلان ممول|ممول|برعايه)(?:$| ?[·•:(].*| \\d.*)|" +
-            "skip (?:the )?ads?(?: .*)?|visit advertiser(?: .*)?|(?:your )?video will (?:play|begin|start) after .*|" +
-            "(?:تخطي|تخط) (?:ال)?اعلان(?:ات)?(?: .*)?|(?:زياره|الانتقال الي) (?:موقع )?المعلن(?: .*)?|سيبدا الفيديو بعد .*")
+        private const val COUNT = "\\d+ (?:of|من(?: اصل)?) \\d+"
+        private const val LABEL = "(?:ad|ads|sponsored|advertisement|اعلان|اعلان ممول|ممول|برعايه)"
+        // Whole labels or their start, so that a video about ads is no ad. Folded with [Rules.norm]. YouTube's own words of January 2027:
+        // "Sponsored · 1 of 2 My Ad Center", "Skip ad · Skip", "إعلان · 1 من أصل 2 مركز إدارة الإعلانات", "زيارة صفحة المعلن".
+        private val ad = Regex("$LABEL(?: ·)? $COUNT.*|$LABEL(?: ·)? (?:my ad center|مركز اداره الاعلانات)|(?:.* )?· $LABEL · $COUNT|(?:like|share) ad|close ad panel|" +
+            "(?:skip · )?skip (?:the )?ads?(?: .*)?|visit advertiser(?: .*)?|(?:your )?video will (?:play|begin|start) after .*|" +
+            "(?:(?:ال)?تخطي · )?(?:تخطي|تخط) (?:ال)?اعلان(?:ات)?(?: .*)?|(?:زياره|الانتقال الي) (?:موقع |صفحه )?المعلن(?: .*)?|سيبدا الفيديو بعد .*|" +
+            "(?:اعجبني|مشاركه|اغلاق لوحه) الاعلان")
+        /** This can also stand on a card below the video that was asked for, and then the card itself is on the page too. */
+        private val label = Regex("$LABEL(?:$| ?[·•:(].*| \\d.*)")
+        private val card = Regex("$LABEL - .+")
 
-        private fun ads(screen: String) = shown.findAll(screen).map { Rules.norm(it.groupValues[1]) }.filter(ad::matches).toSet()
+        /** Line by line: a label that was cut can hold a single quotation mark of its own. */
+        private fun labels(screen: String) = screen.lineSequence().flatMap { line ->
+            shown.findAll(line).map { it.groupValues[1] } + line.substringAfter('"', "").substringBeforeLast('"', "")
+        }.map(Rules::norm).filter { it.isNotEmpty() }.toSet()
 
         /** [page] shows an ad that the list of results [before] did not have. */
-        fun ad(page: String, before: String) = (ads(page) - ads(before)).isNotEmpty()
+        fun ad(page: String, before: String): Boolean {
+            val new = labels(page) - labels(before)
+            return new.any(ad::matches) || new.any(label::matches) && labels(page).none(card::matches)
+        }
 
         private val pressed = Regex("pressed \"(.*)\"")
-        // What a video list reads out after the title: " - 3 minutes, 20 seconds - Go to channel …".
-        private val rest = Regex(" [-–·] (?:\\d+ (?:hours?|minutes?|seconds?|ساع|دقيق|دقائق|دقايق|ثان|ثوان)|(?:ساعة|ساعتان|دقيقة|دقيقتان)(?=[ ،,]|$)).*")
+        // What a video list reads out after the title: " - 3 minutes, 20 seconds - Go to channel …", nothing between two dashes for a live
+        // one, and ", 12 thousand views, …" for a Short.
+        private val rest = Regex(" [-–·] (?:\\d+ (?:hours?|minutes?|seconds?|ساع|دقيق|دقائق|دقايق|ثان|ثوان)|(?:ساعة|ساعتان|دقيقة|دقيقتان)(?=[ ،,]|$)).*| -  ?-.*|[,،] [\\d.,]+ (?:(?:thousand|million|billion|ألف|آلاف|مليون|ملايين|مليار) )?(?:views?|مشاهد).*")
+        // The same where the receipt was cut in the middle of it.
+        private val begun = Regex(" [-–·](?: \\d+)?$")
         private const val CUT = 60
 
         /** What was pressed, from its receipt. Null when the press is not known to have done anything, empty without a usable title. */
@@ -62,7 +78,8 @@ internal class PlayProof private constructor(private val player: Player) {
             val name = pressed.matchEntire(receipt)?.groupValues?.get(1) ?: return null
             val title = name.replace(rest, "")
             // A receipt holds only the start of a long title. The last word may be a part of one.
-            val whole = if (title == name && name.length >= CUT && ' ' in name) name.substringBeforeLast(' ') + "…" else title
+            val whole = if (title == name && name.length >= CUT && ' ' in name)
+                name.substringBeforeLast(' ').let { start -> start.replace(begun, "").let { if (it == start) "$it…" else it } } else title
             return whole.trim(' ', ',', '،', '-').takeUnless { WayWords.never(it) }.orEmpty()
         }
 

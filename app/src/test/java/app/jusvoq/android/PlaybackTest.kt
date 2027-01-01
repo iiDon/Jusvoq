@@ -209,6 +209,31 @@ class PlaybackTest {
         assertEquals("Playing.", PlayProof.said("", true))
     }
 
+    /** What YouTube 2027-01 really says, English and Arabic. */
+    @Test fun theRealWordsOfYouTube() {
+        fun title(name: String) = PlayProof.title("pressed \"$name\"")
+        assertEquals("lofi hip hop radio 📚 beats to study", title("lofi hip hop radio 📚 beats to study -  -  - Lofi Girl"))
+        assertEquals("Creamy Chili Spaghetti Recipe", title("Creamy Chili Spaghetti Recipe, 12 thousand views, NovaVision"))
+        assertEquals("كبسة دجاج سهلة وسريعة", title("كبسة دجاج سهلة وسريعة, 360 ألف مشاهدة, مطبخ"))
+        assertEquals("درب السلام: موسيقى هادئة للنوم", title("درب السلام: موسيقى هادئة للنوم - 3 ساعات، و4 دقائق"))
+        assertEquals("موسيقى هادئة للاسترخاء", title("موسيقى هادئة للاسترخاء - ساعة، و58 دقيقة، و20"))
+        assertEquals("Best of lofi hip hop 2021 ✨ [beats to relax/study to]", title("Best of lofi hip hop 2021 ✨ [beats to relax/study to] - 6 hou"))
+
+        for (label in listOf("Sponsored My Ad Center", "Sponsored · 2 of 2 My Ad Center", "Skip ad · Skip", "Skip · Skip ad", "TikTok - Videos, Shop & LIVE · Sponsored · 1 of 2",
+            "Visit advertiser", "LIKE AD", "إعلان · 1 من أصل 2 مركز إدارة الإعلانات", "تخطّي الإعلان · التخطّي", "زيارة صفحة المعلن", "أعجبني الإعلان"))
+            for (also in listOf("Share", "Sponsored - Temu - 11 seconds - Link opens in new window", "إعلان - تيك توك - تنزيل"))
+                assertTrue("$label, $also", PlayProof.ad(page(AppLinks.YOUTUBE, title, also, label), list))
+        for ((card, label) in listOf("Sponsored - 15 seconds - HONOR - Link opens in new window" to "Sponsored · HONOR", "إعلان - تيك توك - تنزيل" to "إعلان · تيك توك"))
+            assertFalse(label, PlayProof.ad(page(AppLinks.YOUTUBE, title, card, label), page(AppLinks.YOUTUBE, title)))
+        val cut = page(AppLinks.YOUTUBE, "سورة الكهف - \"القارئ", "Visit advertiser")
+        assertTrue("a cut label with one quotation mark hides nothing", PlayProof.ad(cut, list))
+    }
+
+    @Test fun resultsOfASlowConnectionAreWaitedFor() {
+        val rig = Rig().apply { results = page(AppLinks.YOUTUBE, title, "Home"); time.later(2_500) { screen = list } }.ask(known[0], press)
+        assertEquals(1, rig.requests.size)
+    }
+
     @Test fun anAdIsKnownByItsOwnLabelsOnly() {
         for (label in listOf("Skip ad", "Skip ads", "Sponsored", "Sponsored · 1 of 2 · 0:14", "Ad · 0:15", "Ad 1 of 2", "Advertisement", "Visit advertiser",
             "Video will play after ad", "تخطي الإعلان", "تخطي الإعلانات", "إعلان", "إعلان · 0:15", "ممول"))
