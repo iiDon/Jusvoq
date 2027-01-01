@@ -186,7 +186,7 @@ The wait starts at the last spoken word, not at the final transcript. With our o
 | Partial words | Silence | Before |
 | --- | ---: | ---: |
 | A complete request the phone handles itself: an app, the flashlight, a common setting, a Settings page, media | 0.48 s | 1.52 s |
-| A complete one that often goes on: “stop” (the music), “ارجع” (للشاشة الرئيسية), “ارفع الصوت” (على الآخر), a timer (ونص), an alarm, a question about the phone (في لندن) | 0.76 s | 1.52 s |
+| A complete one that often goes on: “stop” (the music, only while no task runs), “ارجع” (للشاشة الرئيسية), “ارفع الصوت” (على الآخر), a timer (ونص), an alarm, a question about the phone (في لندن) | 0.76 s | 1.52 s |
 | Other words that can stand alone, or a number that can still grow (“volume twenty”) | 0.76 s | 1.52 s |
 | Words that trail off: a joining word, a preposition, a correction cue, a contact, a message, a timer without its length, a single word | 1.52 s | 1.52 s |
 | No partial words, or words that still change | 1.52 s | 1.52 s |

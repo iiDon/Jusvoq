@@ -118,6 +118,21 @@ class ContinuationTest {
         }
     }
 
+    @Test fun stopDoesNotWaitForMoreWordsWhileATaskRuns() {
+        for (word in listOf("stop", "وقف", "توقف")) {
+            val rig = Rig().apply { delay = 5_000 }
+            assertEquals("$word can go on with the music", SentenceEnd.SETTLED, rig.chat.silenceAfter(word))
+            rig.chat.ask("find the cheapest one")
+            rig.time.run(rig.time.now + 100)
+            assertTrue(rig.chat.busy)
+            assertEquals(word, SentenceEnd.COMPLETE, rig.chat.silenceAfter(word))
+            assertEquals("other words wait as always", SentenceEnd.SETTLED, rig.chat.silenceAfter("no the other one"))
+            rig.chat.ask(word)
+            rig.time.run(rig.time.now + 100)
+            assertFalse(rig.chat.busy)
+        }
+    }
+
     @Test fun nothingActsBetweenTheEarlyEndAndTheFinalWords() {
         for (words in listOf("open WhatsApp", "افتح واتساب", "find the brightness slider", "وين ألقى شريط السطوع", "what time is it", "كم الساعة")) {
             val rig = Rig()

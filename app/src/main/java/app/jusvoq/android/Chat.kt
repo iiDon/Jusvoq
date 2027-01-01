@@ -155,8 +155,11 @@ internal class Chat(
     /** Pieces of silence that end a sentence with these partial words. */
     fun silenceAfter(words: String): Int {
         val wait = SentenceEnd.after(words, if (readOnly) AppNames.NONE else agent.appNames, prefs.guide, readOnly)
+        if (wait != SentenceEnd.SETTLED) return wait
+        // While something runs, "stop" means that, and it must not wait for "the music".
+        if (busy && SpeechDraft.Prepared(words).stop) return SentenceEnd.COMPLETE
         // A task the phone repeats itself is as complete as its other commands. Words that sound unfinished still wait.
-        return if (wait == SentenceEnd.SETTLED && !readOnly && agent.ways?.find(words) != null) SentenceEnd.COMPLETE else wait
+        return if (!readOnly && agent.ways?.find(words) != null) SentenceEnd.COMPLETE else wait
     }
 
     /** The same for a reply to these final words that is read aloud: never sooner than [SentenceEnd.SETTLED]. */
