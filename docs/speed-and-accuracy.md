@@ -356,14 +356,31 @@ Every chat step used to send a screenshot and ask for low reasoning effort. Now 
 
 The app cannot prove a plain press or typed words, so a reply with one of them goes back to the model as before. The saving needs a model that sends the commands together and marks them as the end.
 
-**Playback.** A last press in a music or video app is proved by the sound (`PlayProof`): nothing could be heard right before it, then the media stream is active for 0.6 s within 3 s, the media volume is above zero, our own voice is silent, the same app is in front and the page shows no new ad label. Android does not tell apps who plays, so this proves only that something plays, and the reply says only that, with the pressed title. Anything else goes on with the model, which then gets the page as it is after the wait. "Play … on YouTube" used to end at the results. Now the phone opens them and the model presses one.
+**Playback.** A last press in a music or video app is proved by the sound (`PlayProof`): nothing could be heard right before it, then the media stream is active for 0.6 s within 3 s, the media volume is above zero, our own voice is silent, the same app is in front and the page shows no new ad label. Android does not tell apps who plays, so this proves only that something plays, and the reply says only that, with the pressed title. Anything else goes on with the model, which then gets the page as it is after the wait. "Play … on YouTube" used to end at the results. Now the phone opens them, and it or the model presses one.
 
 | Request (fake model, `PlaybackTest`) | Requests before | Now |
 | --- | ---: | ---: |
-| "Play X on YouTube", "شغل X في اليوتيوب" | 0, only the results opened. Playing one took a second sentence and 2 requests | 1, and it plays |
+| "Play X on YouTube", "شغل X في اليوتيوب" | 0, only the results opened. Playing one took a second sentence and 2 requests | 0 when the phone chooses, otherwise 1, and it plays |
 | The same in words only the model understands | 3 | 2 |
 | "Open YouTube, search for X, play the first" | 3 | 2 |
 | "Play X on Spotify" | 0, start not confirmed | 0, start confirmed by the sound |
+
+**Which video.** `VideoRows` chooses only on YouTube, whose rows say what they are. A normal video has its length after the title, a live stream has nothing there, and Shorts and ads have words of their own. The phone presses the first normal video that fits, if it is among the first three videos:
+
+- Every word the user said is in the title or the channel, as a whole word. Only small words need not be found: "the", "of", "by", "من", "بصوت", and "video", because every row is one. "سورة" or "song" must be there.
+- A single word must be a whole part of the title ("Adele - Hello") or stand in the channel.
+- The title has no word for another version that was not said: cover, karaoke, live, review, تفسير, عزف, ملخص and others.
+- The request has no taste, order in time or kind that a title cannot prove: best, latest, relaxing, short, without, هادية, أفضل, بدون, مباشر, playlist.
+- No row before it was cut so early that nobody knows what it is, and the safety check has no question about the title.
+
+Anything else is for the model, as before. The press goes through the same checks as one of the model. Without proof that it plays, the model gets the page with a note of what was pressed.
+
+| Requests (rows in YouTube's real form, titles made up) | By the phone | By the model | Of these needlessly | Wrong |
+| --- | ---: | ---: | ---: | ---: |
+| 30, while the rules were written | 16 | 14 | 1 | 0 |
+| 15 new ones, first run | 9 | 6 | 1 | 0 |
+
+"Wrong" means another row than the one written down beforehand. Real lists will have titles that nobody thought of here.
 
 `TypicalRequestsBenchmark` runs five requests through the real chat, request builder and HTTP client against a local fake server, with `gpt-6.1-terra`. Phone, pictures (75 kB) and model replies are synthetic. Before is commit 1147e24.
 
