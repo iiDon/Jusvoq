@@ -9,7 +9,8 @@ internal object WayRequest {
     private const val DARK = "(?:ال)?(?:وضع|مظهر|ثيم) (?:ال)?(?:داكن|مظلم|غامق|ليلي)|dark (?:mode|theme)"
     private const val LIGHT = "(?:ال)?(?:وضع|مظهر|ثيم) (?:ال)?(?:فاتح|نهاري)|light (?:mode|theme)"
     private val names = listOf(
-        Way.WIFI to "(?:ال)?واي ?فاي|wi ?fi",
+        // The Arabic recognizer often loses the "فاي".
+        Way.WIFI to "(?:ال)?واي ?فاي|الواي|wi ?fi",
         Way.BLUETOOTH to "(?:ال)?بلوتوث|bluetooth",
         Way.MOBILE_DATA to "بيانات (?:ال)?(?:جوال|هاتف(?: (?:ال)?محمول)?|محمول|شريحه)|(?:ال)?بيانات (?:ال)?خلويه|(?:ال)?داتا|(?:mobile|cellular) data",
         Way.DARK_MODE to DARK,

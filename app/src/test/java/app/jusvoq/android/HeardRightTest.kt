@@ -36,7 +36,7 @@ class HeardRightTest {
     private fun choose(vararg readings: String, scores: FloatArray? = null, busy: Boolean = false) = OtherHearing.choose(readings.toList(), scores, apps, busy)
 
     @Test fun aReadingThatIsARequestReplacesOneLetterOrTheLostWord() {
-        for ((first, other) in listOf("طغي الواي فاي" to "طفي الواي فاي", "ممكن تطغي الواي فاي" to "ممكن تطفي الواي فاي", "طف الواي" to "طف الواي فاي", "طق الكشاف" to "طف الكشاف",
+        for ((first, other) in listOf("طغي الواي فاي" to "طفي الواي فاي", "ممكن تطغي الواي فاي" to "ممكن تطفي الواي فاي", "افتح إعدادات الواي" to "افتح إعدادات الواي فاي", "طق الكشاف" to "طف الكشاف",
             "turn off bluetooch" to "turn off bluetooth")) {
             assertEquals(other, choose(first, "شي ثاني", other))
             assertEquals("the recognizer doubts it", first, choose(first, other, scores = floatArrayOf(0.9f, 0.2f)))

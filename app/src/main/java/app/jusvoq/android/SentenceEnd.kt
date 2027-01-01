@@ -36,7 +36,7 @@ internal object SentenceEnd {
 
     /** One more word often makes another request of it: "ارجع للشاشة الرئيسية", "ارفع الصوت على الاخر", "ساعة ونص", "open Google Maps". */
     private fun grows(command: String, said: List<String>, apps: AppNames) = LocalReply.link(command) || command.substringBefore(' ') in setOf("timer", "alarm") ||
-        command in STEPS || command == "press back" && said.size <= 2 || said.getOrNull(1) == "my" && command.startsWith("open ") ||
+        said.last() == "الواي" || command in STEPS || command == "press back" && said.size <= 2 || said.getOrNull(1) == "my" && command.startsWith("open ") ||
         said.drop(1).joinToString(" ").let { apps.longer(it) || QuickRequest.longerPage(it) }
 
     private val STEPS = setOf("press volume_up", "press volume_down", "switch brightness up", "switch brightness down")

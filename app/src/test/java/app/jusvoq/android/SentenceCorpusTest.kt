@@ -84,6 +84,7 @@ class SentenceCorpusTest {
             "في اليوتيوب عن سوره الكهف" to "search \"com.google.android.youtube\" \"سوره الكهف\"", "وقف لو سمح" to "stop",
             "صحيني الساعه 6:30 الصبح" to "alarm 06:30", "حط مؤقت ثلاث دقائق ونص" to "timer 210", "الصوت على النص" to "volume 50",
             "شغلي البلوتوث لو سمحت" to "switch bluetooth on", "وين اقرب صيدليه" to "search \"com.google.android.apps.maps\" \"صيدليه\"",
+            "يا ليت تطفي الواي" to "switch wifi off", "شغل الواي" to "switch wifi on", "لا تطفي الواي" to "model",
             "افتح للبنك" to "model", "افتح لليوتيوب والواتساب" to "model", "في اليوتيوب" to "model", "في اليوتيوب عن هذا" to "model",
             "لو سمح محمد افتح الواتساب" to "model", "الله يعافيك كم ساعه" to "model", "يا ليت تطغي الواي" to "model",
         )) assertEquals(text, expected, route(text))
