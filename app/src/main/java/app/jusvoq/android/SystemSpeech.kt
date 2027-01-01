@@ -99,14 +99,16 @@ internal class SystemSpeech(
     val listening: Listening get() = gate
 
     /** Where a reply is heard. A change makes it louder or quieter in the microphone, so what was learned is wrong then. */
-    private data class Place(val devices: Set<Int>, val volume: Int, val private: Boolean)
+    private data class Place(val sound: SoundPlace, val private: Boolean)
 
     private val audio = context.getSystemService(AudioManager::class.java)
     private val interruptions = Interruptions()
     private var canceller = AcousticEchoCanceler.isAvailable()
     private var place: Place? = null // set while a voice can stop the reply
     private var ear: Pair<Place, ReplyEar>? = null // of the latest reply on a speaker
-    private var echo: Pair<Place, ReplyEar.Echo>? = null
+    private val echoes = Echoes(if (Call.access.readOnly) null else EchoBook.of(context).also { it.prepare() })
+    private var heardOver = false // somebody going on would be heard over the reply to the last words
+    private var stoppedAt: Place? = null // where a voice stopped a reply last
     @Volatile private var reading: Reading? = null
     private var voice: TextToSpeech? = null
     private var closed = false
@@ -215,14 +217,22 @@ internal class SystemSpeech(
         if (mic?.cancelEcho == here.private) closeMic()
         place = here
         gate.open(goingOn = before.isNotEmpty() && mic != null)
-        val own = ReplyEar(playing.sound.takeUnless { here.private }, echo?.takeIf { it.first == here }?.second, until)
+        // What an earlier session learned is only used where it makes a difference.
+        val echo = echoes.of(here.sound)?.takeIf { heardOver || it.margin <= ReplyEar.FIRST_MARGIN }
+        val own = ReplyEar(playing.sound.takeUnless { here.private }, echo, until)
         ear = if (here.private) null else here to own
         gate.guard(own, before)
         openMic(cancelEcho = !here.private)
     }
 
+    /** Like [Interruptions.settle]. A reply that stopped itself also shows that its echo was louder than we knew. */
+    private fun settled(words: SpeechDraft.Prepared?): Boolean {
+        val doubtful = interruptions.doubtful
+        return interruptions.settle(words).also { real -> if (doubtful && !real) stoppedAt?.let { ear = null; echoes.fooled(it.sound) } }
+    }
+
     private fun learnEcho() {
-        ear?.let { (where, own) -> own.learnedEcho?.let { echo = where to it } }
+        ear?.let { (where, own) -> own.learnedEcho?.let { echoes.learned(where.sound, it) } }
         ear = null
     }
 
@@ -237,7 +247,7 @@ internal class SystemSpeech(
         if (!interruptions.allowed(muted || Call.state.value.muted, proven, here.private, canceller)) return false
         if (here.private) return true
         learnEcho()
-        return echo?.takeIf { it.first == here }?.let { gate.louderThan(it.second.level) } == true
+        return echoes.of(here.sound)?.let { gate.louderThan(it.level) } == true
     }
 
     /** Android cannot tell Bluetooth headphones from a Bluetooth speaker, so [PRIVATE] has only the newer kind. */
@@ -247,7 +257,9 @@ internal class SystemSpeech(
             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
         val devices = audio.getAudioDevicesForAttributes(replies)
         val private = devices.isNotEmpty() && devices.all { it.type in PRIVATE }
-        return Place(devices.map { it.id }.toSet(), if (private) 0 else audio.getStreamVolume(AudioManager.STREAM_MUSIC), private)
+        // Android gives the name of the phone when an output has none. That is right only for the phone's own speaker.
+        fun name(d: AudioDeviceInfo) = d.productName?.toString().orEmpty().takeIf { it != Build.MODEL || d.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER || d.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER_SAFE }.orEmpty()
+        return Place(SoundPlace.of(devices.map { Triple(it.type, name(it), it.id) }, if (private) 0 else audio.getStreamVolume(AudioManager.STREAM_MUSIC)), private)
     }
 
     /** Someone talked over a reply. False when that cannot be trusted. Then the reply goes on. */
@@ -264,6 +276,7 @@ internal class SystemSpeech(
             return false
         }
         interruptions.stopped(playing.text, speaker = !before.private)
+        stoppedAt = before
         stopReading()
         return true
     }
@@ -417,6 +430,7 @@ internal class SystemSpeech(
 
     private fun finished() {
         speaking = false
+        learnEcho() // a session can end after this one reply
         val private = place?.private == true
         // Words that began just before the end are kept, except on a speaker, where they may be the reply's.
         if (private) gate.replyOver() else if (!gate.talkedOver) gate.pause()
@@ -426,6 +440,7 @@ internal class SystemSpeech(
 
     fun close() {
         closed = true
+        learnEcho()
         cue.discard()
         main.removeCallbacksAndMessages(null)
         closeMic()
@@ -502,8 +517,9 @@ internal class SystemSpeech(
             it.sound = gate.sound() ?: ended?.let { at -> VoiceGate.Sound(null, at) }
             // Words that may be the reply's own, or someone who could not be heard over the next one, get the long wait.
             val doubtful = interruptions.doubtful
-            if (interruptions.settle(it.request)) {
-                gate.judged(if (doubtful || !hearsOverReply()) SentenceEnd.OPEN else replyAfter(it.request.text))
+            if (settled(it.request)) {
+                heardOver = !doubtful && hearsOverReply()
+                gate.judged(if (heardOver) replyAfter(it.request.text) else SentenceEnd.OPEN)
                 onText(it)
             }
         }
@@ -540,7 +556,7 @@ internal class SystemSpeech(
             val text = said.result(if (interruptions.doubtful) sent.firstOrNull() else choose(readings, if (here) results?.getFloatArray(SpeechRecognizer.CONFIDENCE_SCORES) else said.scores))
             if (!route.result(text)) return
             val (voice, own) = gate.voice() to interruptions.doubtful
-            if (text.isNullOrBlank()) interruptions.settle(null)
+            if (text.isNullOrBlank()) settled(null)
             soundEnded(words || !text.isNullOrBlank(), error = null)
             // The final words have taken over a matching early request by now. Any other one is wrong.
             cue.discard()
@@ -551,7 +567,7 @@ internal class SystemSpeech(
         override fun onError(error: Int) {
             if (!route.error()) return
             val (voice, own) = gate.voice() to interruptions.doubtful
-            if (words) interruptions.forget() else interruptions.settle(null)
+            if (words) interruptions.forget() else settled(null)
             cue.discard()
             if (soundEnded(words, error)) restart(0) else failed(error)
             if (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) nothing(voice, own)

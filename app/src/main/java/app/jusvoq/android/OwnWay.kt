@@ -241,15 +241,15 @@ internal class WayBook(private val store: WayStore, private val now: () -> Long 
 
         /** One per process, so deleting in Settings also reaches a running call. */
         fun of(context: Context): WayBook = synchronized(WayBook) {
-            shared ?: WayBook(EncryptedWays(context.applicationContext)).also { shared = it }
+            shared ?: WayBook(EncryptedFile(context.applicationContext, "ways.enc")).also { shared = it }
         }
     }
 }
 
 /** Next to [Memory], outside backups and encrypted with the same key. */
-private class EncryptedWays(context: Context) : WayStore {
+internal class EncryptedFile(context: Context, name: String) : WayStore {
     private val prefs = Prefs(context)
-    private val file by lazy { AtomicFile(File(File(context.noBackupFilesDir, "sessions"), "ways.enc")) }
+    private val file by lazy { AtomicFile(File(File(context.noBackupFilesDir, "sessions"), name)) }
 
     override fun read() = if (file.baseFile.exists()) prefs.decrypt(String(file.readFully())) else null
 
