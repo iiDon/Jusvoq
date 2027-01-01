@@ -1,0 +1,29 @@
+# Written only after the rules for sentences_joined.txt were done. Same form. The first run had 23 of 25 right, 2 needlessly for the
+# model and no wrong action. "لعشرين" was fixed after that. "عشرة" alone stays with the model, because it can mean a step.
+== ar second
+switch wifi off + switch dark_mode on | الله يعافيك طف الواي فاي وشغل الوضع الليلي
+switch bluetooth off + switch brightness 20 | سكر البلوتوث ونزل السطوع لعشرين
+switch wifi off + switch mobile_data off | اقفل الواي فاي وبيانات الجوال
+torch off + alarm 05:00 | طف الكشاف وصحني الساعة خمس الفجر
+volume 0 + switch ringer silent | خل الصوت صفر وحط الجوال صامت
+media pause + torch on | وقف الموسيقى وشغل الكشاف بسرعة
+~switch dnd on + volume 10 + switch brightness 10 | شغل عدم الازعاج وخل الصوت عشرة والسطوع عشرة
+switch wifi on + open "com.zhiliaoapp.musically" | شغل الواي فاي وادخل التيك توك
+switch wifi on + switch bluetooth on | ابي اشغل الواي فاي والبلوتوث كمان
+model | شغل الواي فاي والبلوتوث لما اوصل البيت
+model | افتح السناب وصور لي فيديو
+model | وقف الاغنية وشغل اللي بعدها
+model | طف الواي فاي واذا خلص التحميل شغله
+model | شغل الكشاف دقيقة وطفه
+model | قال لي طف الواي فاي والبلوتوث
+model | ليش طفيت الواي فاي والبلوتوث
+== en second
+switch wifi off + switch bluetooth off + torch on | switch off wifi and bluetooth and turn on the flashlight
+switch airplane on + alarm 06:00 | turn on airplane mode and set an alarm for 6 am
+volume 30 + open "com.google.android.youtube" | set the volume to 30 percent and then open YouTube please
+switch dnd on + switch brightness down | enable do not disturb and dim the screen
+switch battery_saver on + switch location off | turn battery saver on and location off
+model | turn on Bluetooth and connect to my car
+model | turn off Wi-Fi and Bluetooth except at home
+model | open Chrome and turn on dark mode in it
+model | turn the volume up and the brightness to match

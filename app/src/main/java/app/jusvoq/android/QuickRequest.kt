@@ -95,14 +95,29 @@ internal object QuickRequest {
     private val steps = setOf("press volume_up", "press volume_down", "scroll up", "scroll down", "switch brightness up", "switch brightness down")
     private val amount = Regex(" (?:شوي|شويه|شويتين|قليلا|كمان|a bit|a little|a little bit|a notch|some|more|a bit more|a little more)$")
 
-    private fun commandFor(said: String, apps: AppNames, raw: String = said): String? {
+    /** Several [JoinedRequest.lines] when the sentence holds several complete requests. */
+    private fun commandFor(said: String, apps: AppNames, raw: String = said): String? =
+        single(said, apps) ?: LinkRequest.command(said, apps, raw) ?: joined(said, apps)?.command
+
+    private fun joined(key: String, apps: AppNames) = JoinedRequest.of(key) { single(it, apps) }
+
+    /** What [text] asked for, part by part. Null when it holds no request that another can be added to. */
+    fun parts(text: String, apps: AppNames): JoinedRequest.Joined? = normalized(text).let { key ->
+        single(key, apps)?.let { JoinedRequest.one(key, it) } ?: joined(key, apps)
+    }
+
+    /** See [JoinedRequest.more]. */
+    fun more(text: String, before: JoinedRequest.Joined, apps: AppNames) = JoinedRequest.more(normalized(text), before) { single(it, apps) }
+
+    /** One complete request without words of the user's own. */
+    private fun single(said: String, apps: AppNames): String? {
         val key = PlainRequest.of(said)
         val text = NumberRequest.fold(key)
         // A Settings page keeps its name even when an app has the same one.
         (direct(text) ?: settings(key) ?: WayRequest.command(key, apps) ?: app(key, apps) ?: NumberRequest.command(key))?.let { return it }
         val less = text.replace(amount, "")
         if (less != text) (direct(less) ?: WayRequest.command(less, apps))?.takeIf { it in steps }?.let { return it }
-        return LinkRequest.command(said, apps, raw)
+        return null
     }
 
     internal fun polite(key: String) = key.removePrefix("please ").removePrefix("لو سمحت ")

@@ -62,9 +62,9 @@ class WayRequestTest {
     }
 
     @Test fun anythingElseStaysWithTheModel() {
-        for (text in listOf(
-            "شغل الواي فاي وافتح واتساب", "طف الواي فاي بعد ساعة", "طف الواي فاي إذا وصلت البيت", "لا تطف الواي فاي", "وش الواي فاي", "الواي فاي", "wifi", "الواي فاي بطيء",
-            "شغل الواي فاي؟", "طف الواي فاي لا قصدي البلوتوث", "turn off wifi no I meant bluetooth", "turn off wifi and bluetooth", "turn off wifi at ten", "is wifi on", "why is wifi off",
+        assertEquals(emptyList<String>(), listOf(
+            "طف الواي فاي بعد ساعة", "طف الواي فاي إذا وصلت البيت", "لا تطف الواي فاي", "وش الواي فاي", "الواي فاي", "wifi", "الواي فاي بطيء",
+            "شغل الواي فاي؟", "طف الواي فاي لا قصدي البلوتوث", "turn off wifi no I meant bluetooth", "turn off wifi at ten", "is wifi on", "why is wifi off",
             "don't turn on wifi", "turn on wifi calling", "turn on the wifi hotspot", "turn off wifi for WhatsApp", "وين الواي فاي", "كيف اشغل الواي فاي", "how do I turn on dark mode",
             "turn on dark mode in WhatsApp", "شغل الوضع الداكن في واتساب", "شغل الوضع", "turn on", "turn off", "طف", "افتح الواي فاي", "open wifi", "افتح الموقع", "سكر الموقع", "open location", "شغل الموقع في سناب",
             "اقفل الاشعارات", "turn off notifications", "اقفل اشعارات نتفلكس", "turn off notifications for Netflix", "اقفل اشعارات واتساب وسناب", "افتح اشعارات واتساب", "اكتم اشعارات واتساب ساعة",
@@ -74,7 +74,7 @@ class WayRequestTest {
             "شغل حماية البطارية", "شغل حماية العين الساعة 9", "turn on eye comfort shield at night", "turn on eye", "turn on extra brightness", "شغل السطوع التكيفي", "turn on power saving for WhatsApp",
             "شغل وضع السيارة", "شغل الطيران", "turn on airplane", "turn off battery", "افتح معلومات", "افتح معلومات نتفلكس", "open app info", "افتح لغة", "الغ وضع الطيران بكرة", "turn on the bluetooth speaker",
             "شغل البلوتوث في السيارة", "turn off location for Maps", "turn off data saver", "turn off mobile data usage", "turn on data", "طف توفير البيانات", "طف استخدام بيانات الجوال", "طف النت", "ارسل له طف الواي فاي", "قل له شغل البلوتوث",
-        )) assertNull(text, command(text)?.takeIf { it.startsWith("switch") || it.startsWith("settings") })
+        ).filter { text -> command(text)?.let { it.startsWith("switch") || it.startsWith("settings") } == true })
     }
 
     @Test fun existingRequestsKeepTheirMeaning() {

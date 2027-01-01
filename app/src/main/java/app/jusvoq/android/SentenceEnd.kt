@@ -24,6 +24,8 @@ internal object SentenceEnd {
             // "وقف" can go on with "الاغنية", and "كم الساعة" with "في لندن". An answer read aloud would wait as long anyway.
             if (request.stop) return if (STOPS.matches(key.substringAfterLast(' '))) SETTLED else COMPLETE
             if (!readOnly && request.question != null) return SETTLED
+            // Several requests in one sentence end like the last of them.
+            if (!readOnly && request.command?.contains('\n') == true) QuickRequest.parts(words, apps)?.let { return after(it.last.text, apps, guide) }
             // "Volume twenty" can still become twenty-five, and "search YouTube for surah" always takes another word.
             if (request.command != null || request.repeat)
                 return if (readOnly || guide || number(last) || request.command?.let { grows(it, said, apps) } == true) SETTLED else COMPLETE

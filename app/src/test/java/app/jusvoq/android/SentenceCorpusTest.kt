@@ -19,6 +19,8 @@ class SentenceCorpusTest {
         }
     }
 
+    private val every by lazy { listOf("sentences.txt", "sentences_second.txt", "sentences_joined.txt", "sentences_joined_second.txt").flatMap(::read) }
+
     private val apps = AppNames(listOf("WhatsApp" to "com.whatsapp", "YouTube" to "com.google.android.youtube", "Snapchat" to "com.snapchat.android",
         "TikTok" to "com.zhiliaoapp.musically", "Instagram" to "com.instagram.android", "X" to "com.twitter.android", "Telegram" to "org.telegram.messenger",
         "Maps" to "com.google.android.apps.maps", "Chrome" to "com.android.chrome", "Gmail" to "com.google.android.gm", "Photos" to "com.google.android.apps.photos",
@@ -33,7 +35,7 @@ class SentenceCorpusTest {
             request.stop -> "stop"
             request.question != null -> "ask ${request.question}"
             request.unfinished || request.pausedQuestion -> "clarify"
-            request.command != null -> request.command
+            request.command != null -> JoinedRequest.lines(request.command).joinToString(" + ")
             request.repeat -> "repeat"
             request.contact != null -> (if (request.contact.chat) "chat " else "call ") + request.contact.name
             else -> "model"
@@ -56,7 +58,17 @@ class SentenceCorpusTest {
         assertTrue("${all.size}", all.size >= 300 && all.count { it.area.startsWith("ar") } >= 200 && all.count { it.area.startsWith("en") } >= 90)
         assertTrue(all.count { it.expected == "model" } * 4 >= all.size)
         assertEquals("no sentence twice", all.size, all.map { it.text }.toSet().size)
-        for (s in all) if (s.expected.substringBefore(' ') !in setOf("model", "ask", "stop", "repeat", "call", "chat")) Lines.parse(s.expected)
+        for (s in all) if (s.expected.substringBefore(' ') !in setOf("model", "ask", "stop", "repeat", "call", "chat")) s.expected.split(" + ").forEach { Lines.parse(it) }
+    }
+
+    @Test fun severalRequestsInOneSentence() {
+        val all = read("sentences_joined.txt")
+        assertTrue("${all.size}", all.size >= 60 && all.count { it.area.startsWith("ar") } >= 40 && all.count { it.expected == "model" } * 3 >= all.size)
+        for (s in check("sentences_joined.txt")) assertEquals(s.text, if (s.known) "model" else s.expected, route(s.text))
+    }
+
+    @Test fun theSecondSetOfSeveralRequests() {
+        for (s in check("sentences_joined_second.txt")) assertEquals(s.text, if (s.known) "model" else s.expected, route(s.text))
     }
 
     @Test fun theSecondSet() {
@@ -68,7 +80,7 @@ class SentenceCorpusTest {
         val pairs = listOf("طت", "تد", "غف", "قف", "تف", "قك", "غق", "سص", "ذز", "زظ", "ضظ", "حه", "ثس").flatMap { listOf(it, it.reversed()) }
         fun near(text: String) = text.indices.flatMap { i -> pairs.filter { it[0] == text[i] }.map { text.replaceRange(i, i + 1, it[1].toString()) } } + text.replace("واي فاي", "واي") + text.replace("واي", "واي فاي")
         var saved = 0
-        for (s in read("sentences.txt") + read("sentences_second.txt")) for (other in near(s.text).filter { it != s.text }) {
+        for (s in every) for (other in near(s.text).filter { it != s.text }) {
             if (s.expected == "model") for (busy in listOf(true, false)) assertEquals(s.text, OtherHearing.choose(listOf(s.text, other), null, apps, busy))
             // The other way round: the confused one came first.
             else if (OtherHearing.choose(listOf(other, s.text), null, apps, false) == s.text) { saved++; assertEquals(s.expected, route(s.text)) }
@@ -91,11 +103,11 @@ class SentenceCorpusTest {
     }
 
     /** These begin a thought of their own, which can follow any request. The gate still hears it and holds the action back. */
-    private val thoughts = setOf("اذا", "كل", "بعد", "الساعة", "في", "لمدة", "لين", "لا", "من", "حق", "when", "at", "in", "and", "but", "for")
+    private val thoughts = setOf("ثم", "لما", "دقيقة", "then", "except", "اذا", "كل", "بعد", "الساعة", "في", "لمدة", "لين", "لا", "من", "حق", "when", "at", "in", "and", "but", "for")
 
     @Test fun aCutOffSentenceIsNotTakenForACompleteOne() {
         val wrong = ArrayList<String>()
-        for (s in read("sentences.txt") + read("sentences_second.txt")) {
+        for (s in every) {
             val words = s.text.split(' ')
             for (n in 1 until words.size) {
                 val cut = words.take(n).joinToString(" ")
@@ -107,7 +119,8 @@ class SentenceCorpusTest {
     }
 
     @Test fun completeRequestsDoNotGetTheLongWait() {
-        for (s in read("sentences.txt") + read("sentences_second.txt")) when (s.expected.substringBefore(' ')) {
+        for (s in every) if (" + " in s.expected) assertNotEquals(s.text, if (s.known) -1 else SentenceEnd.OPEN, SentenceEnd.after(s.text, apps))
+        else when (s.expected.substringBefore(' ')) {
             "model", "call", "chat" -> Unit // a name can always go on
             "open", "torch", "media", "settings", "switch" -> if (!s.known && s.expected !in setOf("switch brightness up", "switch brightness down", "settings notifications"))
                 assertEquals(s.text, SentenceEnd.COMPLETE, SentenceEnd.after(s.text, apps))

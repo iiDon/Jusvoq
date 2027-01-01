@@ -1,0 +1,67 @@
+# Two or three requests in one sentence. 60 were written before the rules, and the first run had all of them right. "open settings and turn on
+# Bluetooth" came later, after an older test showed that it ended on the wrong page. Same form as sentences.txt, with " + " between the steps in the order they run.
+== ar all parts local
+switch dark_mode on + volume 20 | شغل الوضع الداكن وخل الصوت 20
+switch wifi off + switch bluetooth off | طف الواي فاي والبلوتوث
+switch wifi off + open "com.whatsapp" | طف الواي فاي وافتح الواتساب
+switch wifi on + open "com.google.android.youtube" | شغل الواي فاي وبعدين افتح اليوتيوب
+switch wifi off + switch bluetooth off + switch location off | طف الواي فاي والبلوتوث والموقع
+torch on + volume 50 | شغل الكشاف ثم خل الصوت 50
+torch off + switch wifi off | لو سمحت طفي الكشاف وطفي الواي فاي
+media pause + open "com.whatsapp" | وقف الاغنية وافتح الواتساب
+switch bluetooth on + open "com.spotify.music" | افتح سبوتيفاي وشغل البلوتوث
+switch ringer vibrate + switch dnd on | حط الجوال هزاز وشغل عدم الازعاج
+switch brightness 40 + volume 30 | حط السطوع على 40% والصوت على 30%
+switch wifi on + switch bluetooth on | ممكن تشغل الواي فاي والبلوتوث
+switch wifi off + switch mobile_data on | طف الواي فاي وشغل بيانات الجوال
+press volume_up + switch brightness down | ارفع الصوت ونزل السطوع
+switch dark_mode on + switch night_light on | شغل الوضع الداكن والاضاءة الليلية
+timer 300 + open "com.whatsapp" | حط مؤقت خمس دقايق وافتح الواتساب
+alarm 06:30 + switch dnd on | صحني الساعة ست ونص الصبح وشغل عدم الازعاج
+switch bluetooth off + torch off | اقفل البلوتوث والكشاف
+switch wifi off + settings battery | طف الواي فاي وافتح اعدادات البطارية
+switch wifi on + switch bluetooth on + volume 60 | شغل الواي فاي والبلوتوث وخل الصوت ستين
+switch location on + open "com.google.android.apps.maps" | شغل الموقع وافتح خرائط قوقل
+switch dark_mode on + volume 20 | شغل الوضع الداكن، وخل الصوت عشرين لو سمحت
+switch wifi on + switch bluetooth off | ابيك تشغل الواي فاي وتطفي البلوتوث
+volume mute + switch brightness down | اكتم الصوت ونزل السطوع شوي
+switch notifications "com.snapchat.android" off + switch dnd on | اقفل اشعارات سناب وشغل عدم الازعاج
+== ar for the model
+model | شغل الواي فاي وطفه
+model | شغل الواي فاي وطف الواي فاي
+model | طف الواي فاي وارسل لسارة اني نايم
+model | طف الواي فاي والبلوتوث بعد ساعة
+model | طف الواي فاي والبلوتوث اذا نمت
+model | شغل الواي فاي ولا تطفي البلوتوث
+model | افتح الواتساب واليوتيوب
+model | افتح سبوتيفاي وشغل الموسيقى
+model | طف الواي فاي ولا البلوتوث
+model | شغل وضع الطيران والواي فاي
+model | حط مؤقت عشر دقايق وبعدين طف الواي فاي
+model | افتح اليوتيوب وشغل سورة الكهف
+model | طف كل شي والواي فاي
+model | افتح الواتساب وكلم محمد
+model | شغل البلوتوث ووصله بالسماعة
+== en all parts local
+switch wifi off + open "com.whatsapp" | turn off Wi-Fi and open WhatsApp
+switch wifi off + switch bluetooth off | turn off Wi-Fi and Bluetooth
+switch wifi off + switch bluetooth off | turn Wi-Fi and Bluetooth off
+switch dark_mode on + volume 20 | turn on dark mode and set the volume to 20
+torch on + switch brightness 100 | turn on the flashlight, then set the brightness to 100%
+switch bluetooth on + open "com.spotify.music" | could you turn on Bluetooth and open Spotify?
+media pause + switch dnd on | pause the music and turn on do not disturb
+switch wifi on + switch bluetooth on + switch location on | turn on wifi, bluetooth and location
+switch dark_mode on + open "com.google.android.youtube" | open YouTube and turn on dark mode
+switch wifi off + settings date_time | turn off wifi and open date and time settings
+== en for the model
+model | turn off Wi-Fi and turn on Wi-Fi
+model | turn off Wi-Fi and text Sara good night
+model | open WhatsApp then turn off Wi-Fi
+model | set a timer for 10 minutes and stop the music
+model | open settings and turn on Bluetooth
+model | open date and time settings and the calendar
+model | turn off Wi-Fi and Bluetooth at midnight
+model | open WhatsApp and YouTube
+model | turn on everything and open YouTube
+model | don't turn off Wi-Fi and Bluetooth
+model | turn on the flashlight and open the camera
