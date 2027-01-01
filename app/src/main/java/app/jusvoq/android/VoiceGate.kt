@@ -55,6 +55,8 @@ internal class VoiceGate(
     private var firstAt = 0L
     private var movedAt = 0L
     private var readyAt: Long? = null
+    /** The recognizer ended while a voice had only just begun. One that is started before anybody speaks gives up after a few seconds. */
+    private var tooEarly = false
     /** What this cycle's recognizer got. When it fails, the next one needs it. */
     private val handed = ArrayDeque<ByteArray>()
 
@@ -240,17 +242,21 @@ internal class VoiceGate(
     /**
      * The cycle is over. Null when it did not run on our sound. [failed]: the recognizer broke down, which says nothing about the sound.
      * Somebody who still talks, or did a moment ago, would lose their first words with it, so the next recognizer gets all of it again.
+     * The same when it stopped waiting just as somebody began, see [tooEarly].
      */
     @Synchronized
     fun end(words: Boolean, failed: Boolean = false): Ended? {
         val last = sink ?: return null
         checkTaken(last)
         val result = Ended(if (written == 0L) null else taken, voiced)
-        // Steady noise is not a voice. Without this it would start one cycle after another.
-        if (!words && !failed && recent > floor) floor = recent
         if (feeding) sentenceOver(itself = true)
-        if (failed && voiced && voiceAt.let { it != null && now() - it <= AGAIN_MS }) {
-            waiting.addAll(0, handed.filter { piece -> waiting.none { it === piece } })
+        val again = failed || !words && tooEarly
+        // Steady noise is not a voice. Without this it would start one cycle after another.
+        if (!words && !again && recent > floor) floor = recent
+        if (again && voiced && voiceAt.let { it != null && now() - it <= AGAIN_MS }) {
+            // Without the silence before the voice: a recognizer that gets seconds of it ends after the first word.
+            val from = handed.indexOfFirst { CallAudio.loudness(it) > threshold() } - BEFORE
+            waiting.addAll(0, handed.drop(maxOf(0, from)).filter { piece -> waiting.none { it === piece } })
             while (waiting.size > WAITING) waiting.removeFirst()
             talking = true
         }
@@ -262,6 +268,7 @@ internal class VoiceGate(
 
     /** [itself]: the recognizer noticed the end, so a voice that had just come back belongs to the next cycle. */
     private fun sentenceOver(itself: Boolean) {
+        tooEarly = itself && quiet <= 2 && loudPieces in 1..BEGINS
         val goesOn = itself && backLoud >= 2
         if (goesOn) waiting.addAll(0, back.filter { piece -> waiting.none { it === piece } })
         talking = goesOn || waiting.size > BEFORE
@@ -412,6 +419,8 @@ internal class VoiceGate(
         const val MAY_GO_ON_MS = 2000L
         const val IGNORED_MS = 2000L
         const val STUCK_MS = 3000L
+        /** One second of voice. A recognizer that listened to more of it and wrote nothing understood nothing. */
+        const val BEGINS = 25
         /** A sentence that ended longer ago is not tried again: nobody expects it any more. */
         const val AGAIN_MS = 3000L
         /** Someone spoke this long after the words last changed, so words are still missing. */
