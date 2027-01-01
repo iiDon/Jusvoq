@@ -60,11 +60,14 @@ internal class RowHeadings {
         private fun fold(text: String) = Rules.norm(text).replace('آ', 'ا').replace('ٱ', 'ا').replace("\uFE0F", "")
 
         /** One letter or one of the signs lists group by. */
-        fun mark(part: String) = fold(part).let { it in signs || it.length == 1 && it[0].isLetter() }
+        fun mark(part: String) = heading(part).let { it in signs || it.length == 1 && it[0].isLetter() }
+
+        /** Google Contacts reads its group "…" aloud as "Ellipsis: …". */
+        private fun heading(part: String) = fold(part).let { all -> all.substringAfterLast(": ").takeIf { it in signs } ?: all }
 
         /** [name] stands under the heading [mark]. [anyWord]: a list can be sorted by the last name. Nobody can check a sign. */
         fun begins(mark: String, name: String, anyWord: Boolean): Boolean {
-            val letter = fold(mark)
+            val letter = heading(mark)
             if (!letter.any(Char::isLetter)) return true
             val words = fold(name).split(' ').filter { it.isNotEmpty() }
             return (if (anyWord) words else words.take(1)).any { it.startsWith(letter) || it.startsWith("ال$letter") }

@@ -26,6 +26,12 @@ class RowHeadingsTest {
             assertEquals(row, listOf(title), list.titles(row))
     }
 
+    @Test fun aSignThatIsReadAloudIsAHeadingToo() {
+        val list = headings("H · Hana", "M · Mum", "Ellipsis: … · أحمد علي", "إبراهيم", "ب · بدر سالم")
+        assertEquals(listOf("أحمد علي"), list.titles("Ellipsis: … · أحمد علي"))
+        assertEquals("a sentence is none", listOf("Song: one"), list.titles("Song: one · Mia"))
+    }
+
     @Test fun aListSortedByTheLastNameHasThemToo() =
         assertEquals(listOf("Ali Dixon"), headings("A · Mia Adams", "Omar Aziz", "D · Ali Dixon", "Sara Dunn").titles("D · Ali Dixon"))
 
