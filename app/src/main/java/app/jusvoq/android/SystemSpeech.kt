@@ -34,6 +34,10 @@ internal class SystemSpeech(
     private val silenceAfter: (String) -> Int,
     /** The same for a reply to these final words, see [Chat.replyAfter]. */
     private val replyAfter: (String) -> Int,
+    /** A short sentence for the user about hearing them. [always]: also while a task runs. False when it cannot be shown. */
+    private val notice: (said: Said, always: Boolean) -> Boolean,
+    /** One of several readings, see [OtherHearing]. */
+    private val choose: (List<String>, FloatArray?) -> String?,
     /** Looks for a phone call right now where Android does not tell, see [ModeCheck]. May call [hold]. */
     private val checkPhone: () -> Unit,
     /** The first sound of a reply. */
@@ -68,6 +72,8 @@ internal class SystemSpeech(
     }
     private val ladder = RecognizerLadder(recognizers.size)
     private var gaveUp = false
+    private var offline = false // the user knows that speech needs the internet
+    private val notHeard = NotHeard(android.os.SystemClock::elapsedRealtime)
     private val cycles = RecognitionCycles<SpeechRecognizer>(
         create = { recognizers.getOrNull(ladder.step)?.create?.invoke() },
         destroy = SpeechRecognizer::destroy,
@@ -315,7 +321,7 @@ internal class SystemSpeech(
 
     /** True when the same recognizer should try again with its own microphone. */
     private fun soundEnded(words: Boolean, error: Int?): Boolean {
-        val ended = gate.end(words)
+        val ended = gate.end(words, failed = error != null && error != SpeechRecognizer.ERROR_NO_MATCH && error != SpeechRecognizer.ERROR_SPEECH_TIMEOUT)
         main.removeCallbacks(noAnswer) // after end(), which is the last moment it can be posted
         if (ended == null) return false
         return ownSoundFor()?.let { sound.ended(it, ended, words, error) } == true
@@ -437,7 +443,9 @@ internal class SystemSpeech(
     }
 
     private fun understood() {
-        ladder.reset()
+        ladder.works()
+        notHeard.understood()
+        offline = false
         if (gaveUp) Call.update { it.copy(error = Said.NONE) }
         gaveUp = false
     }
@@ -472,6 +480,14 @@ internal class SystemSpeech(
                 cycles.interrupt()
                 restart(0)
             }
+            is RecognizerLadder.Next.Offline -> {
+                gate.forget()
+                restart(next.delay) // a voice starts it sooner
+                if (!offline) {
+                    offline = true
+                    if (!notice(NotHeard.OFFLINE, true)) { gaveUp = true; Call.update { it.copy(error = NotHeard.OFFLINE) } }
+                }
+            }
             RecognizerLadder.Next.GiveUp -> {
                 cycles.interrupt()
                 closeMic()
@@ -493,14 +509,16 @@ internal class SystemSpeech(
         }
         private val said = HeardWords()
         private var words = false
+        private var most = 0 // words of the longest partial result
         private var heard = ""
         private var ended: Long? = null // when a recognizer with its own microphone heard the end
 
         override fun onPartialResults(partialResults: Bundle?) {
             val text = said.partial(first(partialResults), partialResults?.getStringArrayList(HeardWords.NEWEST)?.firstOrNull(),
-                partialResults?.getBoolean(HeardWords.MARKED) == true)
+                partialResults?.getBoolean(HeardWords.MARKED) == true, partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty(),
+                partialResults?.getFloatArray(SpeechRecognizer.CONFIDENCE_SCORES))
             route.partial(text)
-            if (!text.isNullOrBlank()) words = true
+            if (!text.isNullOrBlank()) { words = true; most = maxOf(most, text.trim().split(' ').size) }
             if (!route.hears()) return
             // Words that may be the reply's own never shorten the silence.
             val key = EarlyCue.key(text.orEmpty())
@@ -509,23 +527,34 @@ internal class SystemSpeech(
             if (!interruptions.doubtful) cue.partial(cycle, text)
         }
 
+        /** The cycle is over without words. [own]: what was heard may be the reply's own voice. */
+        private fun nothing(voice: VoiceGate.Voice?, own: Boolean) {
+            if (!own && canHear() && !gate.goesOn && !gate.arm()) notHeard.ask(most, voice) { notice(NotHeard.SAID, false) }
+        }
+
         override fun onResults(results: Bundle?) {
             checkPhone() // what was said into a phone call is no request
-            val text = said.result(first(results))
+            val sent = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
+            val here = !sent.firstOrNull().isNullOrBlank()
+            val readings = if (here) sent else said.readings
+            val text = said.result(if (interruptions.doubtful) sent.firstOrNull() else choose(readings, if (here) results?.getFloatArray(SpeechRecognizer.CONFIDENCE_SCORES) else said.scores))
             if (!route.result(text)) return
+            val (voice, own) = gate.voice() to interruptions.doubtful
             if (text.isNullOrBlank()) interruptions.settle(null)
             soundEnded(words || !text.isNullOrBlank(), error = null)
             // The final words have taken over a matching early request by now. Any other one is wrong.
             cue.discard()
-            understood()
+            if (text.isNullOrBlank()) { ladder.works(); nothing(voice, own) } else understood()
             restart()
         }
 
         override fun onError(error: Int) {
             if (!route.error()) return
+            val (voice, own) = gate.voice() to interruptions.doubtful
             if (words) interruptions.forget() else interruptions.settle(null)
             cue.discard()
             if (soundEnded(words, error)) restart(0) else failed(error)
+            if (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) nothing(voice, own)
         }
         override fun onReadyForSpeech(params: Bundle?) { if (route.live) gate.ready() }
         override fun onBeginningOfSpeech() = Unit

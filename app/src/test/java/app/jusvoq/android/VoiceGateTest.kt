@@ -392,6 +392,77 @@ class VoiceGateTest {
         assertTrue(gate.tooSoon)
     }
 
+    @Test fun aRecognizerThatFailsDoesNotTakeTheFirstWordsWithIt() {
+        gate.open()
+        gate.arm()
+        hear(20, 30)
+        val first = hear(3000, 10)
+        gate.attach(Pipe())
+        val rest = hear(3000, 15)
+        gate.end(words = false, failed = true)
+        assertTrue("someone is already talking", gate.arm())
+        val more = hear(3000, 5)
+        val next = Pipe()
+        gate.attach(next)
+        val live = hear(3000, 1)
+        val all = first + rest + more + live
+        assertEquals(all, next.got.takeLast(all.size))
+        assertEquals("and the moment before the voice", VoiceGate.BEFORE - 1, next.got.size - all.size)
+    }
+
+    @Test fun aFailureIsNotTakenForNoiseAndAnOldSentenceIsNotRepeated() {
+        gate.open()
+        gate.attach(Pipe())
+        hear(3000, 40)
+        gate.end(words = false, failed = true)
+        gate.pause(); gate.open(); gate.arm()
+        val before = asked
+        hear(500, 3)
+        assertEquals("a soft voice is still heard", before + 1, asked)
+        gate.attach(Pipe())
+        hear(3000, 10); hear(20, 30)
+        gate.finish()
+        time += VoiceGate.AGAIN_MS
+        gate.end(words = false, failed = true)
+        assertFalse("nobody waits for it any more", gate.arm())
+    }
+
+    @Test fun silenceOrWordsGiveNothingBack() {
+        for (words in listOf(true, false)) {
+            gate.pause(); gate.open()
+            gate.attach(Pipe())
+            hear(3000, 20); hear(20, 20)
+            gate.finish()
+            gate.end(words)
+            assertFalse(gate.arm())
+        }
+    }
+
+    @Test fun aSentenceNobodyWaitsForIsForgotten() {
+        gate.open()
+        gate.attach(Pipe())
+        hear(3000, 20)
+        gate.end(words = false, failed = true)
+        gate.forget()
+        assertFalse(gate.arm())
+        val next = Pipe()
+        gate.attach(next)
+        hear(20, 1)
+        assertEquals(1, next.got.size)
+    }
+
+    @Test fun theVoiceOfASentenceIsMeasuredFromItsFirstPiece() {
+        assertNull(gate.voice())
+        gate.open()
+        gate.arm()
+        hear(20, 30); hear(3000, 10)
+        gate.attach(Pipe())
+        hear(1000, 10); hear(20, 10)
+        val voice = checkNotNull(gate.voice())
+        assertEquals(20, voice.loud)
+        assertEquals(0.5, voice.variation, 0.02)
+    }
+
     @Test fun theRecognizerHasHeardAllOnlyInSilenceAndWhenItReadEverything() {
         assertNull("its own microphone", gate.heardOut())
         val pipe = say(null, late = VoiceGate.HEARD_OUT - 1)

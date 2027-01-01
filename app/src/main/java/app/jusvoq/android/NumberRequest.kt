@@ -207,11 +207,23 @@ internal object NumberRequest {
         }
     }
 
+    private val clockStart = Regex("^(?:(?:حط|سو|اضبط|شغل|ضع|ابدا|عطني|ابي|ابغي|ابغا|اريد) (?:ال)?(?:موقت|تايمر|منبه)|موقت|تايمر|صحني|قومني|نبهني(?: بعد)?|" +
+        "(?:(?:set|start|create|make|give)(?: me)? )?(?:an? |the )?(?:timer|alarm)|wake me(?: up)?)(?= |$)")
+    private val between = setOf(AND, "علي", "الساعه", "للساعه", "ساعه", "لمده", "ل", "الا", "a", "an", "for", "at", "to")
+
+    /** The beginning of a timer or an alarm with nothing but numbers so far, so the rest of its time is likely still to come. */
+    fun begins(key: String): Boolean {
+        val text = fold(PlainRequest.of(key))
+        val head = clockStart.find(text) ?: return false
+        return words(text.substring(head.range.last + 1).trim()).filter { it.isNotEmpty() }.all { it in between || isNumber(it) || it in arabicParts || it in englishParts || it in units || it.all { c -> c in '0'..'9' || c == ':' } }
+    }
+
     // ---- alarms ----
 
     private val arabicAlarm = Regex("^(?:(?:حط|سو|اضبط|شغل|ابي|ابغي|ابغا|اريد) (?:ال)?منبه|(?:صحني|قومني|نبهني))(?: (?:علي|ل))? (?:(?:ال|لل)?ساعه )?(.+?) (?:في |ب)?(\\p{L}+)$")
     private val englishAlarm = Regex("^(?:(?:(?:set|create|make)(?: me)? )?(?:an |the )?alarm (?:for|at)|wake me(?: up)? at) (.+?) ?(am|a\\.m|pm|p\\.m|in the morning|in the afternoon|in the evening|at night)$")
-    private val clock = Regex("([0-9]{1,2}):([0-9]{2})")
+    /** Speech recognizers also write "6 30". */
+    private val clock = Regex("([0-9]{1,2})[: ]([0-9]{2})")
 
     /** The hours from 1 to 12 that go with these words, as the hour of the day. */
     private fun hour(h: Int, part: String): Int? = when (part) {

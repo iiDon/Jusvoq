@@ -63,6 +63,20 @@ class SentenceCorpusTest {
         for (s in check("sentences_second.txt")) assertEquals(s.text, if (s.known) "model" else s.expected, route(s.text))
     }
 
+    /** Every sentence with one letter or a "فاي" that a recognizer may have confused: no such reading may turn a request for the model into an action. */
+    @Test fun aSecondReadingNeverActsOnASentenceForTheModel() {
+        val pairs = listOf("طت", "تد", "غف", "قف", "تف", "قك", "غق", "سص", "ذز", "زظ", "ضظ", "حه", "ثس").flatMap { listOf(it, it.reversed()) }
+        fun near(text: String) = text.indices.flatMap { i -> pairs.filter { it[0] == text[i] }.map { text.replaceRange(i, i + 1, it[1].toString()) } } + text.replace("واي فاي", "واي") + text.replace("واي", "واي فاي")
+        var saved = 0
+        for (s in read("sentences.txt") + read("sentences_second.txt")) for (other in near(s.text).filter { it != s.text }) {
+            if (s.expected == "model") for (busy in listOf(true, false)) assertEquals(s.text, OtherHearing.choose(listOf(s.text, other), null, apps, busy))
+            // The other way round: the confused one came first.
+            else if (OtherHearing.choose(listOf(other, s.text), null, apps, false) == s.text) { saved++; assertEquals(s.expected, route(s.text)) }
+        }
+        println("Second reading: $saved confused sentences are understood again")
+        assertTrue("$saved", saved > 100)
+    }
+
     /** What Android's recognizer really wrote for spoken Arabic: joined words, lost letters and a lost first word. */
     @Test fun spellingsOfTheSpeechRecognizer() {
         for ((text, expected) in listOf(
@@ -70,6 +84,7 @@ class SentenceCorpusTest {
             "في اليوتيوب عن سوره الكهف" to "search \"com.google.android.youtube\" \"سوره الكهف\"", "وقف لو سمح" to "stop",
             "صحيني الساعه 6:30 الصبح" to "alarm 06:30", "حط مؤقت ثلاث دقائق ونص" to "timer 210", "الصوت على النص" to "volume 50",
             "شغلي البلوتوث لو سمحت" to "switch bluetooth on", "وين اقرب صيدليه" to "search \"com.google.android.apps.maps\" \"صيدليه\"",
+            "يا ليت تطفي الواي" to "switch wifi off", "شغل الواي" to "switch wifi on", "لا تطفي الواي" to "model",
             "افتح للبنك" to "model", "افتح لليوتيوب والواتساب" to "model", "في اليوتيوب" to "model", "في اليوتيوب عن هذا" to "model",
             "لو سمح محمد افتح الواتساب" to "model", "الله يعافيك كم ساعه" to "model", "يا ليت تطغي الواي" to "model",
         )) assertEquals(text, expected, route(text))

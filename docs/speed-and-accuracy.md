@@ -220,6 +220,30 @@ An alarm is set locally only with its part of the day (“الساعة 7 الص�
 
 **Cut-off sentences.** The test cuts every sentence after each word. Where the shorter part already is a complete request that gets 0.48 s, the next word must begin a thought of its own, such as “و…”, “اذا”, “بعد”, “in” or “when”. Those can follow any request, and nobody can know it earlier. The gate still listens then, and holds the action back when it hears more.
 
+### What the recognizer hears
+
+**Words to expect: measured and removed.** With [`EXTRA_BIASING_STRINGS`](https://developer.android.com/reference/android/speech/RecognizerIntent#EXTRA_BIASING_STRINGS) (our own request words and the names of well-known installed apps) Google's recognizer wrote 52 of 80 spoken requests right, and 54 of 80 without, with the same texts. More silence in front, a slower handover and waiting for the recognizer only helped when the sound before the voice was digital silence, which no microphone gives.
+
+**Another reading.** A recognizer can give [several results](https://developer.android.com/reference/android/speech/SpeechRecognizer#RESULTS_RECOGNITION), the likeliest first. `OtherHearing` takes a later one (it never decided in 545 results on the device, so it only guards against other recognizers) only when the first is no request the phone knows, and the other opens an app or a Settings page, or changes a switch, the volume or the flashlight, and differs by one confused letter (ط/ت, غ/ف, ق/ف …) or the lost "فاي". "Stop" counts while a task runs. Never calls, chats, searches, routes, timers, alarms or answers, and nothing when two readings do different things or the recognizer finds the other one less than half as likely. `SentenceCorpusTest` confuses every letter of every sentence this way: none that belongs to the model becomes an action.
+
+**First words.** A recognizer that broke down, because it was busy, offline or did not have the language, used to take the sound it already had with it, and the next one began in the middle of the sentence. Now the next one gets all of it again, when the voice ended less than 3 s ago. Such a failure also no longer counts the voice as noise of the room. On the device 13 of 13 sentences came back whole. An error on the first sentence of a session no longer sends the recognizer back to its own microphone: only sound it did not read twice, or three breakdowns in a row, does.
+
+**Nothing understood.** When somebody clearly spoke and the recognizer ends without words, Jusvoq says once "I didn't catch that. Say it again." A partial result needs 0.32 s of voice, otherwise it takes 1.2 to 10 s of sound whose loudness varies like a voice. Never for the reply's own voice, over a running task, or when somebody already goes on. A second time only after a minute, a third time only once something was understood. One hour of noise gets at most two questions. In the simulation of `NotHeardTest`, without any partial words, Jusvoq would ask after:
+
+| Loud sound needed | 0.6 s | 0.8 s | 1.0 s | **1.2 s** |
+| --- | ---: | ---: | ---: | ---: |
+| Sentences of four words | 100 % | 98 % | 90 % | **76 %** |
+| Sentences of seven words | 100 % | 100 % | 100 % | **100 %** |
+| Coughs | 52 % | 28 % | 8 % | **1 %** |
+| Knocks | 0 % | 0 % | 0 % | **0 %** |
+| A fan or an engine, 0 % only because its loudness hardly varies | 0 % | 0 % | 0 % | **0 %** |
+
+The sounds are synthetic, so the limits are a starting point.
+
+**No internet.** When a recognizer that needs the internet fails twice because of the network, Jusvoq says so once and that typing works. The next voice, or a look after 2 to 30 s, tries again. After six failures another recognizer of the phone gets its chance.
+
+**Times.** While somebody may still be talking, "حط منبه الساعة ثمان الا ربع" makes no early request: its "الصبح" is likely still to come, and then the phone does it alone.
+
 ## When the voice may start
 
 No reply used to be read before 1.52 s of silence. Now the **final** words are judged by the same `SentenceEnd`: words that sound complete need 0.76 s, all others still 1.52 s. The long wait also stays

@@ -29,6 +29,9 @@ internal class VoiceGate(
     /** Times of one sentence: its last loud moment, and when its sound ended. Null when not known. */
     class Sound(val last: Long?, val ended: Long?)
 
+    /** How much voice one sentence had: its loud pieces, and how much their loudness varied, in parts of the average. */
+    class Voice(val loud: Int, val variation: Double)
+
     /** Changes each time listening starts again. Sound recorded before that is never used. */
     @Volatile var epoch = 0L
         private set
@@ -52,6 +55,8 @@ internal class VoiceGate(
     private var firstAt = 0L
     private var movedAt = 0L
     private var readyAt: Long? = null
+    /** What this cycle's recognizer got. When it fails, the next one needs it. */
+    private val handed = ArrayDeque<ByteArray>()
 
     private var enough = SENTENCE_END // silence that ends this sentence, see [SentenceEnd]
     private var changedAt: Long? = null // when its partial words last changed
@@ -70,6 +75,7 @@ internal class VoiceGate(
     private var going = false // the running cycle has the rest of the sentence before it
     private var judged = SENTENCE_END // silence after which a reply to the final words may be read
     private var spoken = 0.0 // loudness of this sentence, summed over its loud pieces
+    private var squares = 0.0
     private var loudPieces = 0
 
     /** True from the first sound of such a continuation until its words are known, or known to be none. */
@@ -104,6 +110,7 @@ internal class VoiceGate(
         ear = null
         talkedOver = false
         waiting.clear()
+        handed.clear()
         voiceAt = null
         gap = false
         next = false
@@ -156,12 +163,15 @@ internal class VoiceGate(
         pieces = 0
         movedAt = now()
         readyAt = null
+        handed.clear()
         enough = SENTENCE_END
         changedAt = null
         sound = null
         judged = SENTENCE_END
         spoken = 0.0
+        squares = 0.0
         loudPieces = 0
+        for (pcm in waiting) CallAudio.loudness(pcm).let { if (it > threshold()) count(it) }
         going = next
         forgetBack()
         next = false
@@ -227,15 +237,24 @@ internal class VoiceGate(
         onFinished()
     }
 
-    /** The cycle is over. Null when it did not run on our sound. */
+    /**
+     * The cycle is over. Null when it did not run on our sound. [failed]: the recognizer broke down, which says nothing about the sound.
+     * Somebody who still talks, or did a moment ago, would lose their first words with it, so the next recognizer gets all of it again.
+     */
     @Synchronized
-    fun end(words: Boolean): Ended? {
+    fun end(words: Boolean, failed: Boolean = false): Ended? {
         val last = sink ?: return null
         checkTaken(last)
         val result = Ended(if (written == 0L) null else taken, voiced)
         // Steady noise is not a voice. Without this it would start one cycle after another.
-        if (!words && recent > floor) floor = recent
+        if (!words && !failed && recent > floor) floor = recent
         if (feeding) sentenceOver(itself = true)
+        if (failed && voiced && voiceAt.let { it != null && now() - it <= AGAIN_MS }) {
+            waiting.addAll(0, handed.filter { piece -> waiting.none { it === piece } })
+            while (waiting.size > WAITING) waiting.removeFirst()
+            talking = true
+        }
+        handed.clear()
         going = false
         detach()
         return result
@@ -258,6 +277,28 @@ internal class VoiceGate(
         backLoud = 0
     }
 
+    private fun threshold() = (floor * 2).coerceIn(150.0, 1200.0)
+
+    private fun count(level: Double) {
+        spoken += level
+        squares += level * level
+        loudPieces++
+    }
+
+    /** The voice of the running or just finished cycle. Null when it did not run on our sound. */
+    @Synchronized
+    fun voice(): Voice? = if (sink == null) null else if (loudPieces == 0) Voice(0, 0.0) else (spoken / loudPieces).let { mean ->
+        Voice(loudPieces, kotlin.math.sqrt(maxOf(0.0, squares / loudPieces - mean * mean)) / mean)
+    }
+
+    /** Nobody waits for the sentence that was kept for the next recognizer. */
+    @Synchronized
+    fun forget() {
+        waiting.clear()
+        talking = false
+        loud = 0
+    }
+
     /** [pcm] is 40 ms of 16 kHz sound, recorded after [at] was read from [epoch]. */
     @Synchronized
     fun hear(pcm: ByteArray, at: Long) {
@@ -278,7 +319,7 @@ internal class VoiceGate(
         }
         onLevel((level / 4000).toFloat().coerceIn(0f, 1f))
         // More sensitive than Ears: a wrong guess here costs one silent cycle, a missed voice costs a request.
-        val voice = level > (floor * 2).coerceIn(150.0, 1200.0)
+        val voice = level > threshold()
         recent += (level - recent) * 0.1
         if (!talking) floor += (level - floor) * (if (level < floor) 0.1 else 0.01)
         loud = if (voice) loud + 1 else 0
@@ -295,7 +336,7 @@ internal class VoiceGate(
         }
         quiet = if (voice) 0 else quiet + 1
         if (voice) voiceAt = now()
-        if (voice && feeding) { spoken += level; loudPieces++ }
+        if (voice && feeding) count(level)
         if (gap) {
             if (voice) more++
             if (more >= GOES_ON && talking) {
@@ -321,7 +362,9 @@ internal class VoiceGate(
         if (talking) voiced = true
         while (waiting.isNotEmpty() && to.offer(waiting.first())) {
             if (written == 0L) firstAt = time
-            written += waiting.removeFirst().size
+            handed.addLast(waiting.removeFirst())
+            written += handed.last().size
+            if (handed.size > WAITING) handed.removeFirst()
             movedAt = time
         }
         checkTaken(to)
@@ -369,6 +412,8 @@ internal class VoiceGate(
         const val MAY_GO_ON_MS = 2000L
         const val IGNORED_MS = 2000L
         const val STUCK_MS = 3000L
+        /** A sentence that ended longer ago is not tried again: nobody expects it any more. */
+        const val AGAIN_MS = 3000L
         /** Someone spoke this long after the words last changed, so words are still missing. */
         const val UNHEARD_MS = 600L
         private const val PIECE = 1280 // bytes

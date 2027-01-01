@@ -13,6 +13,8 @@ internal class OwnSound(private val ignoring: MutableSet<String>) {
 
     private val states = mutableMapOf<String, State>()
     private var wordless = 0
+    private var unread = 0
+    private var broken = 0
 
     fun usable(name: String) = name !in ignoring && states[name] != State.REFUSED
 
@@ -28,16 +30,23 @@ internal class OwnSound(private val ignoring: MutableSet<String>) {
     fun hung(name: String) { if (states[name] != State.WORKS) states[name] = State.REFUSED }
 
     /**
-     * A cycle on our sound is over, with an [error] or a result. True when the sound itself may be the problem:
+     * A cycle on our sound is over, with an [error] or a result. True when the sound itself is likely the problem:
      * then the same recognizer must be tried with its own microphone, and the error does not count against it.
+     * One error proves nothing, and the next cycle gets the same sentence again. Twice without reading any of our sound, or three
+     * times at all, does. Trouble with the network or the server never does.
      */
     fun ended(name: String, sound: VoiceGate.Ended, words: Boolean, error: Int?): Boolean {
         if (!usable(name) || states[name] == State.WORKS || error in LANGUAGE) return false
         if (error != null && error !in SILENCE) {
             if (error in PASSING) return false
+            broken++
+            if (sound.taken != true) unread++
+            if (unread < 2 && broken < 3) return false
             states[name] = State.REFUSED
             return true
         }
+        unread = 0
+        broken = 0
         when {
             sound.taken == null -> Unit
             !sound.taken -> ignores(name)
@@ -57,6 +66,7 @@ internal class OwnSound(private val ignoring: MutableSet<String>) {
         val LANGUAGE = setOf(SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED, SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE)
         /** Trouble that has nothing to do with where the sound comes from. */
         val PASSING = setOf(SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT,
-            SpeechRecognizer.ERROR_RECOGNIZER_BUSY, SpeechRecognizer.ERROR_TOO_MANY_REQUESTS)
+            SpeechRecognizer.ERROR_RECOGNIZER_BUSY, SpeechRecognizer.ERROR_TOO_MANY_REQUESTS,
+            SpeechRecognizer.ERROR_SERVER, SpeechRecognizer.ERROR_SERVER_DISCONNECTED)
     }
 }
