@@ -52,7 +52,7 @@ internal object QuickRequest {
 
     class Match private constructor(private val key: String, private val apps: AppNames, private val raw: String) {
         private val stem get() = key.trimEnd('.', '…').trimEnd()
-        val stop get() = stem in stops
+        val stop get() = stem in stops || PlainRequest.of(stem) in stops
         val unfinished: Boolean get() {
             val text = stem
             // Speech recognizers may omit punctuation even after an explicit correction cue.
@@ -63,7 +63,7 @@ internal object QuickRequest {
             return (key.endsWith("..") || key.endsWith('…')) && (text in repeats || acts(text))
         }
         private fun acts(text: String) = commandFor(text, apps) != null || ContactRequest.from(text) != null
-        val repeat get() = key in repeats
+        val repeat get() = key in repeats || PlainRequest.of(key) in repeats
         val command get() = commandFor(key, apps, raw)
         /** A person to call or a chat to open. The contacts are read later, for the final words only. */
         val contact get() = ContactRequest.from(key)
@@ -90,79 +90,78 @@ internal object QuickRequest {
     fun command(text: String, guide: Boolean, apps: AppNames = AppNames.NONE): String? =
         if (guide) null else Match.from(text, apps).command
 
-    private fun commandFor(key: String, apps: AppNames, raw: String = key): String? {
-        return when (key) {
-            "scroll up", "page up", "مرر لفوق", "مرر للاعلى", "مرر فوق", "اطلع فوق", "اطلع لفوق" -> "scroll up"
-            "scroll down", "page down", "مرر لتحت", "مرر للاسفل", "مرر تحت", "انزل تحت", "انزل لتحت" -> "scroll down"
-            "go home", "go to home screen", "go to the home screen", "home screen", "افتح الشاشة الرئيسية",
-            "ارجع للشاشة الرئيسية", "روح للشاشة الرئيسية", "الشاشة الرئيسية" -> "press home"
-            "back", "go back", "ارجع", "رجوع", "ارجع ورا", "ارجع لورا", "ارجع للخلف" -> "press back"
-            // A Settings page keeps its name even when an app has the same one.
-            else -> direct[polite(key)] ?: settings(key) ?: WayRequest.command(key, apps) ?: app(key, apps) ?: NumberRequest.command(polite(key))
-                ?: LinkRequest.command(key, apps, raw)
-        }
+    /** "شوي" only makes sense for these, and they move by one step anyway. */
+    private val steps = setOf("press volume_up", "press volume_down", "scroll up", "scroll down", "switch brightness up", "switch brightness down")
+    private val amount = Regex(" (?:شوي|شويه|شويتين|قليلا|كمان|a bit|a little|a little bit|a notch|some|more|a bit more|a little more)$")
+
+    private fun commandFor(said: String, apps: AppNames, raw: String = said): String? {
+        val key = PlainRequest.of(said)
+        val text = NumberRequest.fold(key)
+        // A Settings page keeps its name even when an app has the same one.
+        (direct(text) ?: settings(key) ?: WayRequest.command(key, apps) ?: app(key, apps) ?: NumberRequest.command(key))?.let { return it }
+        val less = text.replace(amount, "")
+        if (less != text) (direct(less) ?: WayRequest.command(less, apps))?.takeIf { it in steps }?.let { return it }
+        return LinkRequest.command(said, apps, raw)
     }
 
     internal fun polite(key: String) = key.removePrefix("please ").removePrefix("لو سمحت ")
 
-    /** Whole sentences only. A bare "next", "mute" or "التالي" can mean many things, so the model decides. */
-    private val direct: Map<String, String> = buildMap {
-        // Speech and keyboards mix these two endings.
-        fun on(command: String, words: String) = words.trimIndent().split("|", "\n").map { it.trim() }.filter { it.isNotEmpty() }
-            .forEach { put(it, command); put(it.replace('ة', 'ه').replace('ى', 'ي'), command) }
-        on("torch on", """turn on the flashlight|turn on flashlight|turn the flashlight on|flashlight on
-            turn on the torch|turn on torch|turn the torch on|torch on
-            شغل الكشاف|شغل لي الكشاف|شغل كشاف الجوال|افتح الكشاف|ولع الكشاف""")
-        on("torch off", """turn off the flashlight|turn off flashlight|turn the flashlight off|flashlight off
-            turn off the torch|turn off torch|turn the torch off|torch off
-            طف الكشاف|طفي الكشاف|اطفي الكشاف|اطفئ الكشاف|طف كشاف الجوال|سكر الكشاف|قفل الكشاف""")
-        on("press volume_up", """volume up|turn up the volume|turn the volume up|raise the volume|increase the volume
-            ارفع الصوت|ارفع صوت الجوال|علي الصوت|عل الصوت|زد الصوت|زيد الصوت""")
-        on("press volume_down", """volume down|turn down the volume|turn the volume down|lower the volume|decrease the volume
-            قصر الصوت|قصر صوت الجوال|نزل الصوت|خفض الصوت|اخفض الصوت|وطي الصوت""")
-        on("volume mute", "mute the volume|mute the sound|mute the media|اكتم الصوت|كتم الصوت|اكتم صوت الجوال")
-        on("volume unmute", "unmute the volume|unmute the sound|unmute the media|الغ كتم الصوت|الغي كتم الصوت|فك كتم الصوت")
-        on("media pause", """pause the music|pause music|pause the song|stop the music|stop the song
-            وقف الاغنية|وقف الاغاني|وقف الموسيقى|اوقف الاغنية|اوقف الاغاني|اوقف الموسيقى""")
-        on("media play", """play the music|play music|resume the music|resume music|resume the song
-            شغل الموسيقى|كمل الموسيقى|كمل الاغنية""")
-        on("media next", """next song|next track|play the next song|skip this song|skip the song
-            الاغنية التالية|الاغنية اللي بعدها|شغل الاغنية التالية|شغل الاغنية اللي بعدها""")
-        on("media previous", """previous song|previous track|play the previous song
-            الاغنية السابقة|الاغنية اللي قبلها|شغل الاغنية السابقة|شغل الاغنية اللي قبلها""")
-        on("press notifications", """open notifications|open the notifications|open my notifications|show notifications|show my notifications
-            افتح الاشعارات|افتح لي الاشعارات|نزل الاشعارات|ورني الاشعارات""")
-        on("press recents", """open recent apps|open the recent apps|show recent apps|show the recent apps
-            افتح التطبيقات الاخيرة|افتح التطبيقات المفتوحة|ورني التطبيقات المفتوحة""")
-    }
+    private const val LIGHT_AR = "(?:(?:ال)?(?:كشاف|فلاش)(?: الجوال| جوالي)?|لمبه (?:الجوال|جوالي))"
+    private const val LIGHT_EN = "(?:the |my )?(?:(?:phone )?flash ?light|torch)"
+    private const val SOUND_AR = "(?:الصوت|صوت (?:الجوال|جوالي|الوسايط))"
+    private const val SOUND_EN = "(?:the |my )?(?:(?:media|phone) )?volume"
+    private const val CLOSE_AR = "(?:طف|اقفل|سكر|اغلق|وقف)"
+    private const val NEXT_AR = "(?:التاليه|الجايه|اللي بعد(?:ها)?)"
+    private const val LAST_AR = "(?:السابقه|اللي قبل(?:ها)?|اللي فاتت)"
+    private const val TRACK = "(?:song|track)"
+
+    /**
+     * Whole sentences only, in the spelling of [NumberRequest.fold] and after [PlainRequest]. A bare "next", "mute" or "التالي" can mean
+     * many things, so the model decides. So does "it": it may be something on the screen.
+     */
+    private val direct = listOf(
+        "torch on" to "(?:شغل|فعل|افتح|ولع|نور) $LIGHT_AR|(?:turn|switch) on $LIGHT_EN|(?:(?:turn|switch) )?$LIGHT_EN on",
+        "torch off" to "$CLOSE_AR $LIGHT_AR|(?:turn|switch) off $LIGHT_EN|(?:(?:turn|switch) )?$LIGHT_EN off",
+        "press volume_up" to "(?:ارفع|عل|زد) $SOUND_AR|(?:turn up|raise|increase) $SOUND_EN|(?:turn )?$SOUND_EN up",
+        "press volume_down" to "(?:قصر|نزل|اخفض|وطي|خفف|قلل|هدي) $SOUND_AR|(?:turn down|lower|decrease|reduce) $SOUND_EN|(?:turn )?$SOUND_EN down",
+        "volume mute" to "اكتم $SOUND_AR|mute (?:the |my )?(?:volume|sound|media)",
+        "volume unmute" to "(?:الغ|فك|شيل) (?:كتم الصوت|الكتم)|unmute (?:the |my )?(?:volume|sound|media)",
+        "media pause" to "$CLOSE_AR (?:الاغنيه|الاغاني|الموسيقي)|(?:pause|stop) (?:the )?(?:music|song)",
+        "media play" to "(?:شغل|كمل) الموسيقي|كمل (?:الاغنيه|الاغاني)|(?:play|resume|continue) (?:the )?music|(?:resume|continue) the song",
+        "media next" to "(?:(?:شغل|عط|عطني|حط) ا|(?:روح|انتقل) ل|ا)لاغنيه $NEXT_AR|(?:(?:play|skip to|go to) )?(?:the )?next $TRACK|skip (?:this|the) $TRACK",
+        "media previous" to "(?:(?:شغل|عط|عطني|حط|رجع) ا|(?:ارجع|روح) ل|ا)لاغنيه $LAST_AR|(?:(?:play|go back to|go to) )?(?:the )?previous $TRACK",
+        "press notifications" to "(?:افتح|نزل|ورني|اعرض) الاشعارات|(?:open|show|show me) (?:the |my )?notifications",
+        "press recents" to "(?:افتح|ورني|اعرض) التطبيقات (?:الاخيره|المفتوحه)|(?:open|show|show me) (?:the |my )?recent apps",
+        "scroll up" to "scroll up|page up|(?:مرر|اطلع|ارفع)(?: (?:الشاشه|الصفحه))? (?:ل?فوق|ل?لاعلي)",
+        "scroll down" to "scroll down|page down|(?:مرر|انزل|نزل)(?: (?:الشاشه|الصفحه))? (?:ل?تحت|ل?لاسفل)",
+        "press home" to "go home|(?:(?:go|take me) to )?(?:the )?home screen|(?:(?:افتح|رجعني|ودني) ا|(?:ارجع|روح|رجعني|ودني) ل|ا)لشاشه الرييسيه",
+        "press back" to "(?:go )?back|(?:ارجع|رجعني)(?: (?:ل?ورا|للخلف|للصفحه (?:السابقه|اللي قبل(?:ها)?)))?|رجوع",
+    ).map { (command, words) -> command to Regex(words) }
+    private fun direct(text: String) = direct.firstOrNull { (_, words) -> words.matches(text) }?.first
+
+    private val opens = Regex("^(?:open(?: up)?|launch|افتح|ادخل(?: على)?) (.+)$")
+    /** These can also mean a place, a song or a tab, so only names that are surely an app count. */
+    private val starts = Regex("^(?:start|run|go to|شغل|(?:روح|ودني)(?: على| الى)?) (.+)$")
+    private val shows = Regex("^(?:show(?: me)?|ورني|اعرض|ابي|ابغي|ابغى) (.+)$")
+    private val article = Regex("^(?:the|my) ")
+    private val program = Regex("^(?:تطبيق|برنامج) | app$")
 
     /** The whole rest of the sentence must be one app's name. "افتح واتساب وارسل" is a task for the model. */
     private fun app(key: String, apps: AppNames): String? {
-        val request = polite(key)
-        val page = openPage(key)
-        val names = when {
-            page != null -> listOfNotNull(
-                page, page.removePrefix("تطبيق "),
-                page.takeIf { it.endsWith(" app") }?.removeSuffix(" app")?.removePrefix("the "),
-            )
-            request.startsWith("شغل تطبيق ") -> listOf(request.removePrefix("شغل تطبيق "))
-            else -> return null
+        val open = opens.find(key)?.groupValues?.get(1)
+        val name = open ?: starts.find(key)?.groupValues?.get(1) ?: return null
+        val sure = open != null || program.containsMatchIn(name)
+        val names = listOf(name, name.replace(program, ""), name.replace(article, ""), name.replace(article, "").replace(program, "")).flatMap {
+            // "ودني لليوتيوب". Speech recognizers also write "تفتح لي اليوتيوب" as "تفتح لليوتيوب".
+            if (it.startsWith("لل")) listOf(it, "ال" + it.drop(2)).filter { to -> open == null || to == it || apps.known(to) != null } else listOf(it)
         }
         // The package is exact. A label could match another app if this one was removed meanwhile.
-        return names.distinct().mapNotNull(apps::find).distinct().singleOrNull()?.let { "open \"$it\"" }
+        return names.distinct().mapNotNull { if (sure) apps.find(it) else apps.known(it) }.distinct().singleOrNull()?.let { "open \"$it\"" }
     }
 
     // Accept only a complete open request followed by a known system page.
     // Never strip qualifiers from other commands or run a prefix of a longer task.
-    private fun openPage(key: String): String? {
-        val request = polite(key)
-        return when {
-            request.startsWith("open ") -> request.removePrefix("open ").removeSuffix(" please")
-            request.startsWith("افتح ") -> request.removePrefix("افتح ").removePrefix("لي ")
-            request.startsWith("افتحلي ") -> request.removePrefix("افتحلي ")
-            else -> return null
-        }
-    }
+    private fun openPage(key: String): String? = (opens.find(key) ?: shows.find(key) ?: Regex("^go to (.+)$").find(key))?.groupValues?.get(1)
 
     private fun settings(key: String): String? {
         val page = openPage(key) ?: return null
@@ -172,44 +171,40 @@ internal object QuickRequest {
         val cue = replacement.find(page) ?: return null
         val original = settingFor(page.take(cue.range.first)) ?: return null
         val tail = page.substring(cue.range.last + 1)
-        val revised = settingFor(openPage(tail) ?: tail) ?: return null
+        val revised = settingFor(openPage(PlainRequest.of(tail)) ?: tail) ?: return null
         if (original == "settings home" || revised == "settings home" || original == revised) return null
         return revised
     }
 
-    private fun settingFor(page: String): String? {
-        return when (page) {
-            "settings", "الاعدادات", "اعدادات الجوال" -> "settings home"
-            "about phone", "about phone settings", "حول الهاتف", "اعدادات حول الهاتف" -> "settings about"
-            "apps settings", "installed apps settings", "اعدادات التطبيقات" -> "settings apps"
-            "language settings", "system language settings", "اعدادات اللغة", "اعدادات لغة النظام" -> "settings language"
-            "bluetooth settings", "اعدادات bluetooth", "اعدادات البلوتوث", "اعدادات بلوتوث" -> "settings bluetooth"
-            "display settings", "اعدادات الشاشة" -> "settings display"
-            "battery settings", "اعدادات البطارية" -> "settings battery"
-            "battery saver settings", "اعدادات توفير الطاقة", "اعدادات توفير البطارية" -> "settings battery_saver"
-            "notification settings", "notifications settings", "اعدادات الاشعارات", "اعدادات اشعارات" -> "settings notifications"
-            "sound settings", "اعدادات الصوت" -> "settings sound"
-            "wifi settings", "wi‑fi settings", "wi-fi settings", "wi fi settings",
-            "اعدادات wifi", "اعدادات wi-fi", "اعدادات wi‑fi", "اعدادات wi fi",
-            "اعدادات الواي فاي", "اعدادات الوايفاي", "اعدادات واي فاي", "اعدادات وايفاي" -> "settings wifi"
-            "accessibility settings", "اعدادات امكانية الوصول" -> "settings accessibility"
-            "storage settings", "phone storage settings", "اعدادات التخزين", "اعدادات مساحة التخزين" -> "settings storage"
-            "date and time settings", "date & time settings", "اعدادات التاريخ والوقت", "اعدادات الوقت والتاريخ" ->
-                "settings date_time"
-            "location settings", "اعدادات الموقع", "اعدادات الموقع الجغرافي" -> "settings location"
-            "default apps settings", "default app settings", "اعدادات التطبيقات الافتراضية" -> "settings default_apps"
-            "network settings", "network & internet settings", "network and internet settings",
-            "اعدادات الشبكة", "اعدادات الشبكة والانترنت" -> "settings network"
-            "on-screen keyboard settings", "on‑screen keyboard settings",
-            "onscreen keyboard settings", "on screen keyboard settings",
-            "اعدادات لوحة المفاتيح على الشاشة", "اعدادات لوحة المفاتيح الظاهرية" -> "settings keyboard"
-            "alarms", "my alarms", "the alarms", "المنبهات", "المنبه" -> "settings alarms"
-            "timers", "my timers", "the timers", "المؤقتات", "المؤقت", "الموقتات", "الموقت" -> "settings timers"
-            "data usage", "data usage settings", "mobile data usage", "استخدام البيانات", "استهلاك البيانات", "استهلاك النت",
-            "اعدادات استخدام البيانات" -> "settings data_usage"
-            "vpn settings", "اعدادات vpn", "اعدادات في بي ان" -> "settings vpn"
-            "cast settings", "screen cast settings", "اعدادات البث", "اعدادات بث الشاشة", "اعدادات ارسال الشاشة" -> "settings cast"
-            else -> null
-        }
+    private val pages: Map<String, String> = buildMap {
+        fun page(name: String, words: String) = words.split('|').forEach { put(NumberRequest.fold(it), "settings $name") }
+        page("home", "settings|الاعدادات|اعدادات الجوال")
+        page("about", "about phone|about phone settings|حول الهاتف|اعدادات حول الهاتف")
+        page("apps", "apps settings|installed apps settings|اعدادات التطبيقات")
+        page("language", "language settings|system language settings|اعدادات اللغة|اعدادات لغة النظام")
+        page("bluetooth", "bluetooth settings|اعدادات bluetooth|اعدادات البلوتوث|اعدادات بلوتوث")
+        page("display", "display settings|اعدادات الشاشة")
+        page("battery", "battery settings|اعدادات البطارية")
+        page("battery_saver", "battery saver settings|اعدادات توفير الطاقة|اعدادات توفير البطارية")
+        page("notifications", "notification settings|notifications settings|اعدادات الاشعارات|اعدادات اشعارات")
+        page("sound", "sound settings|اعدادات الصوت")
+        page("wifi", "wifi settings|wi‑fi settings|wi-fi settings|wi fi settings|اعدادات wifi|اعدادات wi-fi|اعدادات wi‑fi|اعدادات wi fi|اعدادات الواي فاي|اعدادات الوايفاي|اعدادات واي فاي|اعدادات وايفاي")
+        page("accessibility", "accessibility settings|اعدادات امكانية الوصول")
+        page("storage", "storage settings|phone storage settings|اعدادات التخزين|اعدادات مساحة التخزين")
+        page("date_time", "date and time settings|date & time settings|اعدادات التاريخ والوقت|اعدادات الوقت والتاريخ")
+        page("location", "location settings|اعدادات الموقع|اعدادات الموقع الجغرافي")
+        page("default_apps", "default apps settings|default app settings|اعدادات التطبيقات الافتراضية")
+        page("network", "network settings|network & internet settings|network and internet settings|اعدادات الشبكة|اعدادات الشبكة والانترنت")
+        page("keyboard", "on-screen keyboard settings|on‑screen keyboard settings|onscreen keyboard settings|on screen keyboard settings|اعدادات لوحة المفاتيح على الشاشة|اعدادات لوحة المفاتيح الظاهرية")
+        page("alarms", "alarms|my alarms|the alarms|المنبهات|المنبه")
+        page("timers", "timers|my timers|the timers|المؤقتات|المؤقت|الموقتات|الموقت")
+        page("data_usage", "data usage|data usage settings|mobile data usage|استخدام البيانات|استهلاك البيانات|استهلاك النت|اعدادات استخدام البيانات")
+        page("vpn", "vpn settings|اعدادات vpn|اعدادات في بي ان")
+        page("cast", "cast settings|screen cast settings|اعدادات البث|اعدادات بث الشاشة|اعدادات ارسال الشاشة")
     }
+
+    /** The notification settings of the phone can become those of one app, and some page names begin with another one. */
+    internal fun longerPage(page: String) = pages[page].let { it != null && (it == "settings notifications" || pages.any { (other, line) -> line != it && other.startsWith("$page ") }) }
+
+    private fun settingFor(page: String): String? = NumberRequest.fold(page).let { pages[it] ?: pages[it.replace(article, "")] }
 }

@@ -120,7 +120,7 @@ class QuickRequestTest {
             "افتح Wi-Fi", "افتح Bluetooth", "افتح About me", "افتح لي إعدادات Wi-Fi؟",
             "افتح إعدادات Bluetooth وشغله", "لا تفتح Display settings",
             "Please open settings for Maps", "Open إعدادات الشاشة and change brightness",
-            "افتح لي إعدادات WiFi لا أقصد Bluetooth", "Please go home", "Please open settings?",
+            "افتح لي إعدادات WiFi لا أقصد Bluetooth", "Please open settings?",
         ).forEach { assertNull(it, QuickRequest.command(it, false)) }
     }
 

@@ -30,12 +30,14 @@ internal object WayRequest {
 
     /** "افتح الواي فاي" can mean its page or its switch, so it is not here. */
     private const val ON_AR = "شغلي?|فعلي?"
-    private const val OFF_AR = "طفي?|اطفي|اقفلي?|قفلي?|سكري?|اغلقي?|اوقفي?|وقفي?|عطلي?|الغي?"
+    private const val OFF_AR = "طفي?|اطفي|شيل|افصل|اقفلي?|قفلي?|سكري?|اغلقي?|اوقفي?|وقفي?|عطلي?|الغي?"
     private val arabic = Regex("(?:($ON_AR)|$OFF_AR)(?: لي)? (?:ال )?(.+)")
     private val english = listOf(
         Regex("(?:turn|switch) (on|off) (?:the |my )?(.+)"), Regex("(enable|disable|activate|deactivate) (?:the |my )?(.+)"),
-        Regex("(?:(?:turn|switch) )?(?:the |my )?(.+) (on|off)"),
+        Regex("(?:(?:turn|switch) )?(?:the |my )?(.+) (on|off)"), Regex("(kill) (?:the |my )?(.+)"),
     )
+    /** "حط الجوال على وضع الطيران": only what is a state of the whole phone. */
+    private val states = setOf(Way.AIRPLANE, Way.DND, Way.DARK_MODE, Way.BATTERY_SAVER)
     private val starts = setOf("on", "enable", "activate")
 
     // Here the spelling stays as it was said, for the name of the app.
@@ -55,17 +57,17 @@ internal object WayRequest {
         "app_language" to "(?:لغ[ةه] $PROGRAM|app language (?:for|of) (?:the )?)(.+)",
         "app_language" to "(?:the )?(.+?) app language",
     ).map { (page, pattern) -> page to Regex(pattern) }
-    private val polite = Regex("[,،]? (?:please|لو سمحت|من فضلك)$")
 
     private const val PUT_AR = "(?:حطي?|خلي?|حولي?|اجعل|ضع)"
     private const val PHONE_AR = "(?:ال)?(?:جوال|جوالي|هاتف|هاتفي|تلفون|تليفون)"
     private const val PUT_EN = "(?:put|set|switch|turn|change|make) (?:(?:my|the) )?(?:phone|ringer)(?: (?:on|to|in|into))?"
-    private fun mode(ar: String, en: String) = Regex("(?:ال|وضع (?:ال)?)?$ar|$PUT_AR (?:$PHONE_AR|ه)(?: علي)? (?:ال)?(?:وضع (?:ال)?)?$ar|حطه(?: علي)? (?:ال)?$ar|" +
+    private val into = Regex("$PUT_AR $PHONE_AR (?:(?:علي|في) )?(.+)|(?:put|set|switch|turn) (?:my|the) phone (?:in|on|to|into) (.+)|switch to (.+)")
+    private fun mode(ar: String, en: String) = Regex("(?:ال|وضع (?:ال)?)?$ar|$PUT_AR (?:$PHONE_AR|ه)(?: علي)? (?:ال)?(?:وضع (?:ال)?)?$ar|(?:حط|خل|حول)ي?ه(?: علي)? (?:ال)?$ar|" +
         "(?:شغلي?|فعلي?) (?:ال)?(?:وضع (?:ال)?)?$ar|(?:الوضع|وضع) (?:ال)?$ar|$en(?: mode)?|$PUT_EN $en(?: mode)?|(?:turn|switch) on (?:the )?$en(?: mode)?")
-    private val silent = mode("صامت", "silent")
+    private val silent = mode("(?:صامت|سايلنت|سايلانت)", "silent")
     private val vibrate = mode("هزاز", "vibrat(?:e|ion)")
-    private val rings = Regex("رجعي? (?:ال)?صوت(?: $PHONE_AR)?|(?:$OFF_AR|شيلي?) (?:ال)?(?:وضع (?:ال)?)?(?:صامت|هزاز)|" +
-        "(?:شيلي?|طلعي?) $PHONE_AR من (?:ال)?(?:وضع (?:ال)?)?(?:صامت|هزاز)|$PUT_AR $PHONE_AR(?: علي)? (?:ال)?(?:وضع (?:ال)?)?(?:رنين|عام)|" +
+    private val rings = Regex("(?:رجع|ارجع) (?:ال)?صوت(?: $PHONE_AR)?|(?:$OFF_AR|شيلي?) (?:ال)?(?:وضع (?:ال)?)?(?:صامت|سايلنت|هزاز)|" +
+        "(?:شيلي?|طلعي?|اطلع) $PHONE_AR من (?:ال)?(?:وضع (?:ال)?)?(?:صامت|سايلنت|هزاز)|$PUT_AR $PHONE_AR(?: علي)? (?:ال)?(?:وضع (?:ال)?)?(?:رنين|عام)|" +
         "(?:turn|switch) off (?:the )?(?:silent|vibrate)(?: mode)?|(?:turn|switch) (?:silent|vibrate)(?: mode)? off|" +
         "$PUT_EN (?:ring|normal|loud)(?: mode)?|unsilence (?:my|the) phone|take (?:my|the) phone off (?:silent|vibrate)")
 
@@ -76,24 +78,27 @@ internal object WayRequest {
     private val dimmer = Regex("(?:نزلي?|قصري?|خففي?|خفضي?|اخفضي?|قللي?|وطي|وط) $SCREEN_AR(?: شوي)?|$SCREEN_EN down|(?:turn down|decrease|lower|reduce) $SCREEN_EN|" +
         "turn $SCREEN_EN down|dim (?:the |my )?screen|make (?:the |my )?screen dimmer")
     private val exactly = listOf(
-        Regex("(?:(?:حطي?|خلي?|اضبطي?|ارفعي?|نزلي?|قصري?|اجعل|ضع) )?$SCREEN_AR (?:(?:علي|الي|عند|ع|ل) )?(.+)"),
-        Regex("(?:(?:set|turn|put|change|raise|lower) )?$SCREEN_EN (?:(?:up |down )?(?:to|at) )?(.+)"),
+        // "ارفع السطوع عشرين بالميه" may mean by so much.
+        Regex("(?:(?:حطي?|خلي?|اضبطي?|اجعل|ضع|ابي|ابغي) )?$SCREEN_AR (?:(?:علي|الي|عند|ع|ل) )?(.+)"),
+        Regex("(?:ارفع|عل|زد|نزل|قصر|خفف|اخفض|قلل) $SCREEN_AR (?:(?:علي|الي|ل) (?=.)|(?=كامل|للاخر|عالاخر|للنص))(.+)"),
+        Regex("(?:(?:set|turn|put|change) )?$SCREEN_EN (?:(?:up |down )?(?:to|at) )?(.+)"), Regex("(?:raise|lower|increase|decrease|reduce) $SCREEN_EN to (.+)"),
         Regex("()(?:full|max|maximum) brightness"),
     )
 
-    /** [key] is already normalized by [QuickRequest]. */
+    /** [key] is already normalized by [QuickRequest] and plain, see [PlainRequest]. */
     fun command(key: String, apps: AppNames): String? {
         if (key.length > 96) return null
-        val text = NumberRequest.fold(QuickRequest.polite(key))
+        val text = NumberRequest.fold(key)
         ringer(text)?.let { return "switch ${Ways.RINGER} $it" }
         brightness(text)?.let { return "switch ${Ways.BRIGHTNESS} $it" }
         if (text.matches(Regex("(?:$ON_AR) (?:$LIGHT)|(?:turn|switch) on (?:$LIGHT)|(?:$LIGHT) on"))) return "switch ${Way.DARK_MODE.key} off"
         plain(text)?.let { (way, on) -> return "switch ${way.key} ${if (on) "on" else "off"}" }
-        return ofApp(QuickRequest.polite(key).replace(polite, ""), apps)
+        return ofApp(key, apps)
     }
 
     private fun plain(text: String): Pair<Way, Boolean>? {
         fun way(name: String) = names.find { it.second.matches(name) }?.first
+        into.matchEntire(text)?.let { found -> found.groupValues.drop(1).firstOrNull { it.isNotEmpty() }?.let(::way)?.takeIf { it in states }?.let { return it to true } }
         arabic.matchEntire(text)?.let { found ->
             val on = found.groupValues[1].isNotEmpty()
             val name = found.groupValues[2]

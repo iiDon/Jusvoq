@@ -29,14 +29,14 @@ internal enum class PhoneQuestion {
             TIME to "(?:الحين )?$WHAT_AR (?:صارت )?(?:الساعه|الوقت)$NOW_AR|الساعه كم$NOW_AR|" +
                 "what time is it$NOW|$WHAT the (?:current )?time$NOW|(?:(?:can|could) you )?tell me (?:the time|what time it is)$NOW",
             DATE to "(?:وش|ايش|شو|ما|ما هو|ماهو) اليوم|اليوم (?:وش|ايش|اي يوم)|(?:اي|وش|ايش) يوم اليوم|" +
-                "$WHAT_AR (?:التاريخ|تاريخ اليوم|التاريخ اليوم)(?: (?:ال|بال)ميلادي)?|اليوم (?:كم|وش) التاريخ|التاريخ كم|" +
+                "$WHAT_AR (?:التاريخ|تاريخ اليوم|التاريخ اليوم)(?: (?:ال|بال)ميلادي)?|اليوم (?:كم|وش) التاريخ|التاريخ كم|اليوم كم(?: (?:في |ب)الشهر)?|كم اليوم(?: في| ب)الشهر|" +
                 "what (?:day|date) is (?:it|today|it today)|what day of the week is it(?: today)?|" +
                 "$WHAT (?:the|todays) date(?: today)?|(?:(?:can|could) you )?tell me (?:the|todays) date|todays date",
             HIJRI to "$WHAT_AR (?:التاريخ|تاريخ اليوم|التاريخ اليوم|اليوم) $HIJRI_AR(?: اليوم)?|(?:اليوم )?كم $HIJRI_AR(?: اليوم)?|" +
                 "$WHAT (?:the|todays) (?:hijri|islamic) date(?: today)?|(?:todays )?hijri date(?: today)?|" +
                 "$WHAT (?:the|todays) date(?: today)? in (?:the )?(?:hijri|islamic)(?: calendar)?",
-            BATTERY to "كم (?:(?:صارت|وصلت|نسبه|مستوي) )?(?:البطاريه|بطاريه $PHONE_AR|بطاريتي)$NOW_AR|البطاريه كم$NOW_AR|" +
-                "كم (?:باقي|بقي)(?: من| في)? (?:ال)?بطاريه(?: $PHONE_AR)?$NOW_AR|كم (?:نسبه )?شحن (?:$PHONE_AR|البطاريه)$NOW_AR|" +
+            BATTERY to "كم (?:(?:صارت|وصلت|نسبه|مستوي) )?(?:البطاريه|بطاريه $PHONE_AR|بطاريتي)$NOW_AR|البطاريه كم(?: صارت)?$NOW_AR|" +
+                "كم (?:باقي|بقي)(?: من| في)? (?:ال)?بطاريه(?: $PHONE_AR)?$NOW_AR|كم (?:نسبه )?شحن (?:$PHONE_AR|البطاريه)$NOW_AR|كم (?:باقي|بقي|عندي|باقي عندي)(?: من)? (?:ال)?(?:شحن|بطاريه)|كم (?:نسبه )?الشحن|الشحن كم|كم (?:البطاريه|الشحن) عندي|" +
                 "$WHAT (?:my|the) (?:phones? )?battery(?: level| percentage| at)?$NOW|battery (?:level|percentage)|" +
                 "how much battery (?:do i have(?: left)?|is left|left|is there)$NOW",
             CHARGING to "هل (?:$PHONE_AR|البطاريه) (?:قاعد |قاعده )?(?:يشحن|تشحن)$NOW_AR|هل يشحن $PHONE_AR$NOW_AR|" +
@@ -47,7 +47,7 @@ internal enum class PhoneQuestion {
         // "الجوال يشحن" can also be a remark, so without "هل" it needs its question mark.
         private val marked = Regex("$PHONE_AR (?:قاعد )?يشحن$NOW_AR|يشحن $PHONE_AR$NOW_AR")
 
-        private val opening = Regex("^(?:قول لي|قولي|قل لي) ")
+        private val opening = Regex("^(?:قل لي|قول لي|قولي|قل|(?:ابي|ابغي|ودي) اعرف|خبرني|علمني|i want to know) ")
         private val end = charArrayOf('?', '؟', '!', ' ')
         private val pause = Regex("(?:\\.\\.+|…)[.…?؟! ]*$")
 
@@ -56,7 +56,7 @@ internal enum class PhoneQuestion {
             if (key.length > 96) return null
             val bare = key.trimEnd(*end)
             val asked = key.substring(bare.length).any { it == '?' || it == '؟' }
-            val text = NumberRequest.fold(QuickRequest.polite(bare).replace("'", "").replace("’", "")).trimEnd(*end).replace(opening, "")
+            val text = NumberRequest.fold(PlainRequest.of(bare, free = true).replace("'", "").replace("’", "")).trimEnd(*end).replace(opening, "")
             return patterns.firstOrNull { (_, pattern) -> pattern.matches(text) }?.first
                 ?: CHARGING.takeIf { asked && marked.matches(text) }
         }

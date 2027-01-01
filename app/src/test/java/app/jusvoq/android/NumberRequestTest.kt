@@ -98,14 +98,22 @@ class NumberRequestTest {
             "حط مؤقت 5 دقايق بعدين", "حط مؤقت 5 دقايق بعد الصلاة", "set a timer for 5 minutes and", "مؤقتين 5 دقايق", "set two five minute timers",
             // questions, negations, other timer requests
             "حط مؤقت 5 دقايق؟", "set a timer for 5 minutes?", "لا تحط مؤقت 5 دقايق", "don't set a timer for 5 minutes", "ليش مؤقت 5 دقايق",
-            "how do I set a timer for 5 minutes", "can you set a timer for 5 minutes", "وقف مؤقت 5 دقايق", "cancel the 5 minute timer",
+            "how do I set a timer for 5 minutes", "وقف مؤقت 5 دقايق", "cancel the 5 minute timer",
             "start the 5 minute timer", "المؤقت 5 دقايق", "add 5 minutes to the timer", "ذكرني بعد 5 دقايق", "5 دقايق", "5 minutes",
         )
     }
 
+    @Test fun alarmsBeforeTheFullHour() {
+        runs("alarm 07:45", "صحني ثمان الا ربع الصبح", "حط منبه الساعة ثمان إلا ربع الصبح")
+        runs("alarm 19:45", "نبهني الساعة ثمان الا ربع الليل")
+        runs("alarm 06:50", "صحني سبع الا عشر دقايق الصبح")
+        runs("alarm 23:45", "حط منبه اثنعش الا ربع الليل")
+        model("صحني ثمان الا ربع", "صحني ثمان الا الصبح", "حط منبه 7:75 الصبح")
+    }
+
     @Test fun alarmsAndClockTimesStayWithTheModel() = model(
         "حط منبه الساعة 7", "المنبه الساعة 7", "صحني الساعة 7", "حط مؤقت الساعة 7", "مؤقت الساعة سبع", "set an alarm for 7", "wake me up at 7",
-        "set an alarm for 7 am", "set a timer for 7 o'clock", "set a timer for 7 pm", "set a timer until 7", "set an alarm for 10 minutes",
+        "set a timer for 7 o'clock", "set a timer for 7 pm", "set a timer until 7", "set an alarm for 10 minutes",
     )
 
     @Test fun exactVolume() {
@@ -187,8 +195,8 @@ class NumberRequestTest {
         assertEquals("I gave the clock app a timer for 5 minutes.", LocalReply.done("timer 300", receipt, english = true))
         assertEquals("أرسلت لتطبيق الساعة مؤقت 5 دقايق.", LocalReply.done("timer 300", receipt, english = false))
         val refused = "timer 300: ${PhoneControl.CLOCK_REFUSED}"
-        assertEquals("The clock app didn't take the timer. Set it there by hand.", LocalReply.failed("timer 300", refused, english = true))
-        assertEquals("تطبيق الساعة ما قبل المؤقت. حطه من التطبيق نفسه.", LocalReply.failed("timer 300", refused, english = false))
+        assertEquals("The clock app didn't take it. Set it there by hand.", LocalReply.failed("timer 300", refused, english = true))
+        assertEquals("تطبيق الساعة ما قبل الطلب. حطه من التطبيق نفسه.", LocalReply.failed("timer 300", refused, english = false))
         // The phone has few volume steps, so the real level can differ from the wanted one.
         assertEquals("الصوت 53%.", LocalReply.done("volume 50", "media volume is 53%", english = false))
     }

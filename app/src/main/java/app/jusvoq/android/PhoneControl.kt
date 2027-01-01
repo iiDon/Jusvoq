@@ -873,7 +873,7 @@ class PhoneControl : AccessibilityService() {
         pulse()
         try { startActivity(intent) } catch (_: Exception) { throw ActionFailed(CLOCK_REFUSED) }
         settle(baseline = baseline)
-        return if (alarm) "gave the clock app an alarm for %02d:%02d".format(java.util.Locale.ROOT, c.ms / 60, c.ms % 60) else LocalReply.timerReceipt(c.ms)
+        return if (alarm) LocalReply.alarmReceipt(c.ms) else LocalReply.timerReceipt(c.ms)
     }
 
     private suspend fun openUrl(url: String): String {
