@@ -1,6 +1,6 @@
 package app.jusvoq.android
 
-import kotlin.math.sqrt
+import kotlin.math.pow
 
 /**
  * Notices that the session hears a room and not its user. The model answers `[silent]` to speech that is not for it, but only after the
@@ -44,7 +44,8 @@ internal class RoomTalk(private val now: () -> Long) {
         if (loud == null || mine.size < 2 || others.size < 3) return false
         val user = mine.sorted()[mine.size * 3 / 4] // a few of them were the room, answered by mistake
         val room = others.sorted()[others.size / 2]
-        return user >= room * DIFFER && loud >= sqrt(user * room)
+        // A little below the middle: words of the television in the same sentence make it softer.
+        return user >= room * DIFFER && loud >= room * (user / room).pow(0.4)
     }
 
     /** The model said nothing and did nothing. True when the session begins to wait and the user should know. */

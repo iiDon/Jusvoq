@@ -252,9 +252,9 @@ A tap on the island, the microphone button or a real answer ends the wait. Nothi
 
 | Scene | Requests a minute | Wrong answers or actions in 20 min | The user must repeat or tap: room a third as loud | room as loud as the user |
 | --- | ---: | ---: | ---: | ---: |
-| TV, nobody asks | 19.3 → 0.9 | 17.3 → 1.2 | – | – |
-| TV and the user | 20.1 → 5.4 | 16.8 → 5.2 | 17 % | 89 % |
-| Family and the user | 7.7 → 3.8 | 5.9 → 3.3 | 9 % | 39 % |
+| TV, nobody asks | 19.3 → 1.0 | 17.3 → 1.2 | – | – |
+| TV and the user | 20.1 → 5.8 | 16.8 → 5.6 | 13 % | 87 % |
+| Family and the user | 7.7 → 3.9 | 5.9 → 3.5 | 7 % | 38 % |
 | The user alone, with pauses | 1.1 → 1.1 | 0 | 0 % | 0 % |
 | The user, who also talks to somebody | 3.5 → 3.1 | 1.5 → 1.5 | 0.1 % | 0.5 % |
 
