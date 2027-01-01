@@ -27,7 +27,7 @@ class RowHeadingsTest {
     }
 
     @Test fun aSignThatIsReadAloudIsAHeadingToo() {
-        val list = headings("H · Hana", "M · Mum", "Ellipsis: … · أحمد علي", "إبراهيم", "ب · بدر سالم")
+        val list = headings("H · Hana", "Ida", "M · Mum", "Ellipsis: … · أحمد علي", "إبراهيم", "ب · بدر سالم")
         assertEquals(listOf("أحمد علي"), list.titles("Ellipsis: … · أحمد علي"))
         assertEquals("a sentence is none", listOf("Song: one"), list.titles("Song: one · Mia"))
     }
