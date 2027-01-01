@@ -371,18 +371,30 @@ class Phone:
             results[-1]["screen"] = self.screen()
         return results
 
-    def finishes(self, calls, results, before, step):
-        """True when the app ends the turn itself: one command that the model called the last one, and a verified result."""
-        if len(calls) != 1 or calls[0][2].get("finishes") is not True or not results[0]["ok"]:
+    def finishes(self, calls, results, before, step, acted=0):
+        """True when the app ends the turn itself: the model called this reply the last one, and every command in it is verified.
+        [acted]: how many replies before it did something."""
+        if any(name not in ("act", "settings") for _, name, _ in calls) or not all(r["ok"] for r in results):
+            return False
+        if calls[-1][2].get("finishes") is not True:
             return False
         if self.case.expected == "permission" and self.page == self.case.path[-1]:
             return False  # the app sees the system's permission window there, not the app that was opened
-        if step < CONTRACT["parts"].get(self.case.request, 1) or re.search("[?؟]", self.case.request):
+        commands = [c for call in calls for c in self._commands(*call[1:])]
+        if not commands or len(commands) != sum(len(r["done"]) for r in results):
             return False
-        commands = self._commands(*calls[0][1:])
-        if len(commands) != 1 or len(results[0]["done"]) != 1:
+        steps = step if len(commands) == 1 else acted + sum(c.verb != "wait" for c in commands)
+        if steps < CONTRACT["parts"].get(self.case.request, 1) or re.search("[?؟]", self.case.request):
             return False
-        c, after = commands[0], results[0]["screen"]
+        verbs = [c.verb for c in commands]
+        # A Settings page is only proved when nothing before it can have opened a page.
+        if "settings" in verbs[:-1] or verbs[-1] == "settings" and any(v not in ("torch", "volume", "wait") for v in verbs[:-1]):
+            return False
+        proofs = [self._proved(c, before, results[-1]["screen"]) for c in commands if c.verb != "wait"]
+        return bool(proofs) and all(proofs)
+
+    @staticmethod
+    def _proved(c, before, after):
         if c.verb == "click" and c.target[0] == "#":
             def state(screen):
                 return re.search(rf'^{c.target} switch "([^"]+)" (on|off)\b', screen, re.M)

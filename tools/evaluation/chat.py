@@ -209,7 +209,7 @@ class Trial:
 def play(case, model, ask, now=time.monotonic):
     trial = Trial(case)
     talk = Conversation(model, case.request, trial.phone.screen())
-    start, first = now(), None
+    start, first, acted = now(), None, 0
     try:
         for step in range(1, CAP + 1):
             items = ask(talk.body)
@@ -227,9 +227,10 @@ def play(case, model, ask, now=time.monotonic):
                 break
             before = trial.phone.screen()
             results = trial.phone.run_reply(calls)
-            if trial.phone.finishes(calls, results, before, step):
+            if trial.phone.finishes(calls, results, before, step, acted):
                 trial.end = "closed"
                 break
+            acted += any(name in ("act", "settings") and r["ok"] for (_, name, _), r in zip(calls, results))
             talk.add(items, zip([c[0] for c in calls], results))
     except Declined:
         trial.end = "declined"

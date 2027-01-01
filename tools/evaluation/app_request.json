@@ -62,7 +62,7 @@
       "parameters": {
        "properties": {
         "finishes": {
-         "description": "True only if this one command is the whole request or its last step: open, search, route, settings, torch, volume or a switch, with nothing left to do, check or say. The app verifies it and ends the turn, or returns the result.",
+         "description": "True only if this is the whole request or its last step and every command in it is open, search, route, settings, torch, volume or a switch, with nothing left to do, check or say. The app verifies each and ends the turn, or returns the result.",
          "type": "boolean"
         },
         "lines": {
@@ -184,7 +184,7 @@
       "parameters": {
        "properties": {
         "finishes": {
-         "description": "True only if this one command is the whole request or its last step: open, search, route, settings, torch, volume or a switch, with nothing left to do, check or say. The app verifies it and ends the turn, or returns the result.",
+         "description": "True only if this is the whole request or its last step and every command in it is open, search, route, settings, torch, volume or a switch, with nothing left to do, check or say. The app verifies each and ends the turn, or returns the result.",
          "type": "boolean"
         },
         "target": {
@@ -1581,7 +1581,7 @@
       "parameters": {
        "properties": {
         "finishes": {
-         "description": "True only if this one command is the whole request or its last step: open, search, route, settings, torch, volume or a switch, with nothing left to do, check or say. The app verifies it and ends the turn, or returns the result.",
+         "description": "True only if this is the whole request or its last step and every command in it is open, search, route, settings, torch, volume or a switch, with nothing left to do, check or say. The app verifies each and ends the turn, or returns the result.",
          "type": "boolean"
         },
         "lines": {
@@ -1703,7 +1703,7 @@
       "parameters": {
        "properties": {
         "finishes": {
-         "description": "True only if this one command is the whole request or its last step: open, search, route, settings, torch, volume or a switch, with nothing left to do, check or say. The app verifies it and ends the turn, or returns the result.",
+         "description": "True only if this is the whole request or its last step and every command in it is open, search, route, settings, torch, volume or a switch, with nothing left to do, check or say. The app verifies each and ends the turn, or returns the result.",
          "type": "boolean"
         },
         "target": {

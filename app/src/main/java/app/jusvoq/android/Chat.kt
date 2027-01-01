@@ -551,6 +551,7 @@ internal class Chat(
         var wanted = !readOnly && needsLook(asked(), screen)
         var picture: String? = null
         var lastStep = ""
+        var acted = 0
         val system = agent.systemPrompt(text = true)
         val tools = agent.tools(text = true)
         val toolScope = ToolScope(tools)
@@ -648,6 +649,7 @@ internal class Chat(
             var stands = true
             var unseen = false
             var last: JSONObject? = null
+            val results = ArrayList<JSONObject>()
             var missed = false
             var seen: String? = null
             for ((index, c) in calls.withIndex()) {
@@ -673,6 +675,7 @@ internal class Chat(
                 if (result.has("screen")) unseen = false
                 else if (!steps.last && call.name in setOf("act", "settings") && result.optBoolean("ok")) unseen = true
                 last = result
+                results += result
                 result.optJSONArray("done")?.let { ran -> (0 until ran.length()).map(ran::optString).lastOrNull(Ways::offline)?.let { cut = Ways.said(it, prefs.english) } }
                 missed = missed || StepResult.missed(result)
                 if (result.has("screen")) seen = result.optString("screen")
@@ -682,10 +685,11 @@ internal class Chat(
                 if (call.id.isNotEmpty()) r.put("id", call.id)
                 back.put(JSONObject().put("functionResponse", r))
             }
-            closing(calls, last, shown, step, asked())?.takeIf { accepted && !corrected() }?.let {
+            closing(calls, results, shown, step, acted, asked())?.takeIf { accepted && !corrected() }?.let {
                 learn(trail, it)
                 return it
             }
+            if (calls.indices.any { calls[it].optString("name") in ACTIONS && results[it].optBoolean("ok") }) acted++
             // The reply ended early after a step that skipped its look, or no step reads the screen, like a search that found its
             // target. The model must still see where it got to: old screens never pass for the current one.
             if (unseen || seen == null && !readOnly && last != null) seen = agent.seen().also { last?.put("screen", it) }
@@ -741,21 +745,26 @@ internal class Chat(
     }
 
     /**
-     * The words that end the turn without another model request, or null. Only when the model said that this one command
-     * finishes the request, its words agree, and the app itself verified the result.
+     * The words that end the turn without another model request, or null. Only when the model said that this reply finishes the
+     * request, its words agree, and the app itself verified the result of every command in it. [acted]: how many replies before it did something.
      */
-    private fun closing(calls: List<JSONObject>, result: JSONObject?, before: String, step: Int, words: String?): String? {
-        val call = calls.singleOrNull() ?: return null
-        val args = call.optJSONObject("args") ?: return null
-        if (readOnly || result == null || words == null || args.opt("finishes") != true) return null
-        // More parts than steps, or a question: something is left to do or to say.
-        if (Difficulty.parts(words) > step || '?' in words || '؟' in words) return null
-        val line = when (call.optString("name")) {
-            "act" -> args.optJSONArray("lines")?.takeIf { it.length() == 1 }?.optString(0)
-            "settings" -> "settings " + args.optString("target").lowercase()
-            else -> null
-        } ?: return null
-        return StepResult.closing(line.trim(), result, before, prefs.english, SILENT)
+    private fun closing(calls: List<JSONObject>, results: List<JSONObject>, before: String, step: Int, acted: Int, words: String?): String? {
+        if (readOnly || words == null || calls.isEmpty() || results.size != calls.size || results.any { !it.optBoolean("ok") }) return null
+        if (calls.last().optJSONObject("args")?.opt("finishes") != true) return null
+        val lines = calls.flatMap { call ->
+            val args = call.optJSONObject("args") ?: return null
+            when (call.optString("name")) {
+                "act" -> args.optJSONArray("lines")?.let { all -> (0 until all.length()).map { all.optString(it).trim() } } ?: return null
+                "settings" -> listOf("settings " + args.optString("target").lowercase().trim())
+                else -> return null
+            }
+        }
+        // More parts than steps, or a question: something is left to do or to say. Several commands are as many steps, but then a
+        // reply before them that only looked around is none.
+        val most = if (lines.size == 1) step else acted + lines.count { !it.startsWith("wait") }
+        if (Difficulty.parts(words) > most || '?' in words || '؟' in words) return null
+        val receipts = results.flatMap { r -> r.optJSONArray("done")?.let { done -> (0 until done.length()).map(done::optString) }.orEmpty() }
+        return StepResult.closing(lines, receipts, results.last(), before, prefs.english, SILENT)
     }
 
     /** The user stopped [spoken] before its end, so the model must not take all of it as heard. A private session keeps no log. */
