@@ -300,6 +300,12 @@ class OwnWaysTest {
             assertFalse(text, WayWords.learnable(text))
     }
 
+    @Test fun whatIsPlayedIsNotLearnedInArabicEither() {
+        for (text in listOf("شغل لي فيديو هادي", "شغل سورة الكهف في اليوتيوب", "ممكن تشغل لي موسيقى هادية", "شغلي الأغاني العربية", "سمعني سورة الملك", "play a calm video"))
+            assertFalse(text, WayWords.learnable(text))
+        for (text in listOf("شغل الوضع الليلي في تطبيق الخرائط", "شغل الخط العريض", "افتح اعدادات الفيديو")) assertTrue(text, WayWords.learnable(text))
+    }
+
     @Test fun aCorrectedOrInterruptedRunTeachesNothing() {
         for (interrupt in listOf<Rig.() -> Unit>({ start("in the dark one") }, { chat.stop() })) {
             val rig = Rig()

@@ -79,6 +79,9 @@ internal object WayWords {
         tell|read|check|say|explain|summarize|summarise|compare|describe|list|count|translate|remind|send|write|type|reply|message|text|post|comment|call|dial|search
         look|buy|pay|order|delete|remove|play|قل|قول|قولي|اقرا|اقري|شف|شوف|شوفي|شيك|لخص|اشرح|قارن|اوصف|احسب|عد|ترجم|ذكرني|ارسل|ارسلي|رسل|اكتب|اكتبي|رد|علق|انشر
         اتصل|دق|كلم|ابحث|دور|احذف|امسح|علمني|خبرني|اعطني|عطني|اطلب|اشتر|اشتري|ادفع|حول فلوس""") + ")")
+    /** "شغل" also turns something on, so only what is played counts. */
+    private val plays = Regex("^(?:(?:ممكن|ابيك|ابغاك) )?(?:ت?شغلي?|سمعني|سمعيني)(?: لي)? (?:.* )?(?:ال)?(?:" +
+        "فيديو|فديو|فيديوهات|مقطع|مقاطع|اغنيه|اغاني|موسيقي|سوره|قران|نشيد|اناشيد|بودكاست|فلم|فيلم|مسلسل|حلقه|راديو|اذاعه)(?![\\p{L}\\p{N}])")
     /** What they mean depends on the moment. */
     private val relative = Regex(words("""
         this|that|these|those|it|its|them|they|him|her|his|their|here|there|again|same|another|other|else|next|previous|last|latest|recent|newest|first|second|third|fourth|fifth
@@ -97,7 +100,7 @@ internal object WayWords {
         if (text.length > 128 || ' ' !in key || '…' in key || ".." in key || Difficulty.parts(text) > 1 || QuickRequest.interrupts(text)) return false
         val request = SpeechDraft.Prepared(text)
         if (request.stop || request.unfinished || request.repeat || request.question != null || request.pausedQuestion) return false
-        return listOf(asks, tells, relative, unsure, joined).none { it.containsMatchIn(key) }
+        return listOf(asks, tells, plays, relative, unsure, joined).none { it.containsMatchIn(key) }
     }
 
     private val never = Regex("^(?:" +
