@@ -94,6 +94,23 @@ class RecognizerLadderTest {
         assertEquals("a later loss is an ordinary one", Next.Again(800), ladder.after(gone))
     }
 
+    /** Seen on a device: the last recognizer of the phone was broken, and listening ended although the internet came back. */
+    @Test fun aBrokenRecognizerDoesNotEndTheWaitForTheInternet() {
+        val gone = SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED
+        val broken = SpeechRecognizer.ERROR_SERVER_DISCONNECTED
+        val ladder = RecognizerLadder(3, online = 1)
+        ladder.after(gone)
+        ladder.after(SpeechRecognizer.ERROR_NETWORK)
+        repeat(3) {
+            while (ladder.after(gone) != Next.Switch) Unit
+            assertEquals(2, ladder.step)
+            assertEquals(listOf(Next.Again(800), Next.Again(1600), Next.Offline(4_000)), List(3) { ladder.after(broken) })
+            assertEquals("back to the one that needs the internet", 1, ladder.step)
+        }
+        ladder.works()
+        assertEquals("with internet a broken one still ends it", listOf(Next.Again(800), Next.Again(1600), Next.Switch, Next.Again(800), Next.Again(1600), Next.GiveUp), List(6) { ladder.after(broken) })
+    }
+
     @Test fun aLanguageThatIsReallyMissingStillEndsSpeechInput() {
         val gone = SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED
         val ladder = RecognizerLadder(3, online = 1)

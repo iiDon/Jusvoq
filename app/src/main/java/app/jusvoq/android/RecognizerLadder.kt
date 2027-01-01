@@ -75,7 +75,14 @@ internal class RecognizerLadder(private val steps: Int, /** The first one that m
         }
         failures++
         if (error !in LANGUAGE && failures < 3) return Next.Again(400L shl failures)
-        if (step + 1 >= steps) return Next.GiveUp
+        if (step + 1 >= steps) {
+            if (cutAt < 0 || cutAt == step) return Next.GiveUp
+            // The other one was only tried because the internet stayed away, and it is no help. Go on waiting with the first.
+            step = cutAt
+            failures = 0
+            offline = 2
+            return Next.Offline(4_000)
+        }
         step++
         reset()
         return Next.Switch
