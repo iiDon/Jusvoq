@@ -108,6 +108,8 @@ class NumberRequestTest {
         runs("alarm 19:45", "نبهني الساعة ثمان الا ربع الليل")
         runs("alarm 06:50", "صحني سبع الا عشر دقايق الصبح")
         runs("alarm 23:45", "حط منبه اثنعش الا ربع الليل")
+        runs("alarm 06:30", "Set an alarm for 6 30 in the morning", "حط منبه الساعة 6 30 الصبح")
+        model("set an alarm for 6 5 in the morning", "set an alarm for 6 75 in the morning", "set an alarm for 6 30")
         model("صحني ثمان الا ربع", "صحني ثمان الا الصبح", "حط منبه 7:75 الصبح")
     }
 

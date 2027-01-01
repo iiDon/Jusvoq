@@ -507,7 +507,8 @@ internal class SystemSpeech(
 
         override fun onPartialResults(partialResults: Bundle?) {
             val text = said.partial(first(partialResults), partialResults?.getStringArrayList(HeardWords.NEWEST)?.firstOrNull(),
-                partialResults?.getBoolean(HeardWords.MARKED) == true)
+                partialResults?.getBoolean(HeardWords.MARKED) == true, partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty(),
+                partialResults?.getFloatArray(SpeechRecognizer.CONFIDENCE_SCORES))
             route.partial(text)
             if (!text.isNullOrBlank()) words = true
             if (!route.hears()) return
@@ -520,8 +521,10 @@ internal class SystemSpeech(
 
         override fun onResults(results: Bundle?) {
             checkPhone() // what was said into a phone call is no request
-            val readings = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
-            val text = said.result(if (interruptions.doubtful) readings.firstOrNull() else choose(readings, results?.getFloatArray(SpeechRecognizer.CONFIDENCE_SCORES)))
+            val sent = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
+            val here = !sent.firstOrNull().isNullOrBlank()
+            val readings = if (here) sent else said.readings
+            val text = said.result(if (interruptions.doubtful) sent.firstOrNull() else choose(readings, if (here) results?.getFloatArray(SpeechRecognizer.CONFIDENCE_SCORES) else said.scores))
             if (!route.result(text)) return
             if (text.isNullOrBlank()) interruptions.settle(null)
             soundEnded(words || !text.isNullOrBlank(), error = null)

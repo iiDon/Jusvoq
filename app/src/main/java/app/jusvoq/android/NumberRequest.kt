@@ -222,7 +222,8 @@ internal object NumberRequest {
 
     private val arabicAlarm = Regex("^(?:(?:حط|سو|اضبط|شغل|ابي|ابغي|ابغا|اريد) (?:ال)?منبه|(?:صحني|قومني|نبهني))(?: (?:علي|ل))? (?:(?:ال|لل)?ساعه )?(.+?) (?:في |ب)?(\\p{L}+)$")
     private val englishAlarm = Regex("^(?:(?:(?:set|create|make)(?: me)? )?(?:an |the )?alarm (?:for|at)|wake me(?: up)? at) (.+?) ?(am|a\\.m|pm|p\\.m|in the morning|in the afternoon|in the evening|at night)$")
-    private val clock = Regex("([0-9]{1,2}):([0-9]{2})")
+    /** Speech recognizers also write "6 30". */
+    private val clock = Regex("([0-9]{1,2})[: ]([0-9]{2})")
 
     /** The hours from 1 to 12 that go with these words, as the hour of the day. */
     private fun hour(h: Int, part: String): Int? = when (part) {
