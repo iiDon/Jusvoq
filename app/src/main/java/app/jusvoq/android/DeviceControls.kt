@@ -181,7 +181,7 @@ internal object LocalReply {
         DeviceActions.TORCH_NONE to Said("This phone has no flashlight I can use.", "ما لقيت كشاف في هذا الجوال."),
         DeviceActions.TORCH_BUSY to Said("Another app is using the camera, so the flashlight is busy.", "فيه تطبيق يستخدم الكاميرا، والكشاف مشغول."),
         DeviceActions.TORCH_FAILED to Said("The flashlight didn't change.", "الكشاف ما تغيّر."),
-        PhoneControl.CLOCK_REFUSED to Said("The clock app didn't take the timer. Set it there by hand.", "تطبيق الساعة ما قبل المؤقت. حطه من التطبيق نفسه."),
+        PhoneControl.CLOCK_REFUSED to Said("The clock app didn't take it. Set it there by hand.", "تطبيق الساعة ما قبل الطلب. حطه من التطبيق نفسه."),
         DeviceActions.VOLUME_FIXED to Said("This device has a fixed volume.", "مستوى الصوت ثابت في هذا الجهاز."),
         DeviceActions.RINGER_ACCESS to Said("Android needs Do Not Disturb access before I can do that. Allow Jusvoq there in Settings and ask again. Vibrate usually works without it.",
             "أندرويد يطلب صلاحية عدم الإزعاج عشان أسويها. اسمح لـ Jusvoq من الإعدادات واطلبني مرة ثانية. الهزاز غالبًا يشتغل بدونها."),
@@ -223,16 +223,25 @@ internal object LocalReply {
         return Said("I gave the clock app a timer for ${length(seconds, true)}.", "أرسلت لتطبيق الساعة مؤقت ${length(seconds, false)}.")
     }
 
+    private val alarm = Regex("^gave the clock app an alarm for (\\d+):(\\d+)$")
+    fun alarmReceipt(minutes: Long) = "gave the clock app an alarm for %02d:%02d".format(java.util.Locale.ROOT, minutes / 60, minutes % 60)
+
+    private fun alarm(receipt: String): Said? {
+        val (h, m) = alarm.find(receipt)?.destructured?.let { (h, m) -> h.toInt() to m } ?: return null
+        val at = "${(h + 11) % 12 + 1}:$m"
+        return Said("I gave the clock app an alarm for $at ${if (h < 12) "AM" else "PM"}.", "أرسلت لتطبيق الساعة منبه الساعة $at ${if (h < 12) "صباحًا" else "مساءً"}.")
+    }
+
     /** These change something the screen may not show, so the user needs words. */
     fun needed(line: String) = line.startsWith("torch ") || line.startsWith("volume ") || line.startsWith("media ") ||
-        line.startsWith("timer ") || line.startsWith("switch ") || link(line) || line == "press volume_up" || line == "press volume_down"
+        line.startsWith("timer ") || line.startsWith("alarm ") || line.startsWith("switch ") || link(line) || line == "press volume_up" || line == "press volume_down"
 
     /** These carry the user's own words. */
     internal fun link(line: String) = line.startsWith("search ") || line.startsWith("route ")
 
     fun done(line: String, receipt: String, english: Boolean): String? {
         if (!needed(line)) return null
-        val said = replies[receipt] ?: timer(receipt) ?: AppLinks.said(receipt) ?: Ways.said(receipt, english)?.let { Said(it, it) } ?: percent.find(receipt)?.groupValues?.get(1)?.let { Said("Volume $it%.", "الصوت $it%.") }
+        val said = replies[receipt] ?: timer(receipt) ?: alarm(receipt) ?: AppLinks.said(receipt) ?: Ways.said(receipt, english)?.let { Said(it, it) } ?: percent.find(receipt)?.groupValues?.get(1)?.let { Said("Volume $it%.", "الصوت $it%.") }
             ?: if (receipt.endsWith(DeviceActions.TRACK_SILENT)) Said("I sent it, but nothing is playing.", "أرسلت الأمر، بس ما فيه شي شغال.")
             else Said("Sent. I can't confirm the change.", "أرسلت الأمر، وما أقدر أتأكد من التغيير.")
         return if (english) said.en else said.ar

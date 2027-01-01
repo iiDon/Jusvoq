@@ -79,7 +79,7 @@ class InstantCommandsTest {
 
     @Test fun shortUnclearOrLongerDeviceRequestsStayWithTheModel() {
         for (text in listOf("التالي", "next", "السابق", "previous", "mute", "اكتم", "pause", "play", "شغل", "طف", "الصوت", "الكشاف", "recents",
-            "شغل الفلاش", "شغل الكشاف؟", "لا تشغل الكشاف", "don't turn on the flashlight", "شغل الكشاف وارفع الصوت",
+            "شغل الكشاف؟", "لا تشغل الكشاف", "don't turn on the flashlight", "شغل الكشاف وارفع الصوت",
             "شغل الكشاف بعد دقيقة", "turn on the flashlight in ten minutes", "ارفع الصوت شوي في الفيديو", "ارفع صوت المنبه",
             "وقف الصوت", "وقف المؤقت", "وقف الفيديو", "stop music at ten", "شغل اغنية لعبدالمجيد", "play music by Fairuz",
             "شغل الكشاف لا قصدي طف الكشاف", "turn on the flashlight no I meant volume up",
@@ -114,9 +114,9 @@ class InstantCommandsTest {
 
     @Test fun anythingMoreOrLessThanOneNameGoesToTheModel() {
         for (text in listOf(
-            "افتح واتساب وارسل لمحمد", "افتح واتساب وأرسل", "open WhatsApp and send hi", "open WhatsApp for me", "افتح واتساب؟", "open whatsapp?",
+            "افتح واتساب وارسل لمحمد", "افتح واتساب وأرسل", "open WhatsApp and send hi", "افتح واتساب؟", "open whatsapp?",
             "لا تفتح واتساب", "don't open WhatsApp", "افتح واتسا", "open whats", "open what", "افتح", "open", "افتح تطبيق", "شغل تطبيق",
-            "افتح محادثة واتساب", "واتساب", "whatsapp", "شغل يوتيوب", "شغل واتساب", "افتح يوتيوب واتساب", "افتح واتساب، ويوتيوب",
+            "افتح محادثة واتساب", "واتساب", "whatsapp", "افتح يوتيوب واتساب", "افتح واتساب، ويوتيوب",
             "open netflix", "افتح نتفلكس", "افتح جيميل", "how do I open WhatsApp", "وين واتساب", "open WhatsApp\nopen Chrome",
         )) assertNull(text, command(text))
     }

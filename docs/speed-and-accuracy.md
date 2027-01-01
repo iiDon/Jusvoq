@@ -185,7 +185,8 @@ The wait starts at the last spoken word, not at the final transcript. With our o
 
 | Partial words | Silence | Before |
 | --- | ---: | ---: |
-| A complete request the phone handles itself: an app, the flashlight, a common setting, a timer with its length, a question about the phone | 0.48 s | 1.52 s |
+| A complete request the phone handles itself: an app, the flashlight, a common setting, a Settings page, media | 0.48 s | 1.52 s |
+| A complete one that often goes on: “stop” (the music), “ارجع” (للشاشة الرئيسية), “ارفع الصوت” (على الآخر), a timer (ونص), an alarm, a question about the phone (في لندن) | 0.76 s | 1.52 s |
 | Other words that can stand alone, or a number that can still grow (“volume twenty”) | 0.76 s | 1.52 s |
 | Words that trail off: a joining word, a preposition, a correction cue, a contact, a message, a timer without its length, a single word | 1.52 s | 1.52 s |
 | No partial words, or words that still change | 1.52 s | 1.52 s |
@@ -198,6 +199,26 @@ The wait starts at the last spoken word, not at the final transcript. With our o
 - Recognizers that open the microphone themselves are unchanged. Android's silence extras are not set, because their documentation says they may have no effect, and services treat them differently.
 
 `SentenceEndTest`, `VoiceGateTest` and `ContinuationTest` check this in Arabic and English with a synthetic clock and synthetic sound. They prove the rules, not how a real recognizer behaves.
+
+### Which sentences need no model
+
+`PlainRequest` takes the politeness off a sentence before the routers read it: wishes and fillers at both ends (“الله يعافيك”, “تكفى”, “hey”), a request around the verb (“ممكن تفتحين لي…”, “ابيك تشغل…”, “could you…”), forms for a woman, and “حقت”. It knows a fixed list of verbs, and every router still has to understand all of the rest. A question mark is only ignored after such a request. Spellings that recognizers mix (ه/ة, ى/ي, hamza) are one in all routers.
+
+`SentenceCorpusTest` runs 448 sentences as people say them through the real routers. The table has 424 of them, and 24 traps for the politeness rules came later and all stay with the model. About a third belong to the model on purpose. The second set of 90 was written after the rules and run once before anything was changed for it. "Before" is the old code with the same sentences.
+
+| Sentences | Right | Needlessly to the model | Wrong action |
+| --- | ---: | ---: | ---: |
+| Arabic, before → after | 173 → 315 of 315 | 133 → 0 | 9 → 0 |
+| English, before → after | 60 → 109 of 109 | 48 → 0 | 1 → 0 |
+| Second set, before these rules | 37 of 90 | 51 | 2 |
+| Second set, first run with them | 74 of 90 | 15 | 1 |
+| Second set, now | 84 of 90 | 6 | 0 |
+
+The sentences and what they should do were written by the same author as the rules, so real speech will do worse than the first two rows. The second set is the better guess.
+
+An alarm is set locally only with its part of the day (“الساعة 7 الصبح”, “7 am”). A day, a repetition or a name goes to the model.
+
+**Cut-off sentences.** The test cuts every sentence after each word. Where the shorter part already is a complete request that gets 0.48 s, the next word must begin a thought of its own, such as “و…”, “اذا”, “بعد”, “in” or “when”. Those can follow any request, and nobody can know it earlier. The gate still listens then, and holds the action back when it hears more.
 
 ## When the voice may start
 

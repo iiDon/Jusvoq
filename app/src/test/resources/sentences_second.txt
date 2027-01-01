@@ -1,0 +1,93 @@
+# Written only after the rules for sentences.txt were done. Same form. The first run had 74 of 90 right, 15 needlessly to the model and 1 wrong action.
+== ar second
+open "com.whatsapp" | يا ليتك تفتحين الواتس
+open "com.snapchat.android" | ابغى افتح السناب شات
+open "com.instagram.android" | تكفى افتح لي الانستا
+open "com.google.android.youtube" | خلاص افتح اليوتيوب
+open "com.twitter.android" | افتح اكس
+~open "com.sec.android.app.camera" | جيب الكاميرا
+~open "com.google.android.apps.maps" | دخلني على قوقل ماب
+open "com.spotify.music" | افتح لي برنامج سبوتيفاي الله يسعدك
+switch wifi off | لو تكرمت اقفل الواي فاي
+~switch wifi on | رجع الواي فاي
+~switch bluetooth on | ابي البلوتوث يشتغل
+switch bluetooth off | طفي لي البلوتوث يا حبيبي
+~switch dark_mode on | حول الشاشة للوضع الليلي
+switch dnd on | خلي الجوال عدم ازعاج
+switch airplane off | اطفي وضع الطيران الحين
+switch battery_saver on | تقدر تشغل توفير الطاقة؟
+switch mobile_data on | فعل بيانات الجوال لو سمحت
+torch on | نور الكشاف
+torch off | خلاص طف الفلاش
+press volume_up | الله يخليك ارفع الصوت شويه
+press volume_down | قلل الصوت
+press volume_down | هدي الصوت شوي
+volume 20 | نزل الصوت الى عشرين بالميه
+volume 50 | ابي الصوت على النص
+switch brightness down | ممكن تخفف الاضاءة حقت الجوال
+switch brightness 70 | ارفع السطوع الى سبعين بالميه
+switch ringer silent | خل الجوال صامت الله يعافيك
+timer 420 | تايمر سبع دقايق
+timer 1500 | ممكن مؤقت خمسة وعشرين دقيقة
+timer 3600 | ابي تايمر ساعة
+alarm 05:30 | صحيني خمس ونص الفجر
+alarm 21:15 | حط منبه تسع وربع الليل
+media pause | وقف الاغاني الله يعافيك
+media next | حط الاغنية اللي بعدها
+press back | رجعني للصفحة السابقة
+press home | ودني الشاشة الرئيسية
+scroll down | ممكن تنزل تحت شوي
+press notifications | وريني الاشعارات
+ask TIME | الساعة كم لو سمحت
+ask TIME | بالله كم الساعة
+ask DATE | وش تاريخ اليوم
+ask BATTERY | كم بقى شحن
+ask BATTERY | البطارية كم صارت
+call نوره | ابي اتصل على نورة
+call عبدالله | دقي لي على عبدالله
+search "com.google.android.apps.maps" "كوفي" | وين اقرب كوفي
+route "العليا مول" | خذني للعليا مول
+switch notifications "com.instagram.android" off | طفي اشعارات الانستا لو سمحتي
+settings bluetooth | ابي اعدادات البلوتوث
+model | افتح الواتساب وشوف وش ارسلت سارة
+model | افتح السناب اذا خلص التحميل
+model | ما ابيك تفتح اليوتيوب
+model | لا تشغل البلوتوث الحين
+model | طف الواي فاي بعد ما يخلص التحميل
+model | قالت لي امي طف الجوال
+model | ليه صوت الجوال طافي
+model | شغل الكشاف كل دقيقة
+model | ارفع الصوت بس في الليل
+model | حط منبه بكرة الفجر
+model | صحني الساعة ثمان
+model | كم الساعة في الرياض الحين
+model | كم باقي على الدوام
+model | اتصل على محمد من الواتساب
+model | اتصل على اللي دق قبل شوي
+model | ودني عند خالد
+model | ارجع للمحادثة
+model | وقف التحميل
+model | شغل المكيف
+model | ممكن تشرح لي وش وضع الطيران
+== en second
+open "com.snapchat.android" | please open Snapchat for me
+open "com.android.chrome" | can you launch Chrome
+switch bluetooth on | I'd like you to turn on Bluetooth
+switch wifi off | okay turn off the wifi
+torch on | switch the flashlight on please
+volume 60 | can you set the volume to sixty percent
+~press volume_down | turn it down a bit the volume
+timer 720 | set a twelve minute timer please
+alarm 22:00 | wake me up at 10 pm
+ask BATTERY | how much battery is left
+media pause | could you pause the song
+press home | take me to the home screen
+settings wifi | show me the wifi settings
+switch brightness up | increase the brightness a bit
+call dad | please call dad
+route "King Fahd Road" | navigate to King Fahd Road
+model | turn on the flashlight for ten seconds
+model | open the chat with Sara
+model | can you turn off the TV
+model | open YouTube but don't play anything
+model | what's the time difference with London

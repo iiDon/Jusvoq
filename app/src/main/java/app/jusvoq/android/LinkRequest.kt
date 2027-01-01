@@ -55,6 +55,7 @@ internal object LinkRequest {
         "(?:(?:عطني|ورني|وريني|افتح|افتح لي) )?(?:الطريق|الاتجاهات|اتجاهات) ((?:الي |ل).+)",
         "(?:(?:عطني|ورني|وريني|افتح|افتح لي) )?طريق (.+)",
         "(?:navigate|drive|(?:(?:get|give me|show me|show|open) )?(?:the )?(?:(driving|walking) )?(?:directions|route)) to (.+)",
+        "(?:take|get) me to (.+)",
     ).map(::Regex)
     private val now = Regex(" (?:الحين|الان|now)$")
     private val walk = Regex(" (?:مشي|مشيا|علي رجلي|علي رجولي|on foot|by foot|walking)$")
@@ -72,7 +73,7 @@ internal object LinkRequest {
     private val cut = set("و في من عن علي الي ال the a an of for and in on to with by my")
     private val taskAr = Regex("و(?:ارسل|رسل|ابعث|افتح|شغل|حط|سو|سوي|اتصل|دق|كلم|اكتب|قل|قول|خبر|علم|انسخ|اختر|اختار|اضغط|خل|خلي|ارجع|اطلع|ادخل|" +
         "اشتر|اشتري|احجز|حمل|نزل|احفظ|عط|عطني|اعط|جب|جيب|هات|لخص|اقرا|شوف|طف|طفي|ارفع|قصر|وقف|اقفل|سكر|صور|اسال|اطلب|اضف|ضيف|امسح|احذف|" +
-        "قارن|ترجم|رتب|ابحث|دور|ودن|ذكر|عد|كمل|انتظر|ابدا|شارك|انشر|علق|تاكد|اشترك|ثبت|ابي|ابغي|ابغا)(?:ي|ه|ها|هم|ني|لي|له|لها|لهم|لنا|يه|يها)?")
+        "قارن|ترجم|رتب|ابحث|دور|ودن|ذكر|عد|كمل|انتظر|ابدا|شارك|مر|عد|خذ|اجلس|انشر|علق|تاكد|اشترك|ثبت|ابي|ابغي|ابغا)(?:ي|ه|ها|هم|ني|لي|له|لها|لهم|لنا|يه|يها)?")
     private val taskEn = Regex("(?:.* )?and (?:send|open|play|share|tell|call|text|message|show|save|copy|read|tap|click|press|buy|order|book|" +
         "download|install|set|turn|go|start|stop|write|post|reply|forward|compare|find|search|pick|choose|close|add|delete|remove|navigate|" +
         "take|make|let|give|remind|translate|summarize|summarise|pause|skip|like|subscribe|check|see|get|put|scroll|select|look)(?: .*)?")
@@ -92,7 +93,7 @@ internal object LinkRequest {
     private val personal = set("""بيت بيتي البيت المنزل منزلي الدوام دوامي الشغل شغلي العمل عملي المكتب مكتبي
         work office my mom mom's dad dad's house place""")
     /** Another start, a stop on the way, a time or a way to travel that the command does not carry. */
-    private val terms = set("""من الي عن مع بدون قبل بعد عبر مرور بكره بكرا الليله الصبح العصر بالباص بالقطار بالمترو بالدراجه تجنب
+    private val terms = set("""من الي عن مع بدون قبل بعد عبر مرور بكره بكرا الليله الصبح العصر بالباص بالقطار بالمترو بالدراجه تجنب عند فاتح فاتحه فاتحين مفتوح مفتوحه
         from to via without avoid avoiding with before after at by in and tomorrow tonight later through stopping""")
     private val alsoThere = Regex("و(?:ال|لل)\\p{L}+")
     private val domain = Regex("\\S\\.\\p{L}")
@@ -103,11 +104,11 @@ internal object LinkRequest {
     fun command(key: String, apps: AppNames, raw: String = key): String? {
         if (key.length > MAX_KEY || raw.trim().any { it == '\n' || it == '\r' }) return null
         val bare = key.trimEnd('?', '؟', ' ')
-        val text = Rules.norm(QuickRequest.polite(bare).replace('’', '\'')).replace(politeEnd, "")
+        val text = Rules.norm(PlainRequest.of(key, free = true).trimEnd('?', '؟', ' ').replace('’', '\'')).replace(politeEnd, "")
         val maps = apps.has(AppLinks.MAPS)
-        if (maps) near(text)?.let { return "search ${AppLinks.quote(AppLinks.MAPS)} ${AppLinks.quote(spelled(it, raw))}" }
+        if (maps) near(Rules.norm(PlainRequest.of(key).trimEnd('?', '؟', ' ').replace('’', '\'')))?.let { return "search ${AppLinks.quote(AppLinks.MAPS)} ${AppLinks.quote(spelled(it, raw))}" }
         // Only a question about a place may end in a question mark.
-        if (bare.length != key.length) return null
+        if (PlainRequest.of(key, free = true).last() in "?؟") return null
         if (maps) route(text, apps)?.let { (place, by) -> return "route ${AppLinks.quote(spelled(place, raw))}" + if (by.isEmpty()) "" else " $by" }
         return search(text, apps)?.let { (app, words) -> "search ${AppLinks.quote(app)} ${AppLinks.quote(spelled(words, raw))}" }
     }
@@ -168,6 +169,10 @@ internal object LinkRequest {
         val said = AppLinks.clean(raw).trimEnd('.', '!', '?', '؟', ' ').split(' ')
         val wanted = words.split(' ')
         val at = java.util.Collections.indexOfSubList(said.map { Rules.norm(it.replace('’', '\'')) }, wanted)
-        return if (at < 0) words else said.subList(at, at + wanted.size).joinToString(" ")
+        if (at >= 0) return said.subList(at, at + wanted.size).joinToString(" ")
+        // "لجدة" holds the place behind its first letter.
+        val bare = said.map { if (it.startsWith("لل")) "ال" + it.drop(2) else if (it.startsWith('ل')) it.drop(1) else it }
+        val to = java.util.Collections.indexOfSubList(bare.map { Rules.norm(it) }, wanted)
+        return if (to < 0) words else (listOf(bare[to]) + said.subList(to + 1, to + wanted.size)).joinToString(" ")
     }
 }

@@ -1,9 +1,9 @@
 package app.jusvoq.android
 
 /**
- * Timers and exact volumes, the complete requests that carry a number. Every word must be understood: a name, a
- * second task, a correction or a number without its unit gives null, and the model decides. Alarms are never matched,
- * because "الساعة 7" does not say morning or evening.
+ * Timers, alarms and exact volumes, the complete requests that carry a number. Every word must be understood: a name, a
+ * second task, a correction or a number without its unit gives null, and the model decides. An alarm needs its part of the day,
+ * because "الساعة 7" does not say morning or evening. With a day it also goes to the model: the clock app only takes the next time.
  */
 internal object NumberRequest {
     private const val AND = "and"
@@ -15,7 +15,7 @@ internal object NumberRequest {
     fun command(key: String): String? {
         if (key.length > 128) return null
         val text = fold(key)
-        return timer(text)?.let { "timer $it" } ?: volume(text)?.let { "volume $it" }
+        return timer(text)?.let { "timer $it" } ?: volume(text)?.let { "volume $it" } ?: alarm(text)?.let { "alarm $it" }
     }
 
     // ---- words ----
@@ -108,11 +108,11 @@ internal object NumberRequest {
     // ---- timers ----
 
     private val arabicTimer = Regex(
-        "^(?:(?:حط|حطي|سو|سوي|شغل|ابدا|اضبط|ضع|اعمل|ابغي|ابغا|ابي|اريد)(?: ?لي)? (?:ال)?(?:موقت|موقتا|تايمر)|موقت|تايمر) " +
+        "^(?:(?:حط|حطي|سو|سوي|شغل|ابدا|اضبط|ضع|اعمل|عطني|ممكن|ابغي|ابغا|ابي|اريد)(?: ?لي)? (?:ال)?(?:موقت|موقتا|تايمر)|موقت|تايمر|نبهني بعد|احسب) " +
             "(?:(?:لمده|مدته|علي|ل) )?(.+)$"
     )
     private val englishTimer = Regex(
-        "^(?:(?:set|start|create|make|begin|run)(?: me)? (?:(?:a|the|my) )?|a )?(?:countdown timer|timer|countdown) (?:(?:for|of|to) )?(.+)$"
+        "^(?:(?:set|start|create|make|begin|run|give)(?: me)? (?:(?:a|the|my) )?|a )?(?:countdown timer|timer|countdown) (?:(?:for|of|to) )?(.+)$"
     )
     private val lengthFirst = Regex("^(?:(?:set|start|create|make|begin|run)(?: me)? )?(.+) timer$")
 
@@ -207,15 +207,59 @@ internal object NumberRequest {
         }
     }
 
+    // ---- alarms ----
+
+    private val arabicAlarm = Regex("^(?:(?:حط|سو|اضبط|شغل|ابي|ابغي|ابغا|اريد) (?:ال)?منبه|(?:صحني|قومني|نبهني))(?: (?:علي|ل))? (?:(?:ال|لل)?ساعه )?(.+?) (?:في |ب)?(\\p{L}+)$")
+    private val englishAlarm = Regex("^(?:(?:(?:set|create|make)(?: me)? )?(?:an |the )?alarm (?:for|at)|wake me(?: up)? at) (.+?) ?(am|a\\.m|pm|p\\.m|in the morning|in the afternoon|in the evening|at night)$")
+    private val clock = Regex("([0-9]{1,2}):([0-9]{2})")
+
+    /** The hours from 1 to 12 that go with these words, as the hour of the day. */
+    private fun hour(h: Int, part: String): Int? = when (part) {
+        "الصبح", "صباحا", "الصباح", "لصبح", "in the morning" -> h.takeIf { it in 1..11 }
+        "الفجر" -> h.takeIf { it in 3..6 }
+        "الظهر" -> if (h in 11..12) h else (h + 12).takeIf { h in 1..3 }
+        "العصر" -> (h + 12).takeIf { h in 3..5 }
+        "المغرب" -> (h + 12).takeIf { h in 5..7 }
+        "العشا", "العشاء" -> (h + 12).takeIf { h in 7..9 }
+        "المسا", "المساء", "مساء", "in the evening" -> (h + 12).takeIf { h in 4..11 }
+        "الليل", "ليلا", "لليل", "at night" -> if (h == 12) 0 else if (h in 1..3) h else (h + 12).takeIf { h in 7..11 }
+        "in the afternoon" -> if (h == 12) 12 else (h + 12).takeIf { h in 1..6 }
+        "am", "a.m" -> (h % 12).takeIf { h in 1..12 }
+        "pm", "p.m" -> (h % 12 + 12).takeIf { h in 1..12 }
+        else -> null
+    }
+
+    private fun alarm(text: String): String? {
+        val (time, part) = (arabicAlarm.matchEntire(text) ?: englishAlarm.matchEntire(text))?.destructured ?: return null
+        val (h, m) = clock.matchEntire(time)?.destructured?.let { (h, m) -> h.toInt() to m.toInt() } ?: spoken(time) ?: return null
+        val at = (hour(h, part) ?: return null) * MINUTE + m
+        return if (m !in 0..59) null else "%02d:%02d".format(java.util.Locale.ROOT, (at + 1440) % 1440 / 60, (at + 1440) % 60)
+    }
+
+    /** "ست ونص", "ثمان الا ربع", "خمس وعشر دقايق" and "seven thirty" as an hour and the minutes after it, which can be below zero. */
+    private fun spoken(text: String): Pair<Int, Int>? {
+        val w = words(text)
+        val h = number(w, 0)?.takeIf { it.value in 1..12 } ?: return null
+        val rest = w.drop(h.next)
+        if (rest.isEmpty()) return h.value to 0
+        val less = rest[0] == "الا"
+        if (!less && rest[0] != AND) return number(rest, 0)?.takeIf { it.next == rest.size && it.value in 10..59 && h.next == 1 && w[0] in english }?.let { h.value to it.value }
+        val part = rest.drop(1)
+        val minutes = part.singleOrNull()?.let(arabicParts::get)?.let { MINUTE / it }
+            ?: number(part, 0)?.takeIf { n -> n.value in 1..59 && (n.next == part.size || n.next == part.size - 1 && units[part.last()]?.seconds == MINUTE) }?.value ?: return null
+        return h.value to if (less) -minutes else minutes
+    }
+
     // ---- volume ----
 
     private val arabicVolume = Regex(
-        "^(?:(?:خل|خلي|حط|حطي|اضبط|اجعل|ضع)(?: لي)? )?(?:الصوت|مستوي الصوت|صوت الجوال) (.+)$"
+        // "ارفع الصوت عشرين بالميه" may mean by so much, so these verbs need their "to".
+        "^(?:(?:(?:خل|خلي|حط|حطي|اضبط|اجعل|ضع|ابي|ابغي|ابغا)(?: لي)? )?(?:الصوت|مستوي الصوت|صوت الجوال) |(?:ارفع|عل|زد|نزل|قصر|اخفض|وطي|خفف|قلل) (?:الصوت|صوت الجوال) (?=(?:علي|الي|ل) ))(.+)$"
     )
     private val englishVolume = Regex("^(?:(?:set|put|turn|change) )?(?:(?:the|my) )?(?:(?:media|phone) )?volume (?:(?:to|at) )?(.+)$")
     private val arabicTo = Regex("^(?:علي|الي|عند|ع|ل) ")
     private val full = Regex(
-        "^(?:(?:ارفع|علي|عل|زد) (?:الصوت|صوت الجوال) (?:كامل|للاخر|عالاخر|(?:علي|الي) (?:الاخر|اخر شي|اعلي شي))|" +
+        "^(?:(?:ارفع|علي|عل|زد) (?:الصوت|صوت الجوال) (?:كامل|للاخر|عالاخر|ل(?:اخر|اعلي) شي|(?:علي|الي) (?:الاخر|اخر شي|اعلي شي))|" +
             "(?:max|maximum|full) volume|(?:turn (?:the )?)?volume all the way up|turn (?:up the volume|the volume up) all the way)$"
     )
     private val levels = mapOf(

@@ -105,7 +105,7 @@ class AppLinksTest {
     @Test fun routesRunLocallyAndCarryOnlyAStatedMode() {
         for ((text, line) in mapOf(
             "ودني المطار" to "route \"المطار\"", "ودّني للمطار." to "route \"المطار\"", "ودني إلى برج المملكة" to "route \"برج المملكة\"",
-            "وديني الرياض بارك الحين" to "route \"الرياض بارك\"", "ودني لجدة" to "route \"جده\"", "طريق المطار" to "route \"المطار\"",
+            "وديني الرياض بارك الحين" to "route \"الرياض بارك\"", "ودني لجدة" to "route \"جدة\"", "طريق المطار" to "route \"المطار\"",
             "الطريق إلى الدرعية" to "route \"الدرعية\"", "عطني الطريق للرياض بارك" to "route \"الرياض بارك\"", "ودني المسجد مشي" to "route \"المسجد\" walk",
             "ودني المطار بالسيارة" to "route \"المطار\" drive", "navigate to Riyadh Park" to "route \"Riyadh Park\"",
             "Get directions to King Fahd Library" to "route \"King Fahd Library\"", "walking directions to Riyadh Park" to "route \"Riyadh Park\" walk",
@@ -129,12 +129,12 @@ class AppLinksTest {
             "search YouTube for Adele I mean Drake", "navigate to Jeddah actually Riyadh", "ودني المطار لا الفندق", "ابحث في يوتيوب عن الكهف بدال مريم",
             // pointers and the open app
             "ابحث في يوتيوب عن هذا", "search YouTube for this song", "search YouTube for it", "دور اللي قلت لك في يوتيوب", "ودني هناك", "navigate to there",
-            "ودني للإعدادات", "ودني لليوتيوب", "ودني واتساب", "ودني المصحف", "ودني الصفحة الثانية", "ودني فوق", "navigate to settings", "navigate to the next page", "navigate to example.com",
+            "ودني للإعدادات", "ودني المصحف", "ودني الصفحة الثانية", "ودني فوق", "navigate to settings", "navigate to the next page", "navigate to example.com",
             "شغل الترجمة في يوتيوب", "شغل الفيديو في يوتيوب", "شغل الوضع الداكن في يوتيوب", "play the video on YouTube", "play it on YouTube",
             // unclear places and trips
             "ودني البيت", "ودني بيت محمد", "navigate to work", "navigate to my car", "ودني لبنان مول", "طريق الملك فهد", "ودني من المطار إلى الفندق",
             "navigate from Jeddah to Makkah", "navigate to Jeddah via Taif", "navigate to Riyadh Park by bus", "ودني المطار بكرة", "navigate to Jeddah tomorrow",
-            "take me to Jeddah", "وصلني طلب", "خذني معك", "وين أقرب موعد", "وين أقرب مباراة", "where is the nearest exit in this app", "find a friend near me",
+            "وصلني طلب", "خذني معك", "وين أقرب موعد", "وين أقرب مباراة", "where is the nearest exit in this app", "find a friend near me",
             // questions, denials, unfinished or missing words
             "ابحث في يوتيوب عن الكهف؟", "ودني المطار؟", "how do I search YouTube for Adele", "كيف أبحث في يوتيوب عن الكهف", "لا تبحث في يوتيوب عن الكهف",
             "don't search YouTube for Adele", "ابحث في يوتيوب", "ابحث في يوتيوب عن", "ابحث في يوتيوب عن سورة الكهف و", "search YouTube for", "search YouTube for the",

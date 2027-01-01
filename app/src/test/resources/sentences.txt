@@ -1,0 +1,469 @@
+# What people say to a phone, and the one thing the phone may do by itself. "model": a person could mean something else, or wants more.
+# expected | sentence. An area starts with "== name".
+== ar apps
+open "com.whatsapp" | افتح الواتساب
+open "com.whatsapp" | افتحي لي الواتس
+open "com.whatsapp" | ممكن تفتح لي الواتساب
+open "com.whatsapp" | ابيك تفتح الواتساب
+open "com.whatsapp" | افتح الواتساب لاهنت
+open "com.snapchat.android" | يا ليت تفتح لي سناب
+open "com.snapchat.android" | بالله افتح لي السناب
+open "com.snapchat.android" | افتح تطبيق سناب شات من فضلك
+open "com.google.android.youtube" | الله يعافيك افتح اليوتيوب
+open "com.google.android.youtube" | افتح يوتيوب لو سمحتي
+open "com.google.android.youtube" | شغل اليوتيوب
+open "com.google.android.youtube" | افتح اليوتيوب الحين
+open "com.instagram.android" | ادخل على الانستقرام
+open "com.instagram.android" | ادخل انستا
+open "com.zhiliaoapp.musically" | افتح لي التيك توك الله يعافيك
+open "com.zhiliaoapp.musically" | يلا افتح تيكتوك
+open "com.zhiliaoapp.musically" | ابي افتح تيك توك
+open "com.twitter.android" | افتح تويتر
+open "com.google.android.apps.maps" | طيب افتح خرائط قوقل
+open "com.google.android.apps.maps" | افتح الخرايط
+open "com.google.android.apps.maps" | افتح جوجل ماب
+open "com.sec.android.app.camera" | افتح الكاميرا بسرعة
+open "com.sec.android.app.camera" | شغلي الكاميرا
+open "com.sec.android.app.popupcalculator" | افتح الحاسبة
+open "com.sec.android.app.popupcalculator" | افتح لي الآلة الحاسبة لو سمحت
+open "com.sec.android.app.clockpackage" | افتح الساعه
+open "org.telegram.messenger" | افتح برنامج التليجرام
+open "com.google.android.gm" | ممكن تفتحين الجيميل
+open "com.android.vending" | افتح متجر قوقل بلاي
+open "com.spotify.music" | شغل سبوتيفاي
+model | افتح الواتساب وارسل لسارة اني بالطريق
+model | لا تفتح السناب
+model | افتح الواتساب اذا وصلت البيت
+model | افتح السناب بعد شوي
+model | افتح التطبيق
+model | افتح البنك
+model | افتح اخر تطبيق كنت فيه
+model | قال لي افتح السناب
+model | ليش ما يفتح الواتساب
+model | سكر الواتساب
+model | افتح الواتساب حق الشغل
+model | كيف افتح الواتساب
+model | افتح اليوتيوب ولا التيك توك
+model | شغل اليوتيوب في الخلفية
+== ar switches
+switch wifi on | شغل الواي فاي
+switch wifi on | شغلي الوايفاي لو سمحتي
+switch wifi on | ابيك تشغل الواي فاي
+switch wifi on | ممكن تشغلين لي الواي فاي
+switch wifi off | طف الواي فاي الله يعافيك
+switch wifi off | يا ليت تطفي الواي فاي
+switch wifi off | سكر الوايفاي الحين
+switch wifi off | بالله طف الواي فاي
+switch wifi off | افصل الواي فاي
+switch bluetooth on | شغل لي البلوتوث
+switch bluetooth on | فعلي البلوتوث من فضلك
+switch bluetooth off | اطفي البلوتوث
+switch bluetooth off | ممكن تقفل البلوتوث
+switch mobile_data on | شغل بيانات الجوال
+switch mobile_data off | ابغاك تطفي بيانات الجوال
+switch mobile_data off | اقفل الداتا لو سمحت
+switch airplane on | حط الجوال على وضع الطيران
+switch airplane on | شغل وضع الطيران بسرعة
+switch airplane off | شيل وضع الطيران
+switch dark_mode on | خل الجوال على الوضع الليلي
+switch dark_mode on | شغل الوضع الداكن يا غالي
+switch dark_mode off | طفي الوضع الليلي
+switch dnd on | شغل وضع عدم الازعاج الله يسعدك
+switch dnd on | حط الجوال على عدم الإزعاج
+switch dnd off | شيل عدم الازعاج
+switch battery_saver on | ابي اشغل توفير البطارية
+switch battery_saver on | شغل لي وضع توفير الطاقه
+switch auto_rotate off | وقف تدوير الشاشة لو تكرمت
+switch night_light on | شغل وضع راحة العين
+switch location on | شغل الموقع
+switch location off | طف الموقع الله يخليك
+model | شغل الواي فاي وافتح اليوتيوب
+model | لا تطفي الواي فاي
+model | طف الواي فاي اذا نمت
+model | طف البلوتوث الساعة عشر
+model | افتح الواي فاي
+model | ليش الواي فاي ما يشتغل
+model | هل البلوتوث شغال
+model | شبك على واي فاي البيت
+model | ابي اعرف كيف اشغل الوضع الليلي
+model | قول لها تطفي الواي فاي
+model | شغل الوضع الليلي في اليوتيوب
+model | طف الواي فاي لمدة ساعة
+model | طف البلوتوث لا خله شغال
+model | ممكن تشغل الواي فاي من دون ما تطفي البيانات
+model | شغلت الواي فاي
+== ar light and sound
+torch on | شغل الكشاف
+torch on | ولعي الكشاف
+torch on | ممكن تشغل لي الفلاش
+torch on | شغل الفلاش الله يعافيك
+torch on | ابيك تفتح الكشاف
+torch on | شغل اللمبة حقت الجوال
+torch off | طفي الفلاش
+torch off | طف الكشاف خلاص
+torch off | لو سمحتي سكري الكشاف
+press volume_up | ارفع الصوت شوي
+press volume_up | علي الصوت الله يعافيك
+press volume_up | ممكن ترفع الصوت
+press volume_up | زود الصوت
+press volume_down | وطي الصوت شوي
+press volume_down | قصري الصوت لو سمحتي
+press volume_down | ابيك تنزل الصوت
+press volume_down | اخفض الصوت قليلا
+volume 50 | خل الصوت على النص
+volume 100 | ارفع الصوت على الاخر
+volume 100 | علي الصوت لاخر شي
+volume 70 | حط الصوت سبعين بالميه
+volume 30 | ممكن تخلي الصوت على ثلاثين بالمية
+volume 0 | خل الصوت صفر
+volume mute | اكتم الصوت لو تكرمت
+volume mute | اكتمي الصوت
+volume unmute | فك الكتم
+switch brightness up | زيد السطوع شوي
+switch brightness up | ارفعي الاضاءة حقت الشاشة
+switch brightness up | ممكن ترفع السطوع
+switch brightness down | نزل السطوع الله يعافيك
+switch brightness down | خفف اضاءة الجوال
+switch brightness 100 | خل السطوع على الاخر
+switch brightness 25 | ابيك تحط السطوع خمسة وعشرين بالمية
+switch ringer silent | حط الجوال على الصامت
+switch ringer silent | خلي جوالي صامت
+switch ringer silent | ممكن تحط الجوال سايلنت
+switch ringer vibrate | خل الجوال هزاز لو سمحت
+switch ringer vibrate | حوله هزاز
+switch ringer ring | شيل الجوال من الصامت
+switch ringer ring | رجع صوت الجوال الله يعافيك
+model | ارفع صوت المنبه
+model | الصوت واطي
+model | لا ترفع الصوت
+model | قصر الصوت اذا دق احد
+model | ارفع الصوت ونزل السطوع
+model | ليش الصوت ما يطلع
+model | حط الصوت على خمسة
+model | اكتم الصوت لين اقول لك
+model | شغل الكشاف لمدة دقيقة
+model | شغل الفلاش في الكاميرا
+model | خل السناب صامت
+model | حط الجوال صامت الساعة احدعش
+model | الشاشة مظلمة
+model | ارفع صوتك
+model | ارفع الصوت عشرين بالميه
+model | نزل السطوع عشرين بالمية
+== ar time
+timer 600 | حط لي مؤقت عشر دقايق الله يعافيك
+timer 900 | ممكن تحط تايمر ربع ساعة
+timer 300 | ابي مؤقت خمس دقايق
+timer 1800 | ابيك تسوي لي مؤقت نص ساعه
+timer 210 | مؤقت ثلاث دقايق ونص
+timer 5400 | شغلي لي مؤقت ساعه ونص
+timer 1200 | حط المؤقت على عشرين دقيقة
+timer 600 | عطني تايمر ١٠ دقايق
+timer 120 | حطي مؤقت دقيقتين لو سمحتي
+timer 2700 | سوي مؤقت ٤٥ دقيقه
+timer 600 | نبهني بعد عشر دقايق
+timer 300 | احسب لي خمس دقايق
+alarm 07:00 | حط منبه الساعة 7 الصبح
+alarm 06:30 | صحني الساعة ست ونص الصبح
+alarm 05:00 | صحيني الساعه خمس الفجر
+alarm 16:00 | اضبط المنبه على الساعة 4 العصر
+alarm 20:00 | ابي منبه الساعة ثمان الليل
+alarm 06:45 | ممكن تحط لي منبه الساعه 6:45 صباحا
+settings alarms | افتح المنبهات
+settings timers | ورني المؤقتات
+model | حط منبه الساعة 7
+model | صحني بكره الساعه 7 الصبح
+model | صحني كل يوم الساعة ست الصبح
+model | الغ المنبه
+model | وقف المؤقت
+model | حط مؤقت
+model | حط مؤقت للرز عشر دقايق
+model | كم باقي على المؤقت
+model | متى يدق المنبه
+model | ذكرني بعد ساعة اكلم اختي
+model | حط مؤقت خمس دقايق وشغل الموسيقى
+model | صحني قبل الفجر بنص ساعة
+== ar media
+media pause | وقف الاغنية
+media pause | ممكن توقف الموسيقى
+media pause | وقفي الاغنيه لو سمحتي
+media pause | سكر الاغنية
+media play | شغل الموسيقى الله يعافيك
+media play | كمل الاغنيه
+media next | الاغنية اللي بعدها
+media next | شغل الاغنيه الجايه
+media next | عط الاغنية اللي بعدها
+media previous | رجع الاغنية اللي قبلها
+media previous | ارجع للاغنية اللي قبل
+search "com.spotify.music" "فيروز" | شغل فيروز في سبوتيفاي
+model | شغل اغنية
+model | شغل شي يروق
+model | وش اسم الاغنية
+model | وقف الاغنية بعد ربع ساعة
+model | لا توقف الاغنية
+model | شغل اللي بعده
+model | التالي
+model | شغل اغنيتي المفضلة
+== ar moving
+press back | ارجع
+press back | ارجعي ورا
+press back | ممكن ترجع ورا
+press back | ارجع للصفحة اللي قبل
+press back | رجعني ورا
+press home | ارجع للشاشة الرئيسيه
+model | روح للرئيسية
+press home | ودني للشاشة الرئيسية
+scroll down | انزل تحت
+scroll down | انزلي تحت شوي
+scroll down | نزل الشاشة تحت
+scroll up | اطلع فوق شوي
+scroll up | ارفع الصفحة فوق
+press notifications | نزل الاشعارات الله يعافيك
+press notifications | ابي اشوف الاشعارات
+press recents | ورني التطبيقات المفتوحه لو سمحت
+stop | وقف
+stop | خلاص وقف
+repeat | مرة ثانية
+model | ارجع للبيت
+model | ارجع لمحمد
+model | انزل اخر الصفحة
+model | انزل تحت واضغط على موافق
+model | لا ترجع
+model | اضغط هنا
+model | امسح الاشعارات
+model | وش الاشعارات اللي جتني
+model | ارجع بعد خمس دقايق
+model | ابي ارجع
+model | ابي انزل تحت
+== ar questions
+ask TIME | كم الساعة
+ask TIME | كم الساعة الحين لو سمحت
+ask TIME | الساعه كم الحين
+ask TIME | ممكن تقول لي كم الساعة
+ask TIME | الله يعافيك كم الساعة
+ask TIME | كم صارت الساعة
+ask DATE | وش اليوم
+ask DATE | اليوم كم
+ask DATE | اليوم كم في الشهر
+ask DATE | كم تاريخ اليوم الله يسعدك
+ask HIJRI | كم الهجري اليوم
+ask HIJRI | اليوم كم هجري
+ask BATTERY | كم باقي شحن
+ask BATTERY | كم باقي في البطاريه
+ask BATTERY | كم نسبة الشحن
+ask BATTERY | كم البطارية عندي
+ask CHARGING | الجوال قاعد يشحن؟
+ask CHARGING | هل جوالي يشحن
+ask VOLUME | كم الصوت الحين
+model | كم الساعة في دبي
+model | كم الساعة بكرة الاجتماع
+model | متى يأذن العصر
+model | كم باقي على المغرب
+model | كم باقي على رمضان
+model | كم تاريخ الخميس الجاي
+model | وش يوم العيد
+model | كم بطارية السماعات
+model | كم تكفيني البطارية
+model | ليش البطارية تخلص بسرعة
+model | كم البطارية تكفي
+model | هل الجوال يشحن بسرعة؟
+model | وش الجو اليوم
+model | كم الساعة والتاريخ
+== ar contacts
+call محمد | اتصل على محمد
+call امي | دقي على امي لو سمحتي
+call محمد | ممكن تتصل على محمد
+call ساره | ابيك تتصل بسارة
+call ابو فهد | دق لي على ابو فهد
+call خالد | اتصل بخالد الله يعافيك
+call ابوي | يا ليت تتصل على ابوي
+chat محمد | افتح محادثة محمد في الواتساب
+chat ساره | ممكن تفتح محادثة سارة بالواتس
+chat امي | افتح شات امي في الواتساب لو سمحت
+model | كلم محمد
+model | اتصل على محمد بعد ساعة
+model | لا تتصل على محمد
+model | اتصل على محمد واذا ما رد دق على خالد
+model | مين اتصل علي
+model | اتصل على اخر رقم
+model | ارسل لمحمد اني في الطريق
+model | قل لمحمد يتصل على خالد
+model | محمد يقول اتصل على خالد
+model | اتصل على محمد او سارة
+== ar links
+search "com.google.android.youtube" "سورة الكهف" | ابحث في اليوتيوب عن سورة الكهف
+search "com.google.android.youtube" "طريقة الكبسة" | دور لي في اليوتيوب على طريقة الكبسة
+search "com.google.android.youtube" "اهداف الهلال" | ممكن تبحث في اليوتيوب عن اهداف الهلال
+search "com.google.android.youtube" "سورة البقرة" | شغل سورة البقرة في اليوتيوب
+search "com.google.android.googlequicksearchbox" "فنادق ابها" | ابحث في قوقل عن فنادق ابها
+search "com.google.android.apps.maps" "صيدلية" | وين اقرب صيدلية
+search "com.google.android.apps.maps" "محطة بنزين" | ابي اقرب محطة بنزين الله يعافيك
+search "com.google.android.apps.maps" "مسجد" | دلني على اقرب مسجد
+route "المطار" | ودني المطار
+route "الرياض بارك" | ممكن تعطيني الطريق للرياض بارك
+route "جدة" | الطريق لجدة لو سمحت
+model | ودني البيت
+model | ابحث عن مطعم زين
+model | وين اقرب صيدلية فاتحة الحين
+model | ودني المطار ومر على المحطة
+model | ابحث في اليوتيوب عن سورة الكهف وارسلها لامي
+model | كم يبعد المطار
+model | ابحث في اليوتيوب عن هذا
+model | وين سيارتي
+== ar pages and notifications
+switch notifications "com.snapchat.android" off | اقفل اشعارات السناب
+switch notifications "com.whatsapp" off | ممكن تطفي اشعارات الواتساب
+switch notifications "com.zhiliaoapp.musically" off | وقف تنبيهات التيك توك الله يعافيك
+switch notifications "com.whatsapp" on | رجع اشعارات الواتس
+settings home | افتح الاعدادات
+settings home | ممكن تفتح لي الإعدادات
+settings wifi | افتح اعدادات الواي فاي لو سمحتي
+settings battery | ورني اعدادات البطاريه
+settings display | ادخل على اعدادات الشاشة
+settings app_notifications "com.whatsapp" | افتح اعدادات اشعارات الواتساب
+model | اقفل اشعارات قروب العايلة
+model | اقفل الاشعارات
+model | افتح اعدادات الواتساب
+model | اقفل اشعارات السناب لين بكرة
+model | غير لغة الجوال
+== ar traps for politeness
+model | نزل السناب
+model | ممكن ما تشغل الواي فاي
+model | ممكن تفتح الواتساب وترد على سارة
+model | ابي افتح حساب في السناب
+model | تكفى لا تتصل على محمد
+model | افتح الباب بسرعة
+model | طف النور
+model | شغل السيارة
+model | يا ليت الواي فاي يشتغل
+model | ابيك تعلمني كيف اطفي الواي فاي
+model | روح للبنك
+model | ابي اتصل
+model | الله يعافيك
+model | حول الجوال على البلوتوث
+model | اطلع من الواتساب
+model | ممكن تشغل الكشاف اذا ظلمت
+== en apps
+open "com.whatsapp" | Open WhatsApp
+open "com.whatsapp" | Can you open WhatsApp for me
+open "com.whatsapp" | Could you please open WhatsApp?
+open "com.google.android.youtube" | Hey, open YouTube
+open "com.google.android.youtube" | launch YouTube
+open "com.google.android.youtube" | Go to YouTube
+open "com.snapchat.android" | open up Snapchat please
+open "com.instagram.android" | I want you to open Instagram
+open "com.google.android.apps.maps" | open Google Maps
+open "com.sec.android.app.camera" | open the camera
+open "com.sec.android.app.camera" | start the camera
+open "com.sec.android.app.popupcalculator" | open the calculator
+model | open WhatsApp and text Sara I'm late
+model | don't open Snapchat
+model | open the app
+model | open WhatsApp when I get home
+model | why won't YouTube open
+model | close WhatsApp
+== en switches
+switch wifi on | turn on the Wi-Fi
+switch wifi on | can you turn on my wifi please
+switch wifi off | turn the wifi off
+switch wifi off | please switch off Wi-Fi now
+switch bluetooth on | could you turn on Bluetooth
+switch bluetooth off | turn off bluetooth for me
+switch airplane on | put my phone in airplane mode
+switch dark_mode on | switch to dark mode
+switch dnd on | put the phone on do not disturb
+switch mobile_data off | kill mobile data
+switch battery_saver on | turn on battery saver, thanks
+switch notifications "com.snapchat.android" off | can you turn off Snapchat notifications
+model | turn off the wifi at midnight
+model | is Bluetooth on?
+model | turn off wifi and turn on mobile data
+model | don't turn off Bluetooth
+model | turn on dark mode in YouTube
+model | connect to the home wifi
+== en light and sound
+torch on | turn on the flashlight please
+torch on | can you turn the flashlight on?
+torch on | I need the flashlight on
+torch off | turn off the torch now
+model | turn it up
+press volume_up | turn the volume up a bit
+press volume_up | can you raise the volume
+press volume_down | lower the volume a little please
+volume 40 | set the volume to 40 percent
+volume 100 | turn the volume all the way up
+volume mute | mute the sound
+switch brightness down | dim the screen a little
+switch brightness up | can you make the screen brighter?
+switch brightness 50 | set the brightness to 50 percent please
+switch ringer silent | put my phone on silent
+switch ringer vibrate | could you put the phone on vibrate
+switch ringer ring | take my phone off silent
+model | turn the volume to 5
+model | turn up the alarm volume
+model | turn down the lights
+model | mute the group chat
+model | raise the brightness 20 percent
+model | mute
+== en time
+timer 600 | set a timer for ten minutes please
+timer 300 | can you set a five minute timer
+timer 2700 | start a 45 minute timer for me
+timer 1800 | give me a timer for half an hour
+alarm 07:00 | wake me up at 7 am
+alarm 06:30 | set an alarm for 6:30 in the morning
+alarm 17:00 | set an alarm for 5 pm please
+settings alarms | show me my alarms
+model | wake me up at 7
+model | set an alarm for tomorrow at 7 am
+model | cancel the timer
+model | set a timer for the pasta
+model | wake me up at 7 am every day
+== en media and moving
+media pause | pause the music please
+media next | can you skip this song
+media next | play the next song
+media previous | go back to the previous song
+press back | go back please
+press home | go to the home screen
+scroll down | scroll down a bit
+scroll up | can you scroll up
+press notifications | show me my notifications
+model | play something nice
+model | go back to the chat with Sara
+model | scroll down and tap the first one
+model | I want to go home
+model | let's go home
+model | I want to go back to sleep
+model | next
+== en questions
+ask TIME | what time is it
+ask TIME | can you tell me what time it is?
+ask TIME | hey what's the time
+ask DATE | what's today's date
+ask BATTERY | how much battery do I have left
+ask BATTERY | what's my battery at?
+ask CHARGING | is my phone charging
+model | what time is it in Dubai
+model | what's the weather today
+model | what time does the bank close
+== en contacts and links
+call mohammed | call Mohammed
+call mom | can you call mom please
+chat sara | open my WhatsApp chat with Sara
+search "com.google.android.youtube" "pasta recipes" | search YouTube for pasta recipes
+search "com.google.android.apps.maps" "pharmacy" | where's the nearest pharmacy?
+route "Riyadh Park" | take me to Riyadh Park
+route "the airport" | can you give me directions to the airport
+model | call Mohammed and tell him I'm late
+model | take me home
+model | text Sara I'm on my way
+model | Ahmed said call Mohammed
+== en traps for politeness
+model | will you stop calling me
+model | can you go with me
+model | kill the lights
+model | could you not open WhatsApp
+model | can you open the door for me
+model | call me now
+model | let's open a bank account
+model | turn my phone off

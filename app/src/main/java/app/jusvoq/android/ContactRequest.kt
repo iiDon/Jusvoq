@@ -40,6 +40,8 @@ internal class ContactRequest private constructor(val name: String, val chat: Bo
         /** None of these is part of a name. They start a second task, a correction or a condition, or point at no one by name. */
         private val others = ("و او ثم بعدين لا مو مب بل قصدي اقصد في عن اذا لما له لها لهم مع " +
             "and or then no not actually mean meant wait on at in to from with via using for if when about " +
+            // a time, or a number of the call list
+            "بعد قبل بكره بكرا الساعه لين لما الليله اخر اول ثاني رقم الرقم نفس اللي حق after before later tomorrow tonight last first next number again every someone " +
             "me him her them it us back a an the my واتساب الواتساب واتس الواتس whatsapp").split(' ').toSet()
         private val secondTask = Regex("و(?:قل|قول|ارسل|رسل|كلم|خبر|اسال|اطلب|افتح|شغل|اتصل|دق|حط|بعد)\\p{L}*")
         private val politeEnd = Regex("[,،]? (?:please|لو سمحت|من فضلك)$")
@@ -47,7 +49,7 @@ internal class ContactRequest private constructor(val name: String, val chat: Bo
         /** One spelling for names as people say, type and save them. */
         fun fold(text: String) = Rules.norm(text.replace('’', '\''))
 
-        private fun sentence(key: String) = fold(QuickRequest.polite(key)).replace(politeEnd, "")
+        private fun sentence(key: String) = fold(PlainRequest.of(key)).replace(politeEnd, "")
 
         /** [key] is already normalized by [QuickRequest]. */
         fun from(key: String): ContactRequest? {

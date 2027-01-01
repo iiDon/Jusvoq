@@ -84,9 +84,9 @@ class WayRequestTest {
     }
 
     @Test fun completeRequestsNeedOnlyAShortSilence() {
-        for (text in listOf("طف الواي فاي", "turn on dark mode", "حط الجوال هزاز", "صامت", "اقفل اشعارات سناب شات", "ارفع السطوع", "brightness 40 percent"))
+        for (text in listOf("طف الواي فاي", "turn on dark mode", "حط الجوال هزاز", "صامت", "اقفل اشعارات سناب شات", "brightness 40 percent"))
             assertEquals(text, SentenceEnd.COMPLETE, SentenceEnd.after(text, apps))
-        for (text in listOf("السطوع على خمسين", "set the brightness to 40")) assertEquals(text, SentenceEnd.SETTLED, SentenceEnd.after(text, apps))
+        for (text in listOf("السطوع على خمسين", "ارفع السطوع", "set the brightness to 40")) assertEquals(text, SentenceEnd.SETTLED, SentenceEnd.after(text, apps))
         for (text in listOf("شغل الوضع", "turn on the", "turn off wifi and", "طف الواي فاي و")) assertNotEquals(text, SentenceEnd.COMPLETE, SentenceEnd.after(text, apps))
     }
 

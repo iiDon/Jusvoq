@@ -12,9 +12,13 @@ class SentenceEndTest {
     }
 
     @Test fun aCompleteLocalRequestNeedsAShortSilence() = check(SentenceEnd.COMPLETE,
-        "open WhatsApp", "Turn on the flashlight", "set a timer for 5 minutes", "what time is it", "What time is it?", "go back", "stop",
-        "volume 50 percent", "Open battery settings.", "again",
-        "افتح واتساب", "شغل الكشاف", "حط مؤقت 5 دقايق", "كم الساعة", "كم باقي بطارية؟", "ارجع", "وقف", "افتح إعدادات البلوتوث", "مرة ثانية")
+        "open WhatsApp", "Turn on the flashlight", "could you open WhatsApp", "stop now", "volume 50 percent", "Open battery settings.", "again",
+        "افتح واتساب", "شغل الكشاف", "ممكن تفتح لي الواتساب", "وقف خلاص", "افتح إعدادات البلوتوث", "مرة ثانية")
+
+    /** One word more makes another request: "stop the music", "ساعة ونص", "ارجع للشاشة الرئيسية", "كم الساعة في لندن". */
+    @Test fun aRequestThatOftenGoesOnWaitsALittleLonger() = check(SentenceEnd.SETTLED,
+        "stop", "go back", "turn up the volume", "set a timer for 5 minutes", "set an alarm for 7 am", "what time is it", "What time is it?",
+        "وقف", "ارجع", "ارفع الصوت", "حط مؤقت 5 دقايق", "صحني الساعة 7 الصبح", "كم الساعة", "كم باقي بطارية؟")
 
     @Test fun otherWordsThatCanStandAloneNeedALittleMore() = check(SentenceEnd.SETTLED,
         "find the brightness slider", "open the last email", "read the first one", "summarize this page",
@@ -42,9 +46,7 @@ class SentenceEndTest {
             assertEquals(SentenceEnd.SETTLED, SentenceEnd.after(w, apps, guide = true))
             assertEquals(SentenceEnd.SETTLED, SentenceEnd.after(w, readOnly = true))
         }
-        assertEquals(SentenceEnd.COMPLETE, SentenceEnd.after("كم الساعة", apps, guide = true))
-        assertNotEquals(SentenceEnd.COMPLETE, SentenceEnd.after("كم الساعة", readOnly = true))
-        assertEquals(SentenceEnd.COMPLETE, SentenceEnd.after("وقف", readOnly = true))
+        assertEquals(SentenceEnd.COMPLETE, SentenceEnd.after("وقف خلاص", readOnly = true))
     }
 
     @Test fun anAppThatIsNotInstalledIsNotAPhoneRequest() = check(SentenceEnd.SETTLED, "open Snapchat", "افتح سناب شات")

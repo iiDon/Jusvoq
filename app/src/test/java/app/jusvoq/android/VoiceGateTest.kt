@@ -232,7 +232,7 @@ class VoiceGateTest {
 
     @Test fun theWordsDecideHowLongTheSilenceMustBe() {
         for ((words, pieces) in listOf(
-            "افتح واتساب" to 12, "open WhatsApp" to 12, "كم الساعة" to 12, "turn on the flashlight" to 12,
+            "افتح واتساب" to 12, "open WhatsApp" to 12, "كم الساعة" to 19, "turn on the flashlight" to 12,
             "وين ألقى شريط السطوع" to 19, "find the brightness slider" to 19,
             "افتح واتساب و" to 38, "open WhatsApp and" to 38, "اتصل على محمد" to 38, "timer for twenty" to 38,
         )) {

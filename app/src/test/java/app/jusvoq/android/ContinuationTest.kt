@@ -177,9 +177,9 @@ class ContinuationTest {
 
     @Test fun withoutMoreWordsTheAnswerIsReadAfterTheOldLimit() {
         val rig = Rig()
-        rig.say("what time is it")
+        val silence = rig.say("what time is it")
         rig.final("what time is it")
-        val from = rig.time.now - 480
+        val from = rig.time.now - silence
         rig.sound(20, 100)
         val (at, text) = rig.said.single()
         assertEquals("It's 5 PM.", text)

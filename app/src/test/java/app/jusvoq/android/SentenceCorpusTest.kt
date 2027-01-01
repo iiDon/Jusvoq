@@ -1,0 +1,94 @@
+package app.jusvoq.android
+
+import org.junit.Assert.*
+import org.junit.Test
+
+/**
+ * Sentences as people say them, through the real routers in the order of [Chat]. A wrong action is the worst result, so there may be
+ * none. A "~" before a line marks one the phone could do but leaves to the model.
+ */
+class SentenceCorpusTest {
+    private class Sentence(val area: String, val expected: String, val text: String, val known: Boolean)
+
+    private fun read(name: String): List<Sentence> {
+        var area = ""
+        return checkNotNull(javaClass.getResourceAsStream("/$name")).bufferedReader().readLines().mapNotNull { line ->
+            if (line.startsWith("== ")) area = line.drop(3)
+            if (line.isBlank() || line.startsWith("#") || line.startsWith("== ")) null
+            else Sentence(area, line.removePrefix("~").substringBefore(" | ").trim(), line.substringAfter(" | ").trim(), line.startsWith("~"))
+        }
+    }
+
+    private val apps = AppNames(listOf("WhatsApp" to "com.whatsapp", "YouTube" to "com.google.android.youtube", "Snapchat" to "com.snapchat.android",
+        "TikTok" to "com.zhiliaoapp.musically", "Instagram" to "com.instagram.android", "X" to "com.twitter.android", "Telegram" to "org.telegram.messenger",
+        "Maps" to "com.google.android.apps.maps", "Chrome" to "com.android.chrome", "Gmail" to "com.google.android.gm", "Photos" to "com.google.android.apps.photos",
+        "Gallery" to "com.sec.android.gallery3d", "Camera" to "com.sec.android.app.camera", "Clock" to "com.sec.android.app.clockpackage",
+        "Calculator" to "com.sec.android.app.popupcalculator", "Spotify" to "com.spotify.music", "Play Store" to "com.android.vending",
+        "Google" to "com.google.android.googlequicksearchbox", "Phone" to "com.samsung.android.dialer", "Contacts" to "com.samsung.android.app.contacts",
+        "Messages" to "com.samsung.android.messaging", "Calendar" to "com.samsung.android.calendar", "Settings" to "com.android.settings"))
+
+    private fun route(text: String): String {
+        val request = SpeechDraft.Prepared(text).withApps(apps)
+        return when {
+            request.stop -> "stop"
+            request.question != null -> "ask ${request.question}"
+            request.unfinished || request.pausedQuestion -> "clarify"
+            request.command != null -> request.command
+            request.repeat -> "repeat"
+            request.contact != null -> (if (request.contact.chat) "chat " else "call ") + request.contact.name
+            else -> "model"
+        }
+    }
+
+    private fun check(name: String): List<Sentence> {
+        val all = read(name)
+        println("| $name | sentences | for the model | right | needlessly to the model | wrong action |")
+        fun row(title: String, some: List<Sentence>) = println("| $title | ${some.size} | ${some.count { it.expected == "model" }} | ${some.count { route(it.text) == it.expected }} | " +
+            "${some.count { it.expected != "model" && route(it.text) == "model" }} | ${some.count { route(it.text) !in setOf(it.expected, "model") }} |")
+        all.groupBy { it.area }.forEach(::row)
+        row("all", all)
+        for (s in all) route(s.text).let { if (it != s.expected) println("MISS ${s.area} | ${s.text} | wanted ${s.expected} | got $it") }
+        return all
+    }
+
+    @Test fun aQuarterOfTheCorpusBelongsToTheModel() {
+        val all = read("sentences.txt")
+        assertTrue("${all.size}", all.size >= 300 && all.count { it.area.startsWith("ar") } >= 200 && all.count { it.area.startsWith("en") } >= 90)
+        assertTrue(all.count { it.expected == "model" } * 4 >= all.size)
+        assertEquals("no sentence twice", all.size, all.map { it.text }.toSet().size)
+        for (s in all) if (s.expected.substringBefore(' ') !in setOf("model", "ask", "stop", "repeat", "call", "chat")) Lines.parse(s.expected)
+    }
+
+    @Test fun theSecondSet() {
+        for (s in check("sentences_second.txt")) assertEquals(s.text, if (s.known) "model" else s.expected, route(s.text))
+    }
+
+    /** These begin a thought of their own, which can follow any request. The gate still hears it and holds the action back. */
+    private val thoughts = setOf("اذا", "كل", "بعد", "الساعة", "في", "لمدة", "لين", "لا", "من", "حق", "when", "at", "in", "and", "but", "for")
+
+    @Test fun aCutOffSentenceIsNotTakenForACompleteOne() {
+        val wrong = ArrayList<String>()
+        for (s in read("sentences.txt") + read("sentences_second.txt")) {
+            val words = s.text.split(' ')
+            for (n in 1 until words.size) {
+                val cut = words.take(n).joinToString(" ")
+                if (SentenceEnd.after(cut, apps) == SentenceEnd.COMPLETE && route(cut) != route(s.text))
+                    if (words[n] !in thoughts && !words[n].startsWith('و')) wrong += "$cut | ${words[n]}"
+            }
+        }
+        assertEquals(emptyList<String>(), wrong)
+    }
+
+    @Test fun completeRequestsDoNotGetTheLongWait() {
+        for (s in read("sentences.txt") + read("sentences_second.txt")) when (s.expected.substringBefore(' ')) {
+            "model", "call", "chat" -> Unit // a name can always go on
+            "open", "torch", "media", "settings", "switch" -> if (!s.known && s.expected !in setOf("switch brightness up", "switch brightness down", "settings notifications"))
+                assertEquals(s.text, SentenceEnd.COMPLETE, SentenceEnd.after(s.text, apps))
+            else -> if (!s.known) assertNotEquals(s.text, SentenceEnd.OPEN, SentenceEnd.after(s.text, apps))
+        }
+    }
+
+    @Test fun nothingWrongIsDoneAndNothingNeedlesslyAsked() {
+        for (s in check("sentences.txt")) assertEquals(s.text, if (s.known) "model" else s.expected, route(s.text))
+    }
+}
