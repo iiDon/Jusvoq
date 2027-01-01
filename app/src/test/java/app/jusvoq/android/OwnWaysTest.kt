@@ -63,6 +63,8 @@ class OwnWaysTest {
         var onLook: () -> Unit = {}
         var onModel: () -> Unit = {}
         val book = WayBook(disk) { time.now }
+        var hinted = 0
+        fun hints() = Call.state.value.lines.count { it.text == WaysHint.SAID.en || it.text == WaysHint.SAID.ar }
 
         private val page get() = pages[at]
         fun shown(): WayScreen = page?.let { p ->
@@ -80,7 +82,8 @@ class OwnWaysTest {
             else p.to[title]?.let { at = it; scrolled = false }
         }
 
-        override val ways = if (readOnly) null else OwnWays(book, { enabled && !guide && !locked }, { WayPlace(version, build, language) }, ::shown) { before, run ->
+        override val ways = if (readOnly) null else OwnWays(book, { enabled && !guide && !locked }, { WayPlace(version, build, language) }, ::shown,
+            hint = WaysHint({ !enabled && hinted == 0 && !guide }) { hinted++ }) { before, run ->
             before()
             run(object : ReplayPhone {
                 override fun now() = time.now
@@ -339,6 +342,56 @@ class OwnWaysTest {
             assertEquals(1, rig.requests.size)
             assertEquals(0, rig.opens)
         }
+    }
+
+    // ---- the hint while the setting is off ----
+
+    private fun off(english: Boolean = true) = Rig(english = english).apply { enabled = false }
+    private fun Rig.twice(text: String = ASK, lines: List<String> = TASK, reply: String = "Done.") = repeat(2) { teach(text, lines, reply); undo() }
+
+    @Test fun theSameRequestTwiceBringsTheHintOnceAndKeepsNothingElse() {
+        for (english in listOf(true, false)) {
+            val rig = off(english)
+            rig.teach(ASK); rig.undo()
+            assertEquals(0, rig.hints())
+            rig.teach("  " + ASK.uppercase()); rig.undo()
+            assertEquals(1, rig.hints())
+            assertEquals(1, rig.hinted)
+            assertEquals("Shown, never read", listOf("Done.", "Done."), rig.said)
+            assertEquals("The reply is still above it", "Done.", Call.state.value.lines.let { it[it.size - 2].text })
+            rig.twice()
+            rig.twice("open the notes display")
+            assertEquals(1, rig.hints())
+            assertEquals(0, rig.disk.writes)
+            assertFalse(rig.known())
+        }
+    }
+
+    @Test fun theHintNeedsTwoFinishedRunsThatCouldBeLearned() {
+        fun none(why: String, rig: Rig = off(), run: Rig.() -> Unit) { rig.run(); assertEquals(why, 0, rig.hints() + rig.hinted) }
+        none("Different requests") { teach(ASK); undo(); teach("open the notes display"); undo() }
+        none("Not finished") { twice(reply = "I couldn't find it.") }
+        none("Another meaning each time") { twice("open that secret display again") }
+        none("Only an answer") { twice(lines = emptyList()) }
+        none("A step that is never learned") { twice(lines = TASK + "press back") }
+        none("Too many steps") { twice(lines = TASK + List(4) { "click \"Other\"" }) }
+        none("The user had to agree") { confirms = true; twice() }
+        none("The setting is on", Rig()) { twice() }
+        none("Guide mode", Rig(guide = true).apply { enabled = false }) { twice() }
+        none("Private", Rig(readOnly = true).apply { enabled = false }) { twice() }
+        none("Shown in an earlier session") { hinted = 1; twice(); hinted = 0 }
+    }
+
+    @Test fun aNewRequestComesBeforeTheHint() {
+        val rig = off()
+        rig.teach(ASK); rig.undo()
+        rig.script.addAll(TASK); rig.script += JSONObject().put("text", "Done.")
+        rig.onModel = { if (rig.script.size == 1) rig.time.later(1_000) { rig.start("what is that") } }
+        rig.ask(ASK)
+        rig.onModel = {}; rig.undo()
+        assertEquals(0, rig.hints())
+        rig.teach(ASK)
+        assertEquals("The next repeat brings it", 1, rig.hints())
     }
 
     @Test fun theFirstDifferenceIsLeftToTheModelWithATrueNote() {

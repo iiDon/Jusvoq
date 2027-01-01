@@ -179,6 +179,30 @@ internal object WayReplay {
     }
 }
 
+/**
+ * Tells the user once ever that their repeated requests can run without the model, after the same one went through it twice in this
+ * session. The sentences stay in memory. [wanted]: the setting is off and this was never said. [shown] keeps only that it was.
+ */
+internal class WaysHint(private val wanted: () -> Boolean, private val shown: () -> Unit) {
+    private val once = HashSet<String>()
+
+    fun trail(text: String) = if (wanted() && WayWords.learnable(text)) WayTrail(text, keeps = false) else null
+
+    /** True when the request of [trail], answered with [reply], is one that was finished like this before. */
+    @Synchronized
+    fun due(trail: WayTrail, reply: String) =
+        trail.onlyWatched && wanted() && WayWords.finished(reply, trail.sentence) && !once.add(WayWords.key(trail.sentence))
+
+    fun done() = shown()
+
+    companion object {
+        /** So that the reply can be read first. */
+        const val AFTER_MS = 4_000L
+        val SAID = Said("I can do repeated requests like this one faster: turn on Settings → Advanced settings → Remember how my tasks are done.",
+            "أقدر أعيد الطلبات المتكررة مثل هذا أسرع: فعّل الإعدادات ← الإعدادات المتقدمة ← تذكّر طريقة تنفيذ طلباتي.")
+    }
+}
+
 /** The user's own ways for one chat session. [on] is false in guide mode, while the phone is locked and unless the user turned it on. */
 internal class OwnWays(
     private val book: WayBook,
@@ -187,6 +211,7 @@ internal class OwnWays(
     private val look: () -> WayScreen?,
     /** Why something was not learned. Codes only, and only a debug build writes them down. */
     private val tell: (String) -> Unit = {},
+    val hint: WaysHint? = null,
     private val phone: suspend (beforeDispatch: () -> Unit, run: suspend (ReplayPhone) -> Unit) -> Unit,
 ) {
     fun load() { if (on()) book.load() }
@@ -198,9 +223,9 @@ internal class OwnWays(
     }
 
     fun trail(text: String): WayTrail? {
-        if (!on()) return null
+        if (!on()) return hint?.trail(text)
         if (!WayWords.learnable(text)) return null.also { tell("not learned: ${WayTrail.Why.SENTENCE}") }
-        return WayTrail(text, tell)
+        return WayTrail(text, tell = tell)
     }
 
     /** The words to say, or null when the open page says it. Throws [HandedOver] when the model must go on. */
@@ -217,7 +242,7 @@ internal class OwnWays(
 
     /** The model finished. [reply] is what it says. */
     fun learn(trail: WayTrail, reply: String) {
-        if (trail.spoiled || !on()) return
+        if (trail.spoiled || !trail.keeps || !on()) return
         if (!WayWords.finished(reply, trail.sentence)) return trail.spoil(WayTrail.Why.REPLY)
         val steps = look()?.let(trail::finish) ?: return
         val where = place(steps[0].after.app) ?: return trail.spoil(WayTrail.Why.APP_IS_GONE)

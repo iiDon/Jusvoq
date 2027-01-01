@@ -6,9 +6,10 @@ import kotlin.coroutines.CoroutineContext
 /**
  * What the model did for one request, written down while it happens. It travels with the tool calls of that request. Anything that is
  * not one of the few known steps, or that the screen does not prove, spoils it for good: then nothing is learned from this run.
- * [tell] gets the reason, never a word of the user or the screen.
+ * [tell] gets the reason, never a word of the user or the screen. With [keeps] off it writes nothing down and never looks at the
+ * screen: it only says whether the steps are of the kind that can be learned.
  */
-internal class WayTrail(val sentence: String, private val tell: (String) -> Unit = {}) : AbstractCoroutineContextElement(Key) {
+internal class WayTrail(val sentence: String, val keeps: Boolean = true, private val tell: (String) -> Unit = {}) : AbstractCoroutineContextElement(Key) {
     /** Why a run teaches nothing. */
     enum class Why {
         /** The run did not begin by opening an app or a Settings page. */
@@ -43,6 +44,8 @@ internal class WayTrail(val sentence: String, private val tell: (String) -> Unit
     private var wasOpen = false
     /** The page was scrolled, so the next control may not be on the first screen. */
     private var moved = false
+    /** How many steps ran while nothing is kept. */
+    private var count = 0
     @Volatile var spoiled = false
         private set
 
@@ -58,6 +61,7 @@ internal class WayTrail(val sentence: String, private val tell: (String) -> Unit
     @Synchronized
     fun before(c: Command, title: String?, look: () -> WayScreen) {
         if (spoiled) return
+        if (!keeps) return kind(c, title)
         when (c.verb) {
             "wait", "say", "note", "done" -> Unit
             "open", "settings" -> if (steps.isNotEmpty() || moved) spoil(Why.OPENED_TWICE) else if ('"' in c.app) spoil(Why.NO_NAME) else pending =
@@ -76,6 +80,23 @@ internal class WayTrail(val sentence: String, private val tell: (String) -> Unit
             else -> spoil(Why.OTHER_ACTION)
         }
     }
+
+    /** The rules of [before] that need no look at the screen. */
+    private fun kind(c: Command, title: String?) {
+        when (c.verb) {
+            "wait", "say", "note", "done" -> return
+            "open", "settings" -> if (count > 0) return spoil(Why.OPENED_TWICE)
+            "scroll" -> if (count == 0) return spoil(Why.STARTED_ELSEWHERE) else if (c.text == "left" || c.text == "right") return spoil(Why.OTHER_ACTION)
+                else if (c.text != "to") return
+            "click" -> if (count == 0) return spoil(Why.STARTED_ELSEWHERE) else if (c.target is Target.At || title.isNullOrBlank()) return spoil(Why.NO_NAME)
+                else if (WayWords.never(title)) return spoil(Why.CALL_OR_MEDIA)
+            else -> return spoil(Why.OTHER_ACTION)
+        }
+        if (++count > MOST + 1) spoil(Why.TOO_MANY_STEPS)
+    }
+
+    /** True when it ran to its end with steps that can be learned, but nothing was kept. */
+    @get:Synchronized val onlyWatched get() = !keeps && !spoiled && count > 0
 
     private fun click(c: Command, title: String?, look: () -> WayScreen) {
         if (steps.isEmpty()) return spoil(Why.STARTED_ELSEWHERE)

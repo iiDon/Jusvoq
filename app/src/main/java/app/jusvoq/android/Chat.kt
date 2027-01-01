@@ -729,7 +729,15 @@ internal class Chat(
     private fun learn(trail: WayTrail?, reply: String) {
         if (trail == null || trail.spoiled) return
         val before = inputs
-        scope.launch { if (inputs == before && Call.active) agent.ways?.learn(trail, reply.replace(SILENT, "")) }
+        val said = reply.replace(SILENT, "")
+        if (trail.keeps) scope.launch { if (inputs == before && Call.active) agent.ways?.learn(trail, said) }
+        else agent.ways?.hint?.takeIf { it.due(trail, said) }?.let { hint ->
+            scope.launch {
+                delay(WaysHint.AFTER_MS)
+                // Not in the middle of something new. Then the next repeat brings it.
+                if (inputs == before && !prefs.guide && notice(WaysHint.SAID, always = false, read = false)) hint.done()
+            }
+        }
     }
 
     /**
