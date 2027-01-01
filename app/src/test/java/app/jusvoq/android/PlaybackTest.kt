@@ -45,6 +45,7 @@ class PlaybackTest {
         var searchReceipt = AppLinks.results("YouTube")
         var pressReceipt = "pressed \"$title\""
         var fails = false
+        var pressFails: String? = null
         var onRun: () -> Unit = {}
         override val appNames = AppNames(listOf("YouTube" to AppLinks.YOUTUBE, "Spotify" to AppLinks.SPOTIFY))
         override val player = if (!sensed) null else object : Player {
@@ -72,7 +73,7 @@ class PlaybackTest {
         private fun execute(c: Command): String {
             when (c.verb) {
                 "search" -> { screen = results; if (AppLinks.player(searchReceipt) != null) pressedAt = time.now; return searchReceipt }
-                "click" -> { screen = after; pressedAt = time.now; return pressReceipt }
+                "click" -> { pressFails?.let { throw ActionFailed(it) }; screen = after; pressedAt = time.now; return pressReceipt }
                 "open" -> { screen = page(AppLinks.YOUTUBE, "Home", "Search", "You"); return "opened YouTube" }
             }
             return "media volume is 20%"
@@ -139,6 +140,52 @@ class PlaybackTest {
         assertEquals(listOf("شغّلت «$title»."), Rig(english = false).ask(known[0], press).said)
         // The model can still ask or say that nothing fits.
         assertEquals(listOf("None of these fits."), Rig().ask(known[0], "None of these fits.").said)
+    }
+
+    // ---- the phone chooses by itself, see [VideoRows] ----
+
+    private val real = page(AppLinks.YOUTUBE, "إعلان - تعلم القرآن - سيتم فتح الرابط في نافذة جديدة", "$title - 31 دقيقة و35 ثانية -  - تلاوات - 1.2 مليون مشاهدة - قبل 4 أشهر - تشغيل الفيديو",
+        "سورة الكهف - 28 دقيقة -  - أحمد - 3 آلاف مشاهدة - قبل سنة - تشغيل الفيديو")
+
+    @Test fun aResultWithoutDoubtNeedsNoModel() {
+        for (words in known) {
+            val rig = Rig().apply { results = real }.ask(words)
+            println("PLAY the phone chooses: %d requests, says %s".format(rig.requests.size, rig.said))
+            assertEquals(0, rig.requests.size)
+            assertEquals(listOf("search", "click"), rig.ran)
+            assertEquals(listOf("Playing \"$title\"."), rig.said)
+        }
+        val taste = Rig().apply { results = real }.ask("شغل اجمل تلاوة سورة الكهف في اليوتيوب", press)
+        assertEquals("A taste is for the model", 1, taste.requests.size)
+        assertTrue("Nothing was pressed" in taste.requests[0])
+    }
+
+    @Test fun whatThePhoneChoseIsNotPressedAgain() {
+        for ((why, set) in listOf<Pair<String, Rig.() -> Unit>>("An ad first" to { after = withAd }, "No sound" to { sound = null }, "Music before" to { before = true },
+            "Another app" to { after = page("com.android.chrome", "A", "B", "C") })) {
+            val rig = Rig().apply { results = real; set() }.ask(known[0], "Here it is.")
+            assertEquals(why, listOf("search", "click"), rig.ran)
+            assertEquals(why, 1, rig.requests.size)
+            assertTrue(why, "no proof that it plays" in rig.requests[0] && "Look at the screen below" in rig.requests[0] && "Nothing was pressed" !in rig.requests[0])
+            assertTrue("$why: the page as it is now", rig.after.lines()[1] in rig.requests[0])
+        }
+        assertTrue("shows an ad" in Rig().apply { results = real; after = withAd }.ask(known[0]).requests[0])
+        val alone = Rig().apply { results = real; sound = null; fails = true }.ask(known[0])
+        assertEquals(listOf("I pressed the video, but I can't confirm that it plays."), alone.said)
+    }
+
+    @Test fun aPressThatFailsOrACorrectionLeavesItToTheUserAndTheModel() {
+        val failed = Rig().apply { results = real; pressFails = "The button changed. Inspect it again." }.ask(known[0], "I see.")
+        assertEquals(1, failed.requests.size)
+        assertTrue("which did not work" in failed.requests[0] && "The button changed" in failed.requests[0])
+        val rig = Rig().apply { results = real; sound = null }
+        rig.onRun = { rig.onRun = {}; rig.time.later(400) { rig.chat.ask("no, the short one") } }
+        rig.ask(known[0])
+        assertEquals(1, rig.requests.size)
+        assertTrue("no, the short one" in rig.requests[0] && "chose a result without a model" in rig.requests[0])
+        val stopped = Rig().apply { results = real; sound = null }
+        stopped.onRun = { stopped.time.later(400) { stopped.chat.ask("stop") } }
+        assertEquals(0, stopped.ask(known[0]).requests.size)
     }
 
     @Test fun withoutAModelTheResultsAreStillTheAnswer() {

@@ -495,9 +495,26 @@ internal class Chat(
             if (ok && plays && AppLinks.opened(receipt)) {
                 opened = LocalReply.done(line, receipt, prefs.english)
                 searched = true
-                found = results(try { Lines.parse(line).text } catch (_: BadLine) { "" })
-                first.put(words("[from the app, not the user: it ran \"${line.replace('"', '\'')}\" for this request. $receipt. Nothing was pressed. " +
-                    "Click the best match below now with finishes=true, not an ad or a Short that does not match.]"))
+                val wanted = try { Lines.parse(line).text } catch (_: BadLine) { "" }
+                val page = results(wanted)
+                found = page
+                var next = "Nothing was pressed. Click the best match below now with finishes=true, not an ad or a Short that does not match."
+                VideoRows.pick(page, wanted)?.takeIf { !corrected() }?.let { row ->
+                    val press = "click #${row.id}"
+                    val start = PlayProof.before(agent.player)
+                    val step = withContext(ChatInputGuard({ awaitRest() }, ::corrected)) { agent.run(ToolCall("", "act", JSONObject().put("lines", JSONArray().put(press)))) }
+                    val did = step.optJSONArray("done")?.optString(0).orEmpty()
+                    done += "chose a result without a model: " + did.ifEmpty { "blocked or unverified" }
+                    if (corrected()) return if (did.isEmpty()) "" else SILENT
+                    val pressed = step.optBoolean("ok")
+                    if (pressed && start != null) played(listOf(press), listOf(did), step, page, start)?.let { return it }
+                    if (corrected()) return SILENT
+                    found = step.optString("screen").ifEmpty { agent.seen() }
+                    next = if (pressed) "Then it $did, the first video with all the words, but has no proof that it plays. ${step.optString("playback")} Look at the screen below before you press anything."
+                        else "It tried to press \"${row.title.replace('"', '\'')}\", which did not work: ${step.optString("error")} Continue from the screen below."
+                    if (pressed) opened = if (prefs.english) "I pressed the video, but I can't confirm that it plays." else "ضغطت الفيديو، بس ما قدرت أتأكد إنه اشتغل."
+                }
+                first.put(words("[from the app, not the user: it ran \"${line.replace('"', '\'')}\" for this request. $receipt. $next]"))
                 return@let
             }
             if (ok) AppLinks.player(receipt)?.let { label ->
