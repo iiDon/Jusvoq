@@ -112,6 +112,8 @@ internal class Chat(
         // The phone may handle this itself, so the name must not leave it yet.
         if (!prefs.guide && ContactRequest.expected(words)) return
         if (agent.ways?.find(words) != null) return
+        // "الساعة ثمان الا ربع" only misses its "الصبح".
+        if (talking && !prefs.guide && NumberRequest.begins(QuickRequest.normalized(words))) return
         if (cycle !== this.cycle) { this.cycle = cycle; asked = 0 }
         if (early?.key == key) return // offered again, now that the user is silent
         if (asked >= if (talking) MAX_EARLY - 1 else MAX_EARLY) return
@@ -151,6 +153,10 @@ internal class Chat(
         early?.cancel()
         early = null
     }
+
+    /** The reading to use of a sentence the recognizer heard in several ways. */
+    fun choose(readings: List<String>, scores: FloatArray?): String? =
+        if (readOnly || prefs.guide) readings.firstOrNull() else OtherHearing.choose(readings, scores, agent.appNames, busy)
 
     /** Pieces of silence that end a sentence with these partial words. */
     fun silenceAfter(words: String): Int {

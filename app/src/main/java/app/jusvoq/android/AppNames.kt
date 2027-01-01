@@ -7,6 +7,7 @@ package app.jusvoq.android
 internal class AppNames(entries: List<Pair<String, String>>) {
     private val packages = entries.mapTo(HashSet()) { it.second }
     private val byName = entries.groupBy({ key(QuickRequest.normalized(it.first)) }, { it.second }).mapValues { it.value.toSet() }
+    private val labels = entries.groupBy({ it.second }, { it.first })
     // One package can show two icons, such as Phone and Contacts. Opening the package may start the wrong one.
     private val twoIcons = entries.distinct().groupingBy { it.second }.eachCount().filterValues { it > 1 }.keys
 
@@ -27,6 +28,12 @@ internal class AppNames(entries: List<Pair<String, String>>) {
         byName.keys.any { it.startsWith("$start ") } || ALIASES.any { (other, ids) -> other.startsWith("$start ") && ids.none { it == find(name) } && ids.any { it in packages } }
     }
 
+    /** What people call the installed ones of the [KNOWN] apps: the label and a few names in the spoken language. */
+    fun spoken(english: Boolean): List<String> = KNOWN.flatMap { (ids, names) ->
+        val app = ids.filter { it in packages }.singleOrNull() ?: return@flatMap emptyList()
+        labels[app].orEmpty().take(1) + names.filter { name -> name.any { it in 'a'..'z' } == english }.take(2)
+    }.distinct()
+
     /** With or without the Arabic article. */
     private fun alias(name: String): String? = key(name).let { ALIASES[it] ?: ALIASES["ال$it"] ?: ALIASES[it.removePrefix("ال")] }
         ?.filter { it in packages }?.singleOrNull()
@@ -37,9 +44,9 @@ internal class AppNames(entries: List<Pair<String, String>>) {
 
         val NONE = AppNames(emptyList())
 
-        /** Common names that differ from the label. They count only when exactly one of the packages is installed. */
-        internal val ALIASES: Map<String, List<String>> = buildMap {
-            fun app(vararg packages: String, names: String) = names.split("|").forEach { put(key(it), packages.toList()) }
+        /** The same as written, for [spoken]. */
+        private val KNOWN: List<Pair<List<String>, List<String>>> = buildList {
+            fun app(vararg packages: String, names: String) = add(packages.toList() to names.split("|"))
             app("com.whatsapp", names = "whatsapp|واتساب|واتس اب|واتس")
             app("com.google.android.youtube", names = "youtube|you tube|يوتيوب|يوتوب")
             app("com.instagram.android", names = "instagram|انستقرام|انستغرام|انستجرام|انستا")
@@ -60,6 +67,11 @@ internal class AppNames(entries: List<Pair<String, String>>) {
                 "com.sec.android.app.camera", "com.google.android.GoogleCamera", "com.android.camera2",
                 "com.android.camera", "com.huawei.camera", "com.oplus.camera", names = "camera|الكاميرا|كاميرا|الكاميره",
             )
+        }
+
+        /** Common names that differ from the label. They count only when exactly one of the packages is installed. */
+        internal val ALIASES: Map<String, List<String>> = buildMap {
+            for ((packages, names) in KNOWN) for (name in names) put(key(name), packages)
         }
     }
 }

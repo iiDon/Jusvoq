@@ -392,6 +392,73 @@ class VoiceGateTest {
         assertTrue(gate.tooSoon)
     }
 
+    @Test fun aRecognizerThatFailsDoesNotTakeTheFirstWordsWithIt() {
+        gate.open()
+        gate.arm()
+        hear(20, 30)
+        val first = hear(3000, 10)
+        gate.attach(Pipe())
+        val rest = hear(3000, 15)
+        gate.end(words = false, failed = true)
+        assertTrue("someone is already talking", gate.arm())
+        val more = hear(3000, 5)
+        val next = Pipe()
+        gate.attach(next)
+        val live = hear(3000, 1)
+        val all = first + rest + more + live
+        assertEquals(all, next.got.takeLast(all.size))
+        assertEquals("and the moment before the voice", VoiceGate.BEFORE - 1, next.got.size - all.size)
+    }
+
+    @Test fun aFailureIsNotTakenForNoiseAndAnOldSentenceIsNotRepeated() {
+        gate.open()
+        gate.attach(Pipe())
+        hear(3000, 40)
+        gate.end(words = false, failed = true)
+        gate.pause(); gate.open(); gate.arm()
+        val before = asked
+        hear(500, 3)
+        assertEquals("a soft voice is still heard", before + 1, asked)
+        gate.attach(Pipe())
+        hear(3000, 10); hear(20, 30)
+        gate.finish()
+        time += VoiceGate.AGAIN_MS
+        gate.end(words = false, failed = true)
+        assertFalse("nobody waits for it any more", gate.arm())
+    }
+
+    @Test fun silenceOrWordsGiveNothingBack() {
+        for (words in listOf(true, false)) {
+            gate.pause(); gate.open()
+            gate.attach(Pipe())
+            hear(3000, 20); hear(20, 20)
+            gate.finish()
+            gate.end(words)
+            assertFalse(gate.arm())
+        }
+    }
+
+    @Test fun theDebugSwitchesOnlyChangeHowTheSoundArrives() {
+        var way = VoiceGate.Handover()
+        var now = 0L
+        val own = VoiceGate({ now }, {}, {}, {}, {}) { way }
+        fun say(loud: Int, pieces: Int) = List(pieces) { now += 40; sound(loud).also { own.hear(it, own.epoch) } }
+        fun run(next: VoiceGate.Handover, ready: Int = 0): Triple<Int, Int, Pipe> {
+            way = next
+            own.pause(); own.open()
+            val said = say(3000, 20)
+            val pipe = Pipe()
+            own.attach(pipe)
+            val after = List(40) { i -> if (i == ready) own.ready(); say(3000, 1); pipe.got.size }
+            assertEquals(said, pipe.got.filter { it.any { b -> b != 0.toByte() } }.take(20))
+            return Triple(after[0], after[9], pipe)
+        }
+        assertEquals(21, run(VoiceGate.Handover()).first)
+        assertTrue(run(VoiceGate.Handover(lead = 12)).third.got.take(12).all { piece -> piece.all { it == 0.toByte() } })
+        assertEquals(2 to 20, run(VoiceGate.Handover(pace = 2)).let { it.first to it.second })
+        assertEquals(0 to 30, run(VoiceGate.Handover(wait = true), ready = 5).let { it.first to it.second })
+    }
+
     @Test fun theRecognizerHasHeardAllOnlyInSilenceAndWhenItReadEverything() {
         assertNull("its own microphone", gate.heardOut())
         val pipe = say(null, late = VoiceGate.HEARD_OUT - 1)

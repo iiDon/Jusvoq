@@ -34,6 +34,10 @@ internal class SystemSpeech(
     private val silenceAfter: (String) -> Int,
     /** The same for a reply to these final words, see [Chat.replyAfter]. */
     private val replyAfter: (String) -> Int,
+    /** Words the recognizer should expect, see [SpeechHints]. */
+    private val hints: () -> ArrayList<String>,
+    /** One of several readings, see [OtherHearing]. */
+    private val choose: (List<String>, FloatArray?) -> String?,
     /** Looks for a phone call right now where Android does not tell, see [ModeCheck]. May call [hold]. */
     private val checkPhone: () -> Unit,
     /** The first sound of a reply. */
@@ -87,7 +91,10 @@ internal class SystemSpeech(
         onIgnored = { main.post(::useItsMicrophone) },
         onFinished = { main.postDelayed(noAnswer, 10_000) },
         onLevel = { Call.level.value = it },
+        // adb shell setprop log.tag.JusvoqLead DEBUG, and the same for JusvoqPace, JusvoqReady and JusvoqNoHints
+        handover = { if (BuildConfig.DEBUG) VoiceGate.Handover(if (debug("JusvoqLead")) 12 else 0, if (debug("JusvoqPace")) 2 else Int.MAX_VALUE, debug("JusvoqReady")) else VoiceGate.Handover.NORMAL },
     )
+    private fun debug(tag: String) = BuildConfig.DEBUG && android.util.Log.isLoggable(tag, android.util.Log.DEBUG)
 
     /** What our own microphone knows about someone who goes on after a pause. */
     val listening: Listening get() = gate
@@ -172,6 +179,8 @@ internal class SystemSpeech(
                     putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                     putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                     putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, recognizers[ladder.step].offline)
+                    // A recognizer that does not know it ignores it.
+                    if (Build.VERSION.SDK_INT >= 33 && !debug("JusvoqNoHints")) putStringArrayListExtra(RecognizerIntent.EXTRA_BIASING_STRINGS, hints())
                 }
                 if (Build.VERSION.SDK_INT >= 33 && own != null) SoundPipe().let { gate.attach(it); it.addTo(request) }
                 input.setRecognitionListener(Listener(cycle))
@@ -315,7 +324,7 @@ internal class SystemSpeech(
 
     /** True when the same recognizer should try again with its own microphone. */
     private fun soundEnded(words: Boolean, error: Int?): Boolean {
-        val ended = gate.end(words)
+        val ended = gate.end(words, failed = error != null && error != SpeechRecognizer.ERROR_NO_MATCH && error != SpeechRecognizer.ERROR_SPEECH_TIMEOUT)
         main.removeCallbacks(noAnswer) // after end(), which is the last moment it can be posted
         if (ended == null) return false
         return ownSoundFor()?.let { sound.ended(it, ended, words, error) } == true
@@ -511,7 +520,8 @@ internal class SystemSpeech(
 
         override fun onResults(results: Bundle?) {
             checkPhone() // what was said into a phone call is no request
-            val text = said.result(first(results))
+            val readings = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
+            val text = said.result(if (interruptions.doubtful) readings.firstOrNull() else choose(readings, results?.getFloatArray(SpeechRecognizer.CONFIDENCE_SCORES)))
             if (!route.result(text)) return
             if (text.isNullOrBlank()) interruptions.settle(null)
             soundEnded(words || !text.isNullOrBlank(), error = null)

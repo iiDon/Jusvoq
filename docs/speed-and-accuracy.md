@@ -220,6 +220,16 @@ An alarm is set locally only with its part of the day (“الساعة 7 الص�
 
 **Cut-off sentences.** The test cuts every sentence after each word. Where the shorter part already is a complete request that gets 0.48 s, the next word must begin a thought of its own, such as “و…”, “اذا”, “بعد”, “in” or “when”. Those can follow any request, and nobody can know it earlier. The gate still listens then, and holds the action back when it hears more.
 
+### What the recognizer hears
+
+**Words to expect.** From Android 13 on every start carries [`EXTRA_BIASING_STRINGS`](https://developer.android.com/reference/android/speech/RecognizerIntent#EXTRA_BIASING_STRINGS): the fixed list in `SpeechHints` and the names of installed apps that `AppNames` knows, at most 130. The documentation gives no limit for number or length and does not say which recognizers use them, only that an extra may be ignored. **Whether it helps was not measured yet.**
+
+**Another reading.** A recognizer can give [several results](https://developer.android.com/reference/android/speech/SpeechRecognizer#RESULTS_RECOGNITION), the likeliest first. `OtherHearing` takes a later one only when the first is no request the phone knows, and the other opens an app or a Settings page, or changes a switch, the volume or the flashlight, and differs by one confused letter (ط/ت, غ/ف, ق/ف …) or the lost "فاي". "Stop" counts while a task runs. Never calls, chats, searches, routes, timers, alarms or answers, and nothing when two readings do different things or the recognizer finds the other one less than half as likely. `SentenceCorpusTest` confuses every letter of every sentence this way: none that belongs to the model becomes an action.
+
+**First words.** A recognizer that broke down, because it was busy, offline or did not have the language, used to take the sound it already had with it, and the next one began in the middle of the sentence. Now the next one gets all of it again, when the voice ended less than 3 s ago. Such a failure also no longer counts the voice as noise of the room. If a first word is still lost, a debug build can hand over the sound differently: `adb shell setprop log.tag.JusvoqLead DEBUG` adds 0.48 s of silence in front, `JusvoqPace` hands over at most twice as fast as real time, `JusvoqReady` waits up to 1 s for the recognizer to say that it listens, and `JusvoqNoHints` leaves out the words to expect. `INFO` turns each one off.
+
+**Times.** While somebody may still be talking, "حط منبه الساعة ثمان الا ربع" makes no early request: its "الصبح" is likely still to come, and then the phone does it alone.
+
 ## When the voice may start
 
 No reply used to be read before 1.52 s of silence. Now the **final** words are judged by the same `SentenceEnd`: words that sound complete need 0.76 s, all others still 1.52 s. The long wait also stays

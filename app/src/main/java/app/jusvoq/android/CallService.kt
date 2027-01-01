@@ -129,7 +129,8 @@ class CallService : Service() {
             speech = SystemSpeech(this, prefs.english, prefs.replyVoice, onEarly = { cycle, words, talking -> chat?.prepare(cycle, words, talking) },
                 onEarlyDrop = { chat?.dropEarly() }, onCut = { chat?.cutShort(it) },
                 silenceAfter = { chat?.silenceAfter(it) ?: SentenceEnd.OPEN },
-                replyAfter = { chat?.replyAfter(it) ?: SentenceEnd.OPEN }, checkPhone = { modeCheck?.now() }, onHeard = { chat?.replyHeard() }) { chat?.ask(it) }
+                replyAfter = { chat?.replyAfter(it) ?: SentenceEnd.OPEN }, checkPhone = { modeCheck?.now() },
+                hints = { SpeechHints.of(prefs.english, agent.appNames, access.readOnly) }, choose = { readings, scores -> chat?.choose(readings, scores) ?: readings.firstOrNull() }, onHeard = { chat?.replyHeard() }) { chat?.ask(it) }
             chat = Chat(scope, brain, agent, ChatMemory(memory::add), prefs.chatSettings(), { speech?.speak(it) }, ::trace, pendingEnd,
                 SystemClock::elapsedRealtime, checkNotNull(speech).listening, parts = speech) {
                 deferEnd(it, null)

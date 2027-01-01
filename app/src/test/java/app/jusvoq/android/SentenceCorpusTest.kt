@@ -63,6 +63,20 @@ class SentenceCorpusTest {
         for (s in check("sentences_second.txt")) assertEquals(s.text, if (s.known) "model" else s.expected, route(s.text))
     }
 
+    /** Every sentence with one letter or a "فاي" that a recognizer may have confused: no such reading may turn a request for the model into an action. */
+    @Test fun aSecondReadingNeverActsOnASentenceForTheModel() {
+        val pairs = listOf("طت", "تد", "غف", "قف", "تف", "قك", "غق", "سص", "ذز", "زظ", "ضظ", "حه", "ثس").flatMap { listOf(it, it.reversed()) }
+        fun near(text: String) = text.indices.flatMap { i -> pairs.filter { it[0] == text[i] }.map { text.replaceRange(i, i + 1, it[1].toString()) } } + text.replace("واي فاي", "واي") + text.replace("واي", "واي فاي")
+        var saved = 0
+        for (s in read("sentences.txt") + read("sentences_second.txt")) for (other in near(s.text).filter { it != s.text }) {
+            if (s.expected == "model") for (busy in listOf(true, false)) assertEquals(s.text, OtherHearing.choose(listOf(s.text, other), null, apps, busy))
+            // The other way round: the confused one came first.
+            else if (OtherHearing.choose(listOf(other, s.text), null, apps, false) == s.text) { saved++; assertEquals(s.expected, route(s.text)) }
+        }
+        println("Second reading: $saved confused sentences are understood again")
+        assertTrue("$saved", saved > 100)
+    }
+
     /** What Android's recognizer really wrote for spoken Arabic: joined words, lost letters and a lost first word. */
     @Test fun spellingsOfTheSpeechRecognizer() {
         for ((text, expected) in listOf(

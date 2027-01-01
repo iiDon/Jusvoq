@@ -11,7 +11,12 @@ internal class VoiceGate(
     private val onIgnored: () -> Unit,
     private val onFinished: () -> Unit,
     private val onLevel: (Float) -> Unit,
+    /** How the sound gets to the recognizer. Only a debug build ever changes it, to compare. */
+    private val handover: () -> Handover = { Handover.NORMAL },
 ) : Listening {
+    /** [lead]: pieces of silence before everything else. [pace]: pieces handed over at most for each new one. [wait]: nothing before the recognizer says that it listens. */
+    class Handover(val lead: Int = 0, val pace: Int = Int.MAX_VALUE, val wait: Boolean = false) { companion object { val NORMAL = Handover() } }
+
     /** Where the recognizer reads our sound. No call may block. */
     interface Sink {
         /** Takes all of [pcm] or nothing. */
@@ -52,6 +57,10 @@ internal class VoiceGate(
     private var firstAt = 0L
     private var movedAt = 0L
     private var readyAt: Long? = null
+    private var attachedAt = 0L
+    private var way = Handover.NORMAL
+    /** What this cycle's recognizer got. When it fails, the next one needs it. */
+    private val handed = ArrayDeque<ByteArray>()
 
     private var enough = SENTENCE_END // silence that ends this sentence, see [SentenceEnd]
     private var changedAt: Long? = null // when its partial words last changed
@@ -104,6 +113,7 @@ internal class VoiceGate(
         ear = null
         talkedOver = false
         waiting.clear()
+        handed.clear()
         voiceAt = null
         gap = false
         next = false
@@ -155,7 +165,11 @@ internal class VoiceGate(
         written = 0
         pieces = 0
         movedAt = now()
+        attachedAt = movedAt
         readyAt = null
+        handed.clear()
+        way = handover()
+        repeat(way.lead) { waiting.addFirst(ByteArray(PIECE)) }
         enough = SENTENCE_END
         changedAt = null
         sound = null
@@ -227,15 +241,24 @@ internal class VoiceGate(
         onFinished()
     }
 
-    /** The cycle is over. Null when it did not run on our sound. */
+    /**
+     * The cycle is over. Null when it did not run on our sound. [failed]: the recognizer broke down, which says nothing about the sound.
+     * Somebody who still talks, or did a moment ago, would lose their first words with it, so the next recognizer gets all of it again.
+     */
     @Synchronized
-    fun end(words: Boolean): Ended? {
+    fun end(words: Boolean, failed: Boolean = false): Ended? {
         val last = sink ?: return null
         checkTaken(last)
         val result = Ended(if (written == 0L) null else taken, voiced)
         // Steady noise is not a voice. Without this it would start one cycle after another.
-        if (!words && recent > floor) floor = recent
+        if (!words && !failed && recent > floor) floor = recent
         if (feeding) sentenceOver(itself = true)
+        if (failed && voiced && voiceAt.let { it != null && now() - it <= AGAIN_MS }) {
+            waiting.addAll(0, handed.filter { piece -> waiting.none { it === piece } })
+            while (waiting.size > WAITING) waiting.removeFirst()
+            talking = true
+        }
+        handed.clear()
         going = false
         detach()
         return result
@@ -319,9 +342,12 @@ internal class VoiceGate(
         val time = now()
         pieces++
         if (talking) voiced = true
-        while (waiting.isNotEmpty() && to.offer(waiting.first())) {
+        var left = if (way.wait && readyAt == null && time - attachedAt < READY_MS) 0 else way.pace
+        while (left-- > 0 && waiting.isNotEmpty() && to.offer(waiting.first())) {
             if (written == 0L) firstAt = time
-            written += waiting.removeFirst().size
+            handed.addLast(waiting.removeFirst())
+            written += handed.last().size
+            if (handed.size > WAITING) handed.removeFirst()
             movedAt = time
         }
         checkTaken(to)
@@ -369,6 +395,9 @@ internal class VoiceGate(
         const val MAY_GO_ON_MS = 2000L
         const val IGNORED_MS = 2000L
         const val STUCK_MS = 3000L
+        /** A sentence that ended longer ago is not tried again: nobody expects it any more. */
+        const val AGAIN_MS = 3000L
+        private const val READY_MS = 1000L
         /** Someone spoke this long after the words last changed, so words are still missing. */
         const val UNHEARD_MS = 600L
         private const val PIECE = 1280 // bytes
