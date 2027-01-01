@@ -149,6 +149,9 @@ class DeviceActionsTest {
         val open = "open \"com.whatsapp\""
         assertTrue("permission" in LocalReply.failed(open, "$open: ${PhoneControl.PROMPT_START} more", english = true)!!)
         assertTrue("couldn't confirm" in LocalReply.failed(open, "$open: Started WhatsApp, but", english = true)!!)
+        assertTrue("A settings page says why too", "permission" in LocalReply.failed("settings wifi", "settings wifi: ${PhoneControl.PROMPT_START} more", english = true)!!)
+        assertEquals("افتح قفل الجوال أول.", LocalReply.failed("settings wifi", "settings wifi: ${PhoneControl.LOCKED}", english = false))
+        assertNull(LocalReply.failed("settings wifi", "settings wifi: x", english = true))
         assertNull(LocalReply.failed("press back", "press back: x", english = true))
     }
 }

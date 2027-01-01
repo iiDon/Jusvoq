@@ -265,7 +265,7 @@ internal object LocalReply {
     /** Null when the general "couldn't verify" sentence says enough. */
     fun failed(line: String, error: String, english: Boolean): String? {
         val open = line.startsWith("open ")
-        if (!open && !needed(line)) return null
+        if (!open && !line.startsWith("settings ") && !needed(line)) return null
         val why = error.removePrefix("$line: ")
         val said = replies[why] ?: when {
             why == PhoneControl.LOCKED -> Said("Unlock the phone first.", "افتح قفل الجوال أول.")

@@ -1,6 +1,7 @@
 package app.jusvoq.android
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -125,9 +126,11 @@ class FirstActionGuardTest {
     // ---- the guard lasts until an action gets through ----
 
     /** Runs one action the way PhoneControl does: guarded only while the launch is still remembered. */
-    private class Launch(val screen: FakeFocus, val until: Long) {
+    private class Launch(val screen: FocusScreen, val until: Long) {
         var guarded = true
+        fun skip(ms: Long) { (screen as FakeFocus).now += ms }
         var relaunched = false
+        var page: Focus? = null
         val touched = mutableListOf<String>()
         val stops = mutableListOf<Pair<Guard, String?>>()
 
@@ -135,7 +138,7 @@ class FirstActionGuardTest {
             val act: suspend () -> String = { body(); touched += name; name }
             if (!guarded) return act()
             return guardFirstAction(screen, until, { guard, ran -> stops += guard to ran; PromptStop("prompt") },
-                { guarded = false }, { relaunched }, act)
+                { guarded = false }, { relaunched }, { page?.let { ScreenSettle.came(screen::now) { screen.focus() == it } } == true }, act)
         }
     }
 
@@ -143,7 +146,7 @@ class FirstActionGuardTest {
         val launch = Launch(FakeFocus(1250L, listOf(1500L to Focus.NONE, 5000L to Focus.HIDDEN)), until)
         repeat(3) {
             assertThrows(PromptStop::class.java) { runBlocking { launch.action("press") } }
-            launch.screen.now += 1000
+            launch.skip(1000)
         }
         assertEquals(emptyList<String>(), launch.touched)
         // The person answered it, so the app has focus again.
@@ -167,15 +170,40 @@ class FirstActionGuardTest {
 
     @Test fun aPromptThatCameUpAsTheActionRanKeepsTheGuard() = runBlocking {
         val launch = Launch(FakeFocus(until, listOf(until + 1 to Focus.HIDDEN)), until)
-        assertThrows(PromptStop::class.java) { runBlocking { launch.action("press") { launch.screen.now += 100 } } }
+        assertThrows(PromptStop::class.java) { runBlocking { launch.action("press") { launch.skip(100) } } }
         assertEquals(listOf<Pair<Guard, String?>>(Guard.HIDDEN to "press"), launch.stops)
         assertTrue(launch.guarded)
+    }
+
+    @Test fun aSlowPageIsNotTakenForAHiddenPrompt() {
+        // Nothing has the focus, then an empty window does, then the page is there. A page that never comes stays a stop.
+        fun run(comes: Long?): Pair<String?, Launch> {
+            val time = VirtualTime()
+            val changes = listOf(until + 1 to Focus.NONE, until + 400 to Focus.HIDDEN) + listOfNotNull(comes?.let { until + it to Focus.TARGET })
+            val focus = object : FocusScreen {
+                override fun now() = until + time.now
+                override suspend fun sleep(ms: Long) = kotlinx.coroutines.delay(ms)
+                override fun focus() = changes.lastOrNull { it.first <= now() }?.second ?: Focus.OTHER
+            }
+            val launch = Launch(focus, until).apply { page = Focus.TARGET }
+            var said: String? = null
+            kotlinx.coroutines.CoroutineScope(time).launch { said = try { launch.action("settings wifi") { kotlinx.coroutines.delay(100) } } catch (_: PromptStop) { null } }
+            time.run()
+            return said to launch
+        }
+        val (said, launch) = run(1_200)
+        assertEquals("settings wifi", said)
+        assertEquals(emptyList<Pair<Guard, String?>>(), launch.stops)
+        assertTrue("The app can still ask", launch.guarded)
+        val (never, stopped) = run(null)
+        assertEquals(null, never)
+        assertEquals(listOf<Pair<Guard, String?>>(Guard.HIDDEN to "settings wifi"), stopped.stops)
     }
 
     @Test fun openingAnAppLeavesItsPromptToItsOwnLaunch() = runBlocking {
         // The old guard is still held when the next command opens an app that asks at once.
         val launch = Launch(FakeFocus(until, listOf(until + 1 to Focus.HIDDEN)), until)
-        assertEquals("open", launch.action("open") { launch.relaunched = true; launch.screen.now += 100 })
+        assertEquals("open", launch.action("open") { launch.relaunched = true; launch.skip(100) })
         assertEquals(emptyList<Pair<Guard, String?>>(), launch.stops)
         assertTrue(launch.guarded)
     }
