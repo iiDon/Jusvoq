@@ -164,7 +164,7 @@ class RoomTalkTest {
         val room = listOf(633.0, 762.0, 673.0, 662.0, 690.0, 682.0)
         for (loud in room) { clock += 5_000; talk.silent(loud) }
         for (loud in listOf(1_107.0, 1_060.0, 1_020.0)) { clock += 3_000; assertTrue("$loud", talk.pass("sentence number $loud", loud)) }
-        for (loud in listOf(853.0, 762.0)) { clock += 3_000; assertFalse("$loud", talk.pass("another sentence $loud", loud)) }
+        for ((text, loud) in listOf("heavy rain tonight" to 853.0, "trains were late" to 762.0)) { clock += 3_000; assertFalse(text, talk.pass(text, loud)) }
     }
 
     @Test fun whileJusvoqWaitsForAnAnswerNothingIsHeldBack() {
