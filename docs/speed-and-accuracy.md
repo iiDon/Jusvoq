@@ -352,9 +352,18 @@ Every chat step used to send a screenshot and ask for low reasoning effort. Now 
 | Open YouTube and search in it | 2 | 1 |
 | Two switches on the open page | 2 | 1 |
 | A Settings page, then two switches on it | 3 | 2 |
-| Open YouTube, search, play the first | 3 | 3 |
+| Open YouTube, search, play the first | 3 | 3, or 2 with the sound |
 
-The last one keeps its look: nothing on the phone proves that the right video plays. The app also cannot prove a plain press or typed words, so a reply with one of them goes back to the model as before. The saving needs a model that sends the commands together and marks them as the end.
+The app cannot prove a plain press or typed words, so a reply with one of them goes back to the model as before. The saving needs a model that sends the commands together and marks them as the end.
+
+**Playback.** A last press in a music or video app is proved by the sound (`PlayProof`): nothing could be heard right before it, then the media stream is active for 0.6 s within 3 s, the media volume is above zero, our own voice is silent, the same app is in front and the page shows no new ad label. Android does not tell apps who plays, so this proves only that something plays, and the reply says only that, with the pressed title. Anything else goes on with the model, which then gets the page as it is after the wait. "Play … on YouTube" used to end at the results. Now the phone opens them and the model presses one.
+
+| Request (fake model, `PlaybackTest`) | Requests before | Now |
+| --- | ---: | ---: |
+| "Play X on YouTube", "شغل X في اليوتيوب" | 0, only the results opened. Playing one took a second sentence and 2 requests | 1, and it plays |
+| The same in words only the model understands | 3 | 2 |
+| "Open YouTube, search for X, play the first" | 3 | 2 |
+| "Play X on Spotify" | 0, start not confirmed | 0, start confirmed by the sound |
 
 `TypicalRequestsBenchmark` runs five requests through the real chat, request builder and HTTP client against a local fake server, with `gpt-6.1-terra`. Phone, pictures (75 kB) and model replies are synthetic. Before is commit 1147e24.
 

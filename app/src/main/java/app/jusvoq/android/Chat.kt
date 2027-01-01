@@ -62,6 +62,8 @@ internal class Chat(
         val presence: Any? = null,
         /** The user asked this before in the same words, and the phone knows how it was done. */
         val own: OwnWay? = null,
+        /** [command] only opens results, and one of them should play. */
+        val plays: Boolean = false,
         val mic: Long = Call.state.value.micGeneration,
     )
 
@@ -294,7 +296,7 @@ internal class Chat(
         val contact = if (readOnly || prefs.guide || busy) null else request.contact
         // The shipped shortcuts come first.
         val own = if (readOnly || prefs.guide || busy || command != null || contact != null) null else agent.ways?.find(text)
-        add(Said(JSONArray().put(words(text)), scope.async { text }, command, contact, speech, ready, timing, presence(), own = own))
+        add(Said(JSONArray().put(words(text)), scope.async { text }, command, contact, speech, ready, timing, presence(), own = own, plays = command != null && request.plays))
     }
 
     /** The phone understands it by itself, so it was meant for the phone. "Call your mother" is also said in a room. */
@@ -452,12 +454,18 @@ internal class Chat(
             if (corrected()) listen(first)
         }
         val timing = heard.lastOrNull()?.timing
+        // Said when the phone opened the results, but no model can be reached to choose one.
+        var opened: String? = null
+        var searched = false
+        var found: String? = null
         heard.singleOrNull()?.command?.let { attempt ->
             if (attempt.repeat && !scrolls.valid(attempt, prefs.guide)) {
                 clarify(corrected())
                 return SILENT
             }
             val line = attempt.line
+            val plays = heard.single().plays
+            val sound = if (plays) PlayProof.before(agent.player) else null
             val result = withContext(ChatInputGuard({ awaitRest() }, ::corrected)) {
                 agent.shortcut(attempt) {
                     // Recheck after acquiring the action lock. A correction can arrive while queued.
@@ -483,6 +491,21 @@ internal class Chat(
                 // The model goes on from the page that is open now, and knows what was already done.
                 first.put(words("[from the app, not the user: it ran \"${line.replace('"', '\'')}\" for this request. $why Continue from the screen below.]"))
                 return@let
+            }
+            if (ok && plays && AppLinks.opened(receipt)) {
+                opened = LocalReply.done(line, receipt, prefs.english)
+                searched = true
+                found = results(try { Lines.parse(line).text } catch (_: BadLine) { "" })
+                first.put(words("[from the app, not the user: it ran \"${line.replace('"', '\'')}\" for this request. $receipt. Nothing was pressed. " +
+                    "Click the best match below now with finishes=true, not an ad or a Short that does not match.]"))
+                return@let
+            }
+            if (ok) AppLinks.player(receipt)?.let { label ->
+                if (sound?.started { !corrected() } == true) {
+                    done += "media sound started"
+                    return AppLinks.playing(label).let { if (prefs.english) it.en else it.ar }
+                }
+                if (corrected()) return SILENT
             }
             // An opened page or app is its own answer. A flashlight or a volume may not be visible.
             if (ok) return LocalReply.done(line, receipt, prefs.english) ?: SILENT
@@ -532,7 +555,7 @@ internal class Chat(
         // Only a request of its own can be learned, never what is left of another route or a recording.
         val trail = heard.singleOrNull()?.takeIf { !readOnly && it.command == null && it.contact == null && it.own == null }
             ?.let { asked() }?.let { agent.ways?.trail(it) }
-        val screen = agent.seen()
+        val screen = found ?: agent.seen()
         StepTrace.mark("read")
         // Early work counts only when the same window still shows exactly the same elements.
         val ready = heard.singleOrNull()?.takeIf { it.own == null }?.early
@@ -601,7 +624,7 @@ internal class Chat(
             } catch (e: Exception) {
                 live?.withdraw()
                 if (live?.started == true) broken += live.spoken + if (live.cut) CUT else BROKE
-                return cut ?: throw e
+                return cut ?: opened?.takeIf { acted == 0 } ?: throw e
             } finally { heard.lastOrNull()?.timing?.model(request, early != null, brain.onPlan) }
             awaitRest()
             guard?.requireCurrent()
@@ -650,6 +673,7 @@ internal class Chat(
             var unseen = false
             var last: JSONObject? = null
             val results = ArrayList<JSONObject>()
+            var sound: PlayProof? = null
             var missed = false
             var seen: String? = null
             for ((index, c) in calls.withIndex()) {
@@ -663,6 +687,7 @@ internal class Chat(
                         steps.last = index == calls.lastIndex
                         val action = call.name in ACTIONS
                         if (action) heard.lastOrNull()?.timing?.acting()
+                        if (steps.last && finishingPress(call) && agent.player?.media(PlayProof.app(shown)) == true) sound = PlayProof.before(agent.player)
                         withContext(ChatInputGuard({ awaitRest() }, ::corrected) + steps + (trail ?: EmptyCoroutineContext)) { agent.run(call) }
                             .also {
                                 completed.add(call)
@@ -685,11 +710,14 @@ internal class Chat(
                 if (call.id.isNotEmpty()) r.put("id", call.id)
                 back.put(JSONObject().put("functionResponse", r))
             }
-            closing(calls, results, shown, step, acted, asked())?.takeIf { accepted && !corrected() }?.let {
+            if (results.any { r -> r.optJSONArray("done")?.let { ran -> (0 until ran.length()).any { AppLinks.opened(ran.optString(it)) } } == true }) searched = true
+            closing(calls, results, shown, step, acted, asked(), searched, sound)?.takeIf { accepted && !corrected() }?.let {
                 learn(trail, it)
                 return it
             }
             if (calls.indices.any { calls[it].optString("name") in ACTIONS && results[it].optBoolean("ok") }) acted++
+            // Waiting for the sound took a moment, and the page may have gone on.
+            if (sound != null && last?.has("screen") == true) seen = last?.optString("screen")
             // The reply ended early after a step that skipped its look, or no step reads the screen, like a search that found its
             // target. The model must still see where it got to: old screens never pass for the current one.
             if (unseen || seen == null && !readOnly && last != null) seen = agent.seen().also { last?.put("screen", it) }
@@ -746,9 +774,11 @@ internal class Chat(
 
     /**
      * The words that end the turn without another model request, or null. Only when the model said that this reply finishes the
-     * request, its words agree, and the app itself verified the result of every command in it. [acted]: how many replies before it did something.
+     * request, its words agree, and the app itself verified the result of every command in it. [acted]: how many replies before it did
+     * something. [searched]: the results of a search were opened, which also opened their app. [sound]: see [PlayProof], for a last press.
      */
-    private fun closing(calls: List<JSONObject>, results: List<JSONObject>, before: String, step: Int, acted: Int, words: String?): String? {
+    private suspend fun closing(calls: List<JSONObject>, results: List<JSONObject>, before: String, step: Int, acted: Int, words: String?,
+        searched: Boolean, sound: PlayProof?): String? {
         if (readOnly || words == null || calls.isEmpty() || results.size != calls.size || results.any { !it.optBoolean("ok") }) return null
         if (calls.last().optJSONObject("args")?.opt("finishes") != true) return null
         val lines = calls.flatMap { call ->
@@ -761,10 +791,43 @@ internal class Chat(
         }
         // More parts than steps, or a question: something is left to do or to say. Several commands are as many steps, but then a
         // reply before them that only looked around is none.
-        val most = if (lines.size == 1) step else acted + lines.count { !it.startsWith("wait") }
+        val most = (if (lines.size == 1) step else acted + lines.count { !it.startsWith("wait") }) +
+            if (sound != null && searched && opens.containsMatchIn(Rules.norm(words))) 1 else 0
         if (Difficulty.parts(words) > most || '?' in words || '؟' in words) return null
         val receipts = results.flatMap { r -> r.optJSONArray("done")?.let { done -> (0 until done.length()).map(done::optString) }.orEmpty() }
-        return StepResult.closing(lines, receipts, results.last(), before, prefs.english, SILENT)
+        StepResult.closing(lines, receipts, results.last(), before, prefs.english, SILENT)?.let { return it }
+        return played(lines, receipts, results.last(), before, sound ?: return null)
+    }
+
+    private fun finishingPress(call: ToolCall) = call.name == "act" && call.args.opt("finishes") == true &&
+        call.args.optJSONArray("lines")?.let { it.optString(it.length() - 1).trim().startsWith("click ") } == true
+
+    /** The last command was a press that started playback in the same app. An ad is not what was asked for. */
+    private suspend fun played(lines: List<String>, receipts: List<String>, result: JSONObject, before: String, sound: PlayProof): String? {
+        if (lines.size != receipts.size) return null
+        val title = PlayProof.title(receipts.last()) ?: return null
+        val earlier = if (lines.size == 1) "" else
+            StepResult.closing(lines.dropLast(1), receipts.dropLast(1), result, before, prefs.english, SILENT) ?: return null
+        val started = sound.started { !corrected() }
+        if (corrected()) return null
+        val page = agent.seen()
+        result.put("screen", page)
+        if (!started || PlayProof.app(page) != PlayProof.app(before)) return null
+        if (PlayProof.ad(page, before)) {
+            result.put("playback", "sound started, but the page shows an ad")
+            return null
+        }
+        return listOf(earlier.replace(SILENT, ""), PlayProof.said(title, prefs.english)).filter { it.isNotEmpty() }.joinToString(" ")
+    }
+
+    /** The page of results. The search field shows the [words] before any result does, so that one line is given a moment more. */
+    private suspend fun results(words: String): String {
+        repeat(2) {
+            val page = agent.seen()
+            if (corrected() || page.lineSequence().count { AppLinks.shows(words, it) } > 1) return page
+            delay(RESULTS_MS)
+        }
+        return agent.seen()
     }
 
     /** The user stopped [spoken] before its end, so the model must not take all of it as heard. A private session keeps no log. */
@@ -844,6 +907,9 @@ internal class Chat(
     internal companion object {
         private const val SILENT = "[silent]"
         private const val MAX_EARLY = 2
+        private const val RESULTS_MS = 400L
+        /** "Open YouTube, search for …": the search opens the app too. */
+        private val opens = Regex("^(?:\\S+ ){0,3}(?:open|launch|افتح|افتحي)(?= )")
         private const val LONGEST_REST = 8_000L
         private val ACTIONS = setOf("act", "settings")
         /** The only tools a learned task may have used. */

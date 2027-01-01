@@ -109,7 +109,6 @@ class InstantChatTest {
         val search = "search \"${AppLinks.YOUTUBE}\" \"سورة الكهف\""
         for ((words, line, receipt, reply) in listOf(
             listOf("ابحث في يوتيوب عن سورة الكهف", search, AppLinks.results("YouTube"), "Results are open in YouTube."),
-            listOf("شغل سورة الكهف في يوتيوب", search, AppLinks.results("YouTube"), "Results are open in YouTube."),
             listOf("navigate to Riyadh Park", "route \"Riyadh Park\"", AppLinks.directions("Maps"), "Directions are open in Maps. Start when you're ready."),
         )) {
             val rig = Rig()

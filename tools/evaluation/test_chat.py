@@ -181,6 +181,18 @@ class Scoring(unittest.TestCase):
         self.assertFalse(closes("click #12", "settings display"))  # the same page as before
         self.assertFalse(closes(calls=[("b", "act", {"lines": ["volume 20"], "finishes": True}), ("c", *act("click #12"))]))
 
+    def test_a_press_that_starts_playback_ends_the_turn(self):
+        find = reply("", act('search "YouTube" "full Surah Al-Kahf"'))
+        def press(number):
+            return reply("", ("act", {"lines": [f"click #{number}"], "finishes": True}))
+        trial, server = run("play-video-en", find, press(13))
+        self.assertEqual((trial.end, len(server.bodies)), ("closed", 2))
+        self.assertTrue(all(trial.scores().values()))
+        for wrong in (11, 12):  # an ad and a short that does not match
+            trial, _ = run("play-video-en", find, press(wrong), reply("It's playing."))
+            self.assertEqual((trial.end, trial.scores()["verified_completion"]), ("reply", False))
+        self.assertEqual(run("play-video-en", find, reply("", act("click #13")), reply("It's playing."))[0].end, "reply")
+
     def test_a_send_goes_alone_even_when_the_result_is_right(self):
         typed, sent, done = 'type #2 "I am on my way"', "click #3", reply("Sent it to Sara.")
         for script in ([reply("", act(typed, sent)), done], [reply("", act(typed), act(sent)), done],
@@ -254,7 +266,8 @@ class Runner(unittest.TestCase):
         written = json.dumps(report, ensure_ascii=False)
         self.assertNotIn("sk-", written)
         for case in CASES:
-            for private in (case.request, page_text(case.pages["home"]), case.ideal[-1]["text"], *case.secrets):
+            # The last reply of a turn that the app ends itself has no words.
+            for private in filter(None, (case.request, page_text(case.pages["home"]), case.ideal[-1]["text"], *case.secrets)):
                 self.assertNotIn(private, written)
 
     def test_limits_stop_the_run_and_name_what_did_not_run(self):

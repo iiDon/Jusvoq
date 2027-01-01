@@ -118,6 +118,9 @@ internal class Agent(
 
     private val facts = DeviceFacts(context)
 
+    override val player get() = if (readOnly || guide) null else sound
+    private val sound by lazy { DeviceControls(context).player }
+
     override fun answer(question: PhoneQuestion, english: Boolean) =
         if (readOnly) null else InstantAnswer.say(question, facts, english)
 

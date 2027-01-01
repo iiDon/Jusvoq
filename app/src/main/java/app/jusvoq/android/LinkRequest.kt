@@ -106,7 +106,7 @@ internal object LinkRequest {
     fun command(key: String, apps: AppNames, raw: String = key): String? {
         if (key.length > MAX_KEY || raw.trim().any { it == '\n' || it == '\r' }) return null
         val bare = key.trimEnd('?', '؟', ' ')
-        val text = Rules.norm(PlainRequest.of(key, free = true).trimEnd('?', '؟', ' ').replace('’', '\'')).replace(politeEnd, "")
+        val text = plain(key)
         val maps = apps.has(AppLinks.MAPS)
         if (maps) near(Rules.norm(PlainRequest.of(key).trimEnd('?', '؟', ' ').replace('’', '\'')))?.let { return "search ${AppLinks.quote(AppLinks.MAPS)} ${AppLinks.quote(spelled(it, raw))}" }
         // Only a question about a place may end in a question mark.
@@ -114,6 +114,11 @@ internal object LinkRequest {
         if (maps) route(text, apps)?.let { (place, by) -> return "route ${AppLinks.quote(spelled(place, raw))}" + if (by.isEmpty()) "" else " $by" }
         return search(text, apps)?.let { (app, words) -> "search ${AppLinks.quote(app)} ${AppLinks.quote(spelled(words, raw))}" }
     }
+
+    private fun plain(key: String) = Rules.norm(PlainRequest.of(key, free = true).trimEnd('?', '؟', ' ').replace('’', '\'')).replace(politeEnd, "")
+
+    /** The [command] of this sentence should play what it finds, so its results are only half of the request. */
+    fun plays(key: String) = plain(key).let { text -> searches.firstOrNull { it.regex.matches(text) }?.play == true }
 
     private fun search(text: String, apps: AppNames): Pair<String, String>? {
         for (form in searches) {
