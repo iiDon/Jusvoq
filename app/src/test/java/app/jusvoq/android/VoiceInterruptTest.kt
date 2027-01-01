@@ -15,7 +15,7 @@ class VoiceInterruptTest {
     }
 
     /** One reply in a room. [echo] is how much of it the microphone hears, [late] by how many pieces of 40 ms. */
-    private class Room(private val echo: Double, private val late: Int = 2, headset: Boolean = false, seed: Int = 1, pace: Double = 1.0) {
+    private class Room(private val echo: Double, private val late: Int = 2, headset: Boolean = false, seed: Int = 1, pace: Double = 1.0, learned: Boolean = false) {
         var time = 1_000L
         var stops = 0
         val gate = VoiceGate({ time }, { stops++ }, {}, {}, {})
@@ -35,7 +35,7 @@ class VoiceInterruptTest {
             known.format(16_000, 1)
             known.reached(0)
             gate.open()
-            gate.guard(ReplyEar(known.takeUnless { headset }))
+            gate.guard(ReplyEar(known.takeUnless { headset }, ReplyEar.Echo(echo * 1.2, 9000.0).takeIf { learned }, time + 2_000))
         }
 
         fun play(pieces: Int, user: Int = 0): List<ByteArray> = List(pieces) {
@@ -65,6 +65,58 @@ class VoiceInterruptTest {
         val live = room.play(1, user = 2000)
         assertTrue(pipe.got.containsAll(spoken + live))
         assertSame("nothing is missing between them", spoken.first(), pipe.got[pipe.got.size - spoken.size - 1])
+    }
+
+    @Test fun onASpeakerTheRecognizerGetsTheUserAndNotTheReplyBeforeThem() {
+        for (seed in 1..10) for (known in listOf(true, false)) {
+            val room = Room(echo = 0.02, seed = seed, learned = known)
+            val reply = room.play(if (known) 8 else 100)
+            val user = room.play(if (known) ReplyEar.PRIVATE else ReplyEar.SPEAKER, user = 6000)
+            assertEquals(1, room.stops)
+            val pipe = Pipe()
+            room.gate.attach(pipe)
+            val live = room.play(1, user = 6000).single()
+            assertEquals("every word of the user", user + live, pipe.got.takeLast(user.size + 1))
+            val before = pipe.got.dropLast(user.size + 1)
+            assertTrue("nothing of the reply but the moment of a first letter", before.dropLast(ReplyEar.ONSET).all { piece -> piece.all { it == 0.toByte() } })
+            assertSame(reply.last(), before.last())
+        }
+    }
+
+    @Test fun whatWasSaidBeforeTheReplyCouldBeHeardIsKept() {
+        var time = 1_000L
+        val gate = VoiceGate({ time }, {}, {}, {}, {})
+        fun hear(loud: Int, pieces: Int) = List(pieces) { time += 40; sound(loud).also { gate.hear(it, gate.epoch) } }
+        val known = ReplySound { time }
+        known.format(16_000, 1)
+        repeat(200) { known.add(sound(5000)) }
+        gate.open()
+        val before = List(4) { sound(900) }
+        gate.guard(ReplyEar(known, ReplyEar.Echo(0.02, 5000.0), time + 2_000), before)
+        val starting = hear(20, 3) // the engine takes a moment
+        known.reached(0)
+        val own = hear(100, 5)
+        val user = hear(4000, ReplyEar.PRIVATE)
+        assertTrue(gate.talkedOver)
+        val pipe = Pipe()
+        gate.attach(pipe)
+        hear(4000, 1)
+        assertEquals(before + starting, pipe.got.take(7))
+        assertTrue(pipe.got.subList(7, 7 + own.size - ReplyEar.ONSET).all { piece -> piece.all { it == 0.toByte() } })
+        assertEquals(user, pipe.got.drop(12).take(user.size))
+    }
+
+    @Test fun aLatePartOfTheReplyDoesNotMakeItsBeginningUnheard() {
+        var time = 0L
+        val known = ReplySound { time }
+        known.format(16_000, 1)
+        repeat(5) { known.add(sound(5000)) }
+        assertFalse(known.began(time))
+        known.reached(0)
+        time = 3_000
+        known.format(16_000, 1, 1)
+        known.reached(0, 1)
+        assertTrue(known.began(40))
     }
 
     @Test fun aShortNoiseInAHeadsetStopsNothing() {

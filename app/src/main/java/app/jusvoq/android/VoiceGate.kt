@@ -267,6 +267,8 @@ internal class VoiceGate(
             waiting.addLast(pcm)
             while (waiting.size > ReplyEar.KEEP) waiting.removeFirst()
             if (!it.hear(level, floor, now())) return
+            // The recognizer would take the end of our own reply for the first words of the user.
+            for (back in it.own) if (back <= waiting.size) waiting[waiting.size - back] = ByteArray(pcm.size)
             ear = null
             talking = true
             quiet = 0

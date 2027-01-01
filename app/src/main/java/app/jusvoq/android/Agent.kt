@@ -362,6 +362,7 @@ internal class Agent(
             } catch (_: NotReachable) { false }
             override suspend fun again() = c.again()
             override suspend fun more() = long?.let { (element, now) -> c.loadsMore(element, now.total) } == true
+            override suspend fun ownSearch() = c.ownSearch(shown, first)
 
             // The page may already hold it below or above: go straight there instead of paging.
             override suspend fun jump() = row == null && !guide && reveal(target)
@@ -387,6 +388,7 @@ internal class Agent(
             override suspend fun back() = scroll(if (row == null) "scroll up" else "scroll ${if (sides.size == 2) order[1] else order[0]} #$row")
         }
         val found = NameSearch.run(target, if (guide) 0 else if (row != null) 20 else if (visual) NameSearch.DOWN else NameSearch.ALL, exact, visual, pages) { trip = it }
+        fun stopped() = trip?.ended == NameSearch.Ended.OWN_SEARCH
         // A visual lookup may finish after the user has changed the target.
         currentCoroutineContext()[ChatInputGuard]?.requireCurrent()
         val e = when (found) {
@@ -396,12 +398,15 @@ internal class Agent(
             is NameSearch.Similar -> if (found.titles.size > 1) {
                 return failed("Nothing has exactly this name, and several are similar. Ask which one, or use its exact name.")
                     .put("similar", similar(found)).put("screen", shown.describe()).put("searched", trip!!.told())
+                    .putOpt("hint", if (stopped()) c.pageSearch(shown, first) else null)
             } else candidates.getOrNull(found.index)
             NameSearch.None -> null
         }
         if (e != null) {
             val out = JSONObject().put("ok", true).put("found", true).put("element", e.line)
             if (found !is NameSearch.Other && !titled(e, target) && Titles.key(e.name) != Titles.key(target)) out.put("exact", false)
+            // Only a similar one of a few screens: the exact one may still be further down.
+            if (stopped() && found is NameSearch.Similar) out.put("searched", trip!!.told()).putOpt("hint", c.pageSearch(shown, first))
             // Opening the row and changing its switch are two targets, so the model gets both.
             candidates.filter { it !== e && it.control && it.name.isNotEmpty() && titled(e, it.name) }.singleOrNull()?.let { out.put("control", it.line) }
             if (mark.isBlank() || !prefs.drawing) {

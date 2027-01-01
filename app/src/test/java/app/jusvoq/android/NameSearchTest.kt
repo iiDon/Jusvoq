@@ -278,6 +278,61 @@ class NameSearchTest {
         assertTrue(runBlocking { NameSearch.run(stuck.items[90], NameSearch.ALL, false, false, never) } is NameSearch.Exact)
     }
 
+    /** Rows show [text] until [late] ms after they came onto the screen. With [never] these stay like that. */
+    private class Slow(val phone: Phone, val late: Long, val text: String = "…", val never: Set<Int> = emptySet()) : NamePages by phone {
+        private val since = HashMap<Int, Long>()
+        private fun shown() = phone.screen.mapIndexed { i, name ->
+            val at = phone.at + i
+            if (at in never || phone.clock - since.getOrPut(at) { phone.clock } < late) text else name
+        }
+        override suspend fun names(): List<String> { val title = phone.names().first(); return listOf(title) + shown() }
+        override fun list(): NameList { val now = phone.list(); return NameList(shown().mapIndexed { i, name -> NameRow(name, now.rows[i].position) }, now.total, now.jumps, now.loading, now.up) }
+        override suspend fun again() { phone.clock += 40 }
+    }
+
+    @Test fun rowsThatStillLoadTheirNamesAreNotRead() {
+        for (text in listOf("…", "...", "Loading", "جار التحميل")) for (sorted in listOf(true, false)) {
+            val list = latin(60).let { if (sorted) it.sorted() else it }
+            for (i in listOf(0, 20, 45, 59)) {
+                val slow = Slow(Phone(list.toMutableList(), jumps = true), late = 300, text)
+                assertTrue("$text $sorted $i", runBlocking { NameSearch.run(list[i], NameSearch.ALL, true, false, slow) } is NameSearch.Exact)
+            }
+            val slow = Slow(Phone(list.toMutableList(), jumps = true), late = 300, text)
+            assertEquals(NameSearch.None, runBlocking { NameSearch.run("Mmmfamily", NameSearch.ALL, true, false, slow) { trip = it } })
+            assertEquals(0, trip!!.unread)
+            assertTrue(sorted || trip!!.whole)
+        }
+    }
+
+    @Test fun aListWithUnreadRowsIsNeverTheWholeList() {
+        for (jumps in listOf(true, false)) for (sorted in listOf(true, false)) {
+            val list = latin(60).let { if (sorted) it.sorted() else it }
+            val all = Slow(Phone(list.toMutableList(), jumps), late = Long.MAX_VALUE)
+            assertEquals(NameSearch.None, runBlocking { NameSearch.run(list[30], NameSearch.ALL, true, false, all) { trip = it } })
+            assertFalse(trip!!.whole)
+            assertTrue(trip!!.told(), "whole" !in trip!!.told() && trip!!.unread > 0)
+            assertTrue("it does not wait on every screen: ${all.phone.clock}", all.phone.clock < 5_000)
+            // Only the wanted one is missing, and the rest of the list is sorted around it.
+            val one = Slow(Phone(list.toMutableList(), jumps), late = 0, never = setOf(30))
+            assertEquals(NameSearch.None, runBlocking { NameSearch.run(list[30], NameSearch.ALL, true, false, one) { trip = it } })
+            assertFalse("$jumps $sorted: ${trip!!.told()}", trip!!.whole || trip!!.ended == NameSearch.Ended.SORTED && jumps)
+        }
+    }
+
+    @Test fun namesThatComeLaterAreReadInTheSecondLook() {
+        val list = latin(60)
+        val slow = Slow(Phone(list.toMutableList(), jumps = true), late = 1_500)
+        assertTrue(runBlocking { NameSearch.run(list[30], NameSearch.ALL, true, false, slow) } is NameSearch.Exact)
+    }
+
+    @Test fun aNameThatIsThereManyTimesIsNoPlaceholderWhenItIsWanted() {
+        val rows = List(8) { NameRow("Mum", it) } + NameRow("Ali", 8)
+        assertEquals(setOf("Mum"), Placeholder.of(rows, "Ali"))
+        assertEquals(emptySet<String>(), Placeholder.of(rows, "mum"))
+        assertEquals(emptySet<String>(), Placeholder.of(listOf(NameRow("Ali", 0), NameRow("Ali", 1)), "Omar"))
+        assertEquals(setOf("…", ""), Placeholder.of(listOf(NameRow("…", 0), NameRow("Ali", 1), NameRow("", 2)), "Omar"))
+    }
+
     @Test fun afterASortedMissTheListIsBackWhereItWas() {
         val phone = Phone(latin(300).sorted().toMutableList(), jumps = true, at = 40)
         assertEquals(NameSearch.None, search(phone, "Mmmfamily"))
@@ -368,6 +423,75 @@ class NameSearchTest {
         val phone = Phone(list.toMutableList(), jumps = true)
         val lame = object : NamePages by phone { override suspend fun goTo(position: Int) = false.also { phone.clock += 700 } }
         assertTrue(runBlocking { NameSearch.run(list[60], NameSearch.ALL, false, false, lame) } is NameSearch.Exact)
+    }
+
+    /** Contacts: 300 names, no jumps, 0.7 s for a page. [own]: where its search is seen. */
+    private class WithSearch(val phone: Phone, val own: NamePages.OwnSearch, val page: Long = 250) : NamePages by phone {
+        var asked = 0
+        override suspend fun next() = phone.next().also { phone.clock += page }
+        override suspend fun back() = phone.back().also { phone.clock += page }
+        override suspend fun ownSearch() = (if (asked++ == 0) own else NamePages.OwnSearch.NONE)
+    }
+    private fun WithSearch.find(name: String, exact: Boolean = false, atOnce: Boolean = false): NameSearch.Found {
+        phone.clock = 0
+        return runBlocking { NameSearch.run(name, NameSearch.ALL, exact, atOnce, this@find) { trip = it } }
+    }
+    private fun contacts(names: List<String>, own: NamePages.OwnSearch = NamePages.OwnSearch.SHOWN, positions: Boolean = true) =
+        WithSearch(Phone(names.toMutableList(), jumps = false, positions = positions), own)
+
+    @Test fun aLongListWithItsOwnSearchIsLeftToThatSearch() {
+        for (list in listOf(latin(300).sorted(), latin(300), arabic(300))) {
+            val phone = contacts(list)
+            assertEquals(NameSearch.None, phone.find(list[290]))
+            assertEquals(NameSearch.Ended.OWN_SEARCH, trip!!.ended)
+            assertEquals("23 of about 300 names, not searched further", trip!!.told())
+            assertFalse("nobody may say that the name is missing", trip!!.whole || trip!!.sure)
+            assertTrue("${phone.phone.clock}", phone.phone.pagings == 1 && phone.phone.clock < 1_000)
+            // The model searches once more, so it goes on from here as before.
+            assertEquals(NameSearch.None, phone.find(list[290]))
+            assertEquals(NameSearch.Ended.TIME, trip!!.ended)
+            assertTrue(phone.phone.at > 100)
+        }
+    }
+
+    @Test fun aSearchThatScrolledAwayIsBackOnTheScreen() {
+        val phone = contacts(latin(300), NamePages.OwnSearch.ABOVE)
+        assertEquals(NameSearch.None, phone.find("Mmmfamily"))
+        assertEquals(NameSearch.Ended.OWN_SEARCH, trip!!.ended)
+        assertEquals(0, phone.phone.at)
+    }
+
+    @Test fun onlyAListThatIsTooLongIsLeft() {
+        val long = latin(300)
+        fun ended(phone: WithSearch, name: String = "Mmmfamily", atOnce: Boolean = false) = phone.find(name, exact = !atOnce, atOnce = atOnce).let { trip!!.ended }
+        assertEquals("short enough", NameSearch.Ended.END, ended(contacts(latin(80))))
+        assertEquals("no total", NameSearch.Ended.TIME, ended(contacts(long, positions = false)))
+        assertEquals("no search of its own", NameSearch.Ended.TIME, ended(contacts(long, NamePages.OwnSearch.NONE)))
+        assertEquals("the words describe a look", NameSearch.Ended.TIME, ended(contacts(long), atOnce = true))
+        assertTrue("already on the second screen", contacts(long).find(long[20]) is NameSearch.Exact)
+        val jumping = WithSearch(Phone(long.toMutableList(), jumps = true), NamePages.OwnSearch.SHOWN)
+        assertTrue(jumping.find(long[290]) is NameSearch.Exact)
+        assertEquals(0, jumping.asked)
+    }
+
+    @Test fun aSortedListGoesOnWhenTheNameIsClose() {
+        for (list in listOf(latin(300).sorted(), sortedArabic(300))) {
+            val last = list[22][0] // the last row of the second screen
+            val near = list.indexOfFirst { it[0] > last }.let { next -> list.indexOfLast { it[0] == list[next][0] } }
+            assertTrue(near > 22)
+            assertTrue("${list[near]}", contacts(list).find(list[near]) is NameSearch.Exact)
+            val far = contacts(list)
+            assertEquals(NameSearch.None, far.find(list.last()))
+            assertEquals(NameSearch.Ended.OWN_SEARCH, trip!!.ended)
+        }
+    }
+
+    @Test fun aSimilarNameIsOfferedWithTheWordThatTheRestWasNotSearched() {
+        val list = latin(300).toMutableList().apply { set(3, "Family trip") }
+        val found = contacts(list).find("Family")
+        assertEquals(listOf("Family trip"), (found as NameSearch.Similar).titles)
+        assertEquals(NameSearch.Ended.OWN_SEARCH, trip!!.ended)
+        assertTrue(trip!!.told().endsWith("not searched further"))
     }
 
     @Test fun thePagesOwnSearchIsNamed() {

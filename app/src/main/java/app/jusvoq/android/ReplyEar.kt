@@ -21,6 +21,11 @@ internal class ReplyEar(private val reply: ReplySound?, private val echo: Echo? 
     private var learned = 0
     private var share = 0.0 // how much of the reply comes back into the microphone, at worst
     private var burst = 0.0
+    private var since = 0 // pieces since the voice that counts now began
+    private var audible = 0 // pieces since the first sound of the reply
+
+    /** Which of the latest pieces hold the reply and not yet the person, counted from the last one. On a speaker nobody may take them for words. */
+    @get:Synchronized val own get() = if (reply == null) IntRange.EMPTY else (if (voiced > 0) since + ONSET else 0) + 1..audible
 
     /** What this reply taught about the next one. Null when it was too short. Read after the reply. */
     @get:Synchronized val learnedEcho get() = if (reply == null || learned < LEARN) null else Echo(first, reply.loudest())
@@ -29,6 +34,7 @@ internal class ReplyEar(private val reply: ReplySound?, private val echo: Echo? 
     @Synchronized
     fun hear(level: Double, room: Double, at: Long): Boolean {
         if (reply == null) return sustained(level > (room * 3).coerceIn(260.0, 1800.0), PRIVATE)
+        if (reply.began(at)) audible++
         val own = reply.near(at)
         if (echo != null && learned < LEARN && (at <= until || voiced > 0)) {
             val voice = level > maxOf(room(room), (own ?: 0.0) * echo.share * FIRST_MARGIN)
@@ -59,7 +65,8 @@ internal class ReplyEar(private val reply: ReplySound?, private val echo: Echo? 
     }
 
     private fun sustained(voice: Boolean, needed: Int): Boolean {
-        if (voice) { voiced++; gap = 0 } else if (voiced > 0 && ++gap > 2) { voiced = 0; gap = 0 }
+        if (voice) { if (voiced++ == 0) since = 0; gap = 0 } else if (voiced > 0 && ++gap > 2) { voiced = 0; gap = 0 }
+        since++
         return voiced >= needed
     }
 
@@ -69,6 +76,7 @@ internal class ReplyEar(private val reply: ReplySound?, private val echo: Echo? 
         const val SPEAKER = 10
         const val LEARN = 25
         const val KEEP = 18 // the voice until it counts, and a moment before it
+        const val ONSET = 2 // a first letter can be softer than what counts as a voice
         const val MARGIN = 2.5
         const val FIRST_MARGIN = 4.0 // the echo of an earlier reply is only a guess
         const val AUDIBLE = 200.0
@@ -88,6 +96,7 @@ internal class ReplySound(private val now: () -> Long) {
     private var rate = 0
     private var piece = 0
     private var start: Long? = null
+    private var first: Long? = null // [start] also moves when a part comes late
     /** Where each part of the reply begins in [levels]. A part is a text of its own for the engine. */
     private val parts = HashMap<Int, Int>()
     private var loudest = 0.0
@@ -117,7 +126,14 @@ internal class ReplySound(private val now: () -> Long) {
 
     /** The engine is at [frame] of this [part] now. This also corrects the time after a hiccup. */
     @Synchronized
-    fun reached(frame: Int, part: Int = 0) { start = now() - (parts[part] ?: levels.size) * 40L - if (rate > 0) frame * 1000L / rate else 0 }
+    fun reached(frame: Int, part: Int = 0) {
+        start = now() - (parts[part] ?: levels.size) * 40L - if (rate > 0) frame * 1000L / rate else 0
+        first = minOf(first ?: Long.MAX_VALUE, start!!)
+    }
+
+    /** The reply could be heard by then. */
+    @Synchronized
+    fun began(at: Long) = first.let { it != null && at >= it }
 
     @Synchronized
     fun loudest() = loudest
