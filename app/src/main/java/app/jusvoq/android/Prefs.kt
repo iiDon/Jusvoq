@@ -137,6 +137,10 @@ class Prefs(context: Context) {
     var rememberWays: Boolean
         get() = p.getBoolean("rememberWays", false)
         set(v) = p.edit { putBoolean("rememberWays", v) }
+    /** [WaysHint] was shown once. */
+    var rememberWaysHinted: Boolean
+        get() = p.getBoolean("rememberWaysHinted", false)
+        set(v) = p.edit { putBoolean("rememberWaysHinted", v) }
     var vision: Boolean
         get() = p.getBoolean("vision", true)
         set(v) = p.edit { putBoolean("vision", v) }

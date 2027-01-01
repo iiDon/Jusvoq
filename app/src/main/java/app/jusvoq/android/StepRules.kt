@@ -1,5 +1,6 @@
 package app.jusvoq.android
 
+import org.json.JSONArray
 import org.json.JSONObject
 
 /** When a chat step needs a picture of the screen. Without a reason the elements as text are enough, and much faster. */
@@ -111,6 +112,25 @@ internal object StepResult {
             "click" -> (command.target as? Target.Ref)?.let { switched(it.id, before, after, english) }
             else -> null
         }
+    }
+
+    /** These leave the page where it is. */
+    private val still = setOf("torch", "volume", "wait")
+
+    /**
+     * The same for several [lines], in the order they ran with one receipt each: every one of them must be proved by itself, as if it
+     * were alone. The words of all of them are said. A Settings page is only proved when nothing before it can have opened a page.
+     */
+    fun closing(lines: List<String>, receipts: List<String>, result: JSONObject, before: String, english: Boolean, silent: String): String? {
+        if (lines.isEmpty() || lines.size != receipts.size || !result.optBoolean("ok")) return null
+        val verbs = lines.map { try { Lines.parse(it).verb } catch (_: BadLine) { return null } }
+        if (verbs.indexOf("settings").let { it >= 0 && (it < verbs.lastIndex || verbs.take(it).any { v -> v !in still }) }) return null
+        val said = lines.indices.filter { verbs[it] != "wait" }.map { i ->
+            val alone = JSONObject().put("ok", true).put("done", JSONArray().put(receipts[i])).put("screen", result.optString("screen"))
+            closing(lines[i], alone, before, english, silent) ?: return null
+        }
+        if (said.isEmpty()) return null
+        return said.filter { it != silent }.distinct().joinToString(" ").ifEmpty { silent }
     }
 
     private val switch = Regex("""^#(\d+) switch "([^"]+)" (on|off)\b""", RegexOption.MULTILINE)

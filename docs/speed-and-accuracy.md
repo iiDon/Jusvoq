@@ -343,7 +343,18 @@ Every chat step used to send a screenshot and ask for low reasoning effort. Now 
 
 **Effort.** A request starts at `low`. It rises to `medium` for the rest of the request after a failed or stale step, after the same step with the same screen, or at once for three or more parts or a comparison. Changing `reasoning.effort` itself can rewrite the start of the prompt and lose the cache, so on GPT-6 and later the app adds a [`configuration_update`](https://developers.openai.com/api/docs/guides/reasoning#change-reasoning-mid-conversation) before a user message, as documented. The plan's documentation does not mention this item. If it is refused, the request is repeated once with `medium` for the whole request, and that is remembered. The user's **deep thinking** setting still means `medium` from the start. Gemini and Claude keep their fixed level.
 
-**Last step.** The model can mark one command as the end of the request (`finishes`). The app ends the turn without another request only when it confirmed the result itself: the opened app is in front, a Settings page replaced the old screen, the flashlight or volume was read back, or the same switch now shows the other state. A question, more parts than steps, or anything unconfirmed goes back to the model.
+**Last step.** The model can mark one command as the end of the request (`finishes`). The app ends the turn without another request only when it confirmed the result itself: the opened app is in front, a Settings page replaced the old screen, the flashlight or volume was read back, or the same switch now shows the other state. A question, more parts than steps, or anything unconfirmed goes back to the model. Several commands in the last reply end the turn too, when the app confirmed each of them by itself. Its words for all of them are then the answer.
+
+| Task (fake model, `LighterStepsTest`) | Requests before | Now |
+| --- | ---: | ---: |
+| Dark mode on and volume 20 | 2 | 1 |
+| Volume 20 and open an app | 2 | 1 |
+| Open YouTube and search in it | 2 | 1 |
+| Two switches on the open page | 2 | 1 |
+| A Settings page, then two switches on it | 3 | 2 |
+| Open YouTube, search, play the first | 3 | 3 |
+
+The last one keeps its look: nothing on the phone proves that the right video plays. The app also cannot prove a plain press or typed words, so a reply with one of them goes back to the model as before. The saving needs a model that sends the commands together and marks them as the end.
 
 `TypicalRequestsBenchmark` runs five requests through the real chat, request builder and HTTP client against a local fake server, with `gpt-6.1-terra`. Phone, pictures (75 kB) and model replies are synthetic. Before is commit 1147e24.
 

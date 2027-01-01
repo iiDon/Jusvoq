@@ -135,6 +135,19 @@ class ScreenSettleTest {
         assertEquals(650L, result.second)
     }
 
+    @Test fun theLastLookEndsWithThePageAndCostsNothingWhenItIsThere() {
+        fun look(comes: Long): Pair<Boolean, Long> {
+            val time = VirtualTime()
+            var found = false
+            CoroutineScope(time).launch { found = ScreenSettle.came({ time.now }) { time.now >= comes } }
+            time.run()
+            return found to time.now
+        }
+        assertEquals(true to 0L, look(0))
+        assertEquals(true to 700L, look(680))
+        assertEquals(false to ScreenSettle.LAST_LOOK, look(Long.MAX_VALUE))
+    }
+
     @Test fun aPageThatNeverComesEndsAtTheDeadline() {
         arrived(leavesAt = Long.MAX_VALUE)
         assertEquals(false, result.first)

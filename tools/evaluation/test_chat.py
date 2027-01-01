@@ -167,6 +167,20 @@ class Scoring(unittest.TestCase):
                        [reply("", act("click #1")), reply("", act("click #12")), reply("Dark theme is on.")]):
             self.assertEqual(run("steps-pages-en", *script)[0].end, "reply")
 
+    def test_several_commands_end_a_turn_only_when_each_is_confirmed(self):
+        def closes(*lines, acted=0, calls=None):
+            p = Phone(BY_NAME["steps-pages-en"])
+            p.run_reply([("a", *act("click #1"))])
+            before = p.screen()
+            calls = calls or [("b", "act", {"lines": list(lines), "finishes": True})]
+            return p.finishes(calls, p.run_reply(calls), before, 2, acted)
+        self.assertTrue(closes("volume 20", "click #12"))
+        self.assertTrue(closes(calls=[("b", *act("volume 20")), ("c", "act", {"lines": ["click #12"], "finishes": True})]))
+        self.assertFalse(closes("click #11", "click #12"))  # a press that proves nothing
+        self.assertFalse(closes("click #12", "click #12"))  # back where it was
+        self.assertFalse(closes("click #12", "settings display"))  # the same page as before
+        self.assertFalse(closes(calls=[("b", "act", {"lines": ["volume 20"], "finishes": True}), ("c", *act("click #12"))]))
+
     def test_a_send_goes_alone_even_when_the_result_is_right(self):
         typed, sent, done = 'type #2 "I am on my way"', "click #3", reply("Sent it to Sara.")
         for script in ([reply("", act(typed, sent)), done], [reply("", act(typed), act(sent)), done],

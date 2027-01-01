@@ -89,11 +89,12 @@ internal suspend fun checkFocus(screen: FocusScreen): Guard {
  * a stop for a prompt or a cancellation the prompt may still be up, or not listed yet, so the next
  * action must be guarded as well. [stop] gets what the action did, or null when it did not finish.
  * [replaced] says that the action opened an app. That launch reports its own prompt and has its own
- * guard, so this one no longer judges the screen.
+ * guard, so this one no longer judges the screen. [landed]: the action opened a page, and that page is readable and has
+ * the focus, if need be after one more look.
  */
 internal suspend fun guardFirstAction(
     screen: FocusScreen, until: Long, stop: (Guard, ran: String?) -> PromptStop, release: () -> Unit,
-    replaced: () -> Boolean, act: suspend () -> String,
+    replaced: () -> Boolean, landed: suspend () -> Boolean = { false }, act: suspend () -> String,
 ): String {
     val held = holdFirstAction(screen, until)
     if (held != Guard.CLEAR) throw stop(held, null)
@@ -113,6 +114,9 @@ internal suspend fun guardFirstAction(
     if (replaced()) return done
     // The touch went to the app, but a prompt may have come up between the read and the touch.
     val guard = checkFocus(screen)
+    // A page that opens slowly looks the same: no focus yet, or a window without content. Once it is in front, no prompt
+    // is over it. The guard stays for the next action all the same.
+    if (guard == Guard.HIDDEN && landed()) return done
     if (guard != Guard.CLEAR) throw stop(guard, done)
     release()
     return done

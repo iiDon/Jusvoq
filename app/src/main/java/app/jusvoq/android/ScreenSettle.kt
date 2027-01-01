@@ -81,6 +81,20 @@ internal object ScreenSettle {
         return false
     }
 
+    /** How long a step that ran out of time looks once more before it says that it failed. */
+    const val LAST_LOOK = 1_500L
+
+    /** True as soon as [there] holds, false when it still does not after [max]. Costs nothing when it holds already. */
+    suspend fun came(now: () -> Long, max: Long = LAST_LOOK, there: () -> Boolean): Boolean {
+        val end = now() + max
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            if (there()) return true
+            if (now() >= end) return false
+            delay(ARRIVAL_POLL)
+        }
+    }
+
     private const val SHORTEST = 40L
     private const val STEP = 20L
 

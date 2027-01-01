@@ -347,6 +347,7 @@ class PhoneControl : AccessibilityService() {
             launchedPrompt = null
             return act(c, confirmRisky, promptLeft, null, known)
         }
+        landing = null
         val probe = FocusProbe(awaiting.target)
         // The window list trails the screen, so wait until a prompt that was on the screen by the
         // end of the launch's prompt window must show in it. Only while the permission is pending.
@@ -360,11 +361,15 @@ class PhoneControl : AccessibilityService() {
             release = { launchedPrompt = null },
             // Opening an app always replaces what the last launch left here.
             replaced = { launchedPrompt !== awaiting },
+            landed = { landing?.let { page -> ScreenSettle.came(SystemClock::uptimeMillis) { focusOf(page) == Focus.TARGET } } == true },
         ) {
             if (awaiting.traced) android.util.Log.d("JusvoqLaunch", "held ${SystemClock.elapsedRealtimeNanos()}")
             act(c, confirmRisky, promptLeft, probe, known)
         }
     }
+
+    /** The app whose page the running step asked for. */
+    @Volatile private var landing: String? = null
 
     private suspend fun act(c: Command, confirmRisky: Boolean, promptLeft: Boolean, probe: FocusProbe?, known: Pair<Element, Snapshot>?): String {
         currentCoroutineContext().ensureActive()
@@ -610,6 +615,7 @@ class PhoneControl : AccessibilityService() {
                 if (target == AlarmClock.ACTION_SHOW_ALARMS || target == AlarmClock.ACTION_SHOW_TIMERS) throw ActionFailed("the clock app has no such page")
                 return@request false
             }
+            landing = page
             settle(baseline = baseline)
             if (left != null && ScreenSettle.arrived(SystemClock::uptimeMillis, end) { rootInActiveWindow?.windowId == left })
                 settle(contentReady = true)
@@ -822,7 +828,7 @@ class PhoneControl : AccessibilityService() {
             android.util.Log.d("JusvoqLaunch", "$mode ${SystemClock.elapsedRealtimeNanos()}")
         }
         if (isController(rootInActiveWindow?.packageName)) throw PromptStop(PROMPT_PENDING)
-        if (rootInActiveWindow?.packageName != target && reader.read().app != target) {
+        if (rootInActiveWindow?.packageName != target && reader.read().app != target && !late(target)) {
             // A late prompt can take the screen while the launch finishes. Focus leaves the app
             // before the hidden prompt is listed, so give it time to settle, then give the same stop
             // as the next action would, instead of "did not come to the foreground".
@@ -834,6 +840,20 @@ class PhoneControl : AccessibilityService() {
             }
         }
         return "opened $label"
+    }
+
+    /**
+     * One more look at a screen that was not there in time. True when [app] is in front now. A permission window ends the look,
+     * and so does a hidden one while [app] may still ask for notifications: that needs the user, not time.
+     */
+    private suspend fun late(app: String): Boolean {
+        fun front() = rootInActiveWindow?.packageName
+        if (front() == app) return true
+        if (launchedPrompt?.target == app && focusOf(app) == Focus.HIDDEN) return false
+        ScreenSettle.came(SystemClock::uptimeMillis) { front() == app || isController(front()) }
+        if (front() != app) return false
+        settle(contentReady = true)
+        return front() == app
     }
 
     /** The app just launched while its notification permission was still pending. Kept until an action gets through. */
@@ -944,9 +964,12 @@ class PhoneControl : AccessibilityService() {
         val end = SystemClock.uptimeMillis() + 5000
         while (SystemClock.uptimeMillis() < end && rootInActiveWindow?.packageName != app && !isController(rootInActiveWindow?.packageName)) delay(60)
         settle(baseline = baseline)
+        val there = late(app)
+        // The app was in front before, and a slow page in it gives no sign for a while.
+        if (there && inFront && lastChange == baseline && ScreenSettle.came(SystemClock::uptimeMillis) { lastChange != baseline }) settle(contentReady = true)
         guard()
         if (isController(rootInActiveWindow?.packageName)) throw PromptStop(PROMPT_PENDING)
-        if (rootInActiveWindow?.packageName != app) throw ActionFailed("$label ${AppLinks.NOT_IN_FRONT}. Inspect the screen")
+        if (!there) throw ActionFailed("$label ${AppLinks.NOT_IN_FRONT}. Inspect the screen")
         if (inFront && lastChange == baseline) throw ActionFailed("$label ${AppLinks.UNCHANGED}. Inspect the screen")
     }
 
@@ -973,10 +996,12 @@ class PhoneControl : AccessibilityService() {
         } catch (_: Exception) {
             throw ActionFailed("no app can open $what")
         }
+        landing = target
         fun arrived() = rootInActiveWindow?.packageName.let { if (target != null) it == target else it != null && it != before }
         val end = SystemClock.uptimeMillis() + 5000
         while (SystemClock.uptimeMillis() < end && !arrived() && !isController(rootInActiveWindow?.packageName)) delay(60)
         settle(baseline = baseline)
+        if (!arrived()) ScreenSettle.came(SystemClock::uptimeMillis) { arrived() || isController(rootInActiveWindow?.packageName) }
         if (isController(rootInActiveWindow?.packageName)) throw PromptStop(PROMPT_PENDING)
         if (!arrived()) throw ActionFailed("Requested $what, but it did not come to the foreground.")
         return "opened $what"

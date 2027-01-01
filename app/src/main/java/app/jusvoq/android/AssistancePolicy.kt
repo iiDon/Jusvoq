@@ -31,8 +31,8 @@ internal data class AssistancePolicy(val guide: Boolean, val drawing: Boolean, v
             val pictures = text && vision && name == "screen"
             val tool = if (name == "find" || closes || pictures) JSONObject(original.toString()) else original
             if (closes) tool.optJSONObject("parameters")?.optJSONObject("properties")?.put("finishes", JSONObject().put("type", "boolean")
-                .put("description", "True only if this one command is the whole request or its last step: open, search, route, settings, torch, volume or a switch, " +
-                    "with nothing left to do, check or say. The app verifies it and ends the turn, or returns the result."))
+                .put("description", "True only if this is the whole request or its last step and every command in it is open, search, route, settings, torch, volume or a switch, " +
+                    "with nothing left to do, check or say. The app verifies each and ends the turn, or returns the result."))
             if (pictures) tool.put("parameters", JSONObject().put("type", "object").put("properties", JSONObject().put("picture",
                 JSONObject().put("type", "boolean").put("description", "Also send a picture of the screen."))))
             if (name == "find") {
